@@ -15,3 +15,15 @@ All games are free. There are no entry fees, prizes or real-money betting.
 
 ---
 NTNUI E-Sport Inhouse Bot isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+
+## Code
+The bot is written in JavaScript with [discord.js](https://discord.js.org/) and runs on Node.js 18.17 or newer.
+
+- `src/`: the bot itself (`src/index.js` starts it, features live in `src/modules/`)
+- `tests/simulate.js`: a full simulated run of every feature (`npm test`)
+- `assets/`: images and fonts used in the bot's cards
+- `bot.env.example`: the settings the bot needs. Copy it to `bot.env` and fill it in. `bot.env` holds the bot's secrets and is never committed.
+
+Commands: `npm install`, then `npm run deploy` (register slash commands) and `npm start`.
+
+Old inhouse records of club members (`src/content/legacy-*.js`) are left out of this public repository for privacy.

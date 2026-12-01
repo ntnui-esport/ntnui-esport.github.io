@@ -1,0 +1,1442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NTNUI E-Sport · Draft</title>
+<link rel="icon" href="/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#000;--panel:#0b0a0d;--panel2:#141217;--line:#1f1b24;--text:#e8eaf0;--muted:#8b93a7;--dim:#5b6378;--blue:#3b82f6;--blue2:rgba(59,130,246,.16);--red:#ef4444;--red2:rgba(239,68,68,.16);--gold:#F28BE6;--brand:#E05AD0;--ok:#22c55e}
+*{box-sizing:border-box}
+html{background:#000}
+body{margin:0;min-height:100vh;background:#000;color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.cond,.tname,.clock .ph,.clock .sec,.lock,.seat .big,.join h1,.done .big,.watch .vs{font-family:var(--fh)}
+button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 16px;cursor:pointer;transition:background .12s,border-color .12s,transform .05s}
+button:hover:not(:disabled){border-color:#3a4256;background:#222839}
+button:active:not(:disabled){transform:scale(.98)}
+button:disabled{opacity:.4;cursor:not-allowed}
+input{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;outline:none}
+input:focus{border-color:var(--brand)}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:#000}
+header img{width:34px;height:34px;border-radius:8px}
+header .t1{font-weight:600}
+header .t2{font-size:13px;color:var(--muted)}
+header .right{margin-left:auto;font-size:13px;color:var(--muted)}
+main{margin:0;padding:16px 24px 20px}
+.center{text-align:center}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+/* join screen */
+.join h1{font-size:26px;margin:8px 0 2px}
+.seats{display:grid;grid-template-columns:repeat(2,minmax(0,300px));justify-content:center;gap:16px;margin:24px 0 14px}
+.seat{border:2px solid var(--line);border-radius:16px;padding:26px 18px;background:var(--panel);text-align:center;cursor:pointer;transition:transform .1s,border-color .15s}
+.seat:hover{transform:translateY(-2px)}
+.seat .big{font-size:22px;font-weight:700;margin-top:6px}
+.seat .st{font-size:13px;margin-top:6px;color:var(--muted)}
+.seat.blue{border-color:rgba(59,130,246,.5)} .seat.blue .big{color:var(--blue)}
+.seat.red{border-color:rgba(239,68,68,.5)} .seat.red .big{color:var(--red)}
+.seat.mine.blue{background:var(--blue2);border-color:var(--blue)} .seat.mine.red{background:var(--red2);border-color:var(--red)}
+.seat.taken{cursor:default;opacity:.85}
+.seat .icon{font-size:34px}
+.spec{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:10px 22px}
+.readybtn{font-size:18px;font-weight:700;padding:14px 40px;border-radius:14px;margin-top:6px}
+.readybtn.blue{background:var(--blue);border-color:var(--blue)} .readybtn.red{background:var(--red);border-color:var(--red)}
+.foot{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:26px}
+.link{background:none;border:none;color:var(--muted);text-decoration:underline;padding:4px 6px;font-size:13px}
+.link:hover:not(:disabled){background:none;color:var(--text)}
+/* board */
+.top,.board{display:grid;grid-template-columns:minmax(300px,1fr) minmax(0,780px) minmax(300px,1fr);gap:24px}
+.top{align-items:end;margin-bottom:16px}
+.tname{font-weight:700;font-size:26px;letter-spacing:.04em;text-transform:uppercase} .tname.blue{color:var(--blue)} .tname.red{color:var(--red);text-align:right}
+.bans{display:flex;gap:10px;margin-top:10px} .bans.red{justify-content:flex-end}
+.ban{width:68px;height:68px;flex:0 0 68px;border-radius:8px;border:1px solid #1f1b24;position:relative;overflow:hidden;background:#0b0a0d}
+.ban img{width:100%;height:100%;display:block;filter:grayscale(1);opacity:.6}
+.ban.x{border-style:solid;border-color:#3a2a30}
+.ban.x::after{content:"";position:absolute;left:-6px;right:-6px;top:50%;height:3px;background:#e5484d;transform:rotate(-45deg)}
+.ban.none::after{content:"";position:absolute;left:20px;right:20px;top:50%;height:3px;border-radius:2px;background:#4b5266}
+.ban.act{border:1px solid var(--gold);box-shadow:inset 0 0 0 1px var(--gold),0 0 0 3px rgba(224,90,208,.22)} .ban.act img{filter:none;opacity:.55}
+.clock{text-align:center;align-self:center}
+.bar{width:300px;max-width:100%;height:6px;border-radius:99px;background:rgba(255,255,255,.08);margin:10px auto 0;overflow:hidden;display:flex;justify-content:center}
+.bar i{display:block;height:100%;border-radius:99px;transition:width .25s linear,background .2s}
+.clock .done{font-size:46px;font-weight:700;color:var(--ok);margin-top:6px;font-family:var(--fh);letter-spacing:.06em}
+.clock .ph{font-size:17px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--gold)}
+.clock .ph.blue{color:var(--blue)} .clock .ph.red{color:var(--red)}
+.clock .sec{font-size:64px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.clock .sec.low{color:var(--red)}
+.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-size:13px;font-weight:600}
+.pill.blue{background:var(--blue2);color:#8fb8ff} .pill.red{background:var(--red2);color:#ff9a9a} .pill.ok{background:rgba(34,197,94,.15);color:#7ee2a2}
+.board{align-items:stretch;height:max(560px,calc(100vh - 250px))}
+.picks{display:grid;grid-template-rows:repeat(5,minmax(0,1fr));gap:10px;min-height:0}
+.pick{border-radius:10px;border:1px solid var(--line);background:var(--panel);position:relative;overflow:hidden;display:flex;align-items:flex-end}
+.pick .img{position:absolute;inset:0;background:center 22%/cover no-repeat;transition:opacity .2s}
+.pick.full .img::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.55),transparent 45%)}
+.pick .tint{position:absolute;inset:0;pointer-events:none}
+.pick.hov.blue .tint{background:linear-gradient(to top,rgba(59,130,246,.55),rgba(59,130,246,.18) 55%,rgba(59,130,246,.08))}
+.pick.hov.red .tint{background:linear-gradient(to top,rgba(239,68,68,.55),rgba(236,72,153,.18) 55%,rgba(239,68,68,.08))}
+.pick.hov .img{opacity:.75}
+.pick .nm{position:relative;width:100%;padding:10px 14px;font-size:17px;font-weight:600;text-shadow:0 1px 6px rgba(0,0,0,.9)}
+.picks.red .pick .nm{text-align:right}
+.pick .badge{position:absolute;top:10px;left:10px;display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 6px;border-radius:7px;background:rgba(10,12,18,.72);font-size:12px;font-weight:500}
+.pick .badge img{width:15px;height:15px}
+.picks.red .pick .badge{left:auto;right:10px}
+.pick.blue.full{border-color:rgba(59,130,246,.45)} .pick.red.full{border-color:rgba(239,68,68,.45)}
+.pick.act.blue{border:2px solid var(--blue);box-shadow:0 0 0 4px rgba(59,130,246,.15)} .pick.act.red{border:2px solid var(--red);box-shadow:0 0 0 4px rgba(239,68,68,.15)}
+.pick .tag{position:absolute;top:10px;left:14px;font-size:13px;font-weight:600;letter-spacing:.14em;color:var(--muted);text-transform:uppercase;font-family:var(--fh)}
+.picks.red .pick .tag{left:auto;right:14px}
+.pick.hov .tag{color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.9)}
+.mid{display:flex;flex-direction:column;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.tools input{flex:1;min-width:150px}
+.lane{padding:7px 12px;font-size:13px;display:inline-flex;align-items:center;gap:6px} .lane img{width:18px;height:18px;opacity:.85} .lane.on{border-color:var(--brand);color:#F5B8EE;background:rgba(224,90,208,.14)} .lane.on img{opacity:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px;flex:1;min-height:0;overflow:auto;padding:2px;align-content:start}
+.ch{border-radius:10px;padding:4px;text-align:center;font-size:12px;color:var(--muted);cursor:pointer;border:2px solid transparent;user-select:none}
+.ch img{width:100%;aspect-ratio:1;border-radius:8px;display:block;background:var(--panel2)}
+.ch .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.ch:hover{border-color:#3a4256;color:var(--text)}
+.ch.used{opacity:.25;cursor:not-allowed;filter:grayscale(1)} .ch.used:hover{border-color:transparent}
+.ch.sel{border-color:var(--gold);color:var(--text);background:rgba(224,90,208,.12)}
+.grid.off .ch{cursor:default}
+.actions{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:12px}
+.lock{font-weight:700;padding:12px 44px;font-size:22px;letter-spacing:.08em;text-transform:uppercase;border-radius:12px;min-width:280px}
+.mini{background:none;border:none;color:var(--muted);font-size:13px;padding:4px 10px} .mini:hover:not(:disabled){background:none;color:var(--text)}
+.lock.blue{background:var(--blue);border-color:var(--blue)} .lock.red{background:var(--red);border-color:var(--red)}
+.yourturn{text-align:center;font-weight:600;margin-bottom:10px;min-height:24px}
+.fact{color:var(--muted);font-size:13px;margin-top:4px;font-style:italic}
+.watch{text-align:center;padding:30px 10px;display:flex;flex-direction:column;justify-content:center;height:100%}
+.watch .vs{font-size:64px;font-weight:700;color:#2f3647;letter-spacing:.12em}
+.done{text-align:center;padding:24px 10px;flex:1;display:flex;flex-direction:column;justify-content:center}
+.done .big{font-size:44px;font-weight:700;color:var(--ok);letter-spacing:.08em;text-transform:uppercase}
+.wanted{margin-top:26px}
+.wanted h3{margin:0 0 4px;font:700 26px var(--fh);letter-spacing:.12em;color:#f5a524}
+.wcards{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:12px}
+.wcard{width:170px;padding:16px 12px 14px;border-radius:14px;background:linear-gradient(180deg,rgba(245,165,36,.14),rgba(20,14,32,.9));border:1px solid rgba(245,165,36,.4)}
+.wcard img{width:96px;height:96px;border-radius:50%;object-fit:cover;border:3px solid #f5a524;display:block;margin:0 auto 10px;box-shadow:0 0 22px rgba(245,165,36,.35)}
+.wcard .n{font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wcard .s{font-size:13px;color:var(--muted)} .wcard .r{margin-top:6px;font-weight:600;color:#ffd58a;font-size:14px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2a1418;border:1px solid #5c2a31;color:#ffb4b4;padding:10px 18px;border-radius:12px;font-size:14px;display:none;z-index:9}
+.over{padding:60px 10px;text-align:center}
+@media (max-width:900px){
+  .board{grid-template-columns:1fr 1fr;height:auto}
+  .grid{max-height:60vh}
+  .board .mid{grid-column:1 / -1;order:3}
+  .picks{grid-template-rows:repeat(5,64px)} .pick .nm{font-size:18px;padding:6px 10px}
+  .top .clock{order:-1}
+  .seats{grid-template-columns:1fr 1fr}
+  .top{grid-template-columns:1fr 1fr;text-align:center} .top .clock{grid-column:1 / -1}
+  .ban{width:44px;height:44px;flex-basis:44px} .bar{width:200px} .clock .sec{font-size:40px}
+  .tname.red{text-align:center} .bans,.bans.red{justify-content:center}
+}
+/* ── ▌Broadcast theme ─────────────────────────────────────────
+   Pro-draft look: black, sharp, one bold narrow font. Team colours as solid bars.
+   Pink only means "you / now". Motion instead of ornaments. */
+:root{--you:#E05AD0;--you2:rgba(224,90,208,.16);--muted:#a1a7b8;--dim:#8a90a2;--line:#22202a;--panel:#0c0b0f;--panel2:#16141b}
+body,button,input{font-family:Inter,system-ui,sans-serif}
+header{border-bottom:1px solid var(--line)}
+.t1{font:700 16px var(--fh);letter-spacing:.06em;text-transform:uppercase}
+.tname,.clock .ph,.clock .sec,.lock,.seat .big,.join h1,.pick .nm,.pick .tag,.pill,.lane,.vs,.watch .vs,.mp .n,.mp .tag,.sbtn,.sideb,.toss,.coin .f,.wanted h3,.reveal .k,.readybtn,.spec,.mini{font-family:var(--fh)}
+/* Team names: bold, flat, team colour */
+.tname{font-weight:800;font-size:34px;letter-spacing:.05em;text-transform:uppercase;text-shadow:none}
+/* Clock: whose turn, big numbers, a bar that pulses at the end */
+.clock .ph{font-weight:700;font-size:18px;letter-spacing:.14em}
+.clock .sec{font-weight:800;font-size:84px;line-height:.95;letter-spacing:0;font-variant-numeric:tabular-nums;text-shadow:none}
+.bar{height:6px;border-radius:0;width:340px}
+.bar i{border-radius:0;box-shadow:none!important}
+.bar i.urgent{animation:pulse .5s ease-in-out infinite alternate}
+@keyframes pulse{from{opacity:1}to{opacity:.35}}
+.clock .sec.low{animation:pulse .5s ease-in-out infinite alternate}
+/* Picks: team colour bar down the outside edge */
+.picks{position:relative}
+.picks::before{content:"";position:absolute;top:0;bottom:0;left:-12px;width:4px;background:var(--blue)}
+.picks.red::before{left:auto;right:-12px;background:var(--red)}
+.pick{border-radius:4px}
+.pick .nm{font-weight:800;font-size:26px;letter-spacing:.03em;text-transform:uppercase}
+.pick .tag{font-weight:700;font-size:15px;letter-spacing:.1em;color:var(--muted)}
+.pick.act .tag{color:#fff}
+/* Lock-in slam */
+.pick.slam .img,.ban.slam img{animation:slam .45s cubic-bezier(.2,1.4,.4,1)}
+.pick.slam::after{content:"";position:absolute;inset:0;border-radius:4px;background:#fff;opacity:0;animation:flash .45s ease-out;pointer-events:none}
+@keyframes slam{from{transform:scale(1.18);opacity:.4}to{transform:scale(1.04);opacity:1}}
+@keyframes flash{0%{opacity:.55}100%{opacity:0}}
+/* Bans */
+.ban{border-radius:3px;border:1px solid var(--line);background:#0c0b0f}
+.ban.none::after{left:28%;right:28%;height:2px;background:#3a3f4d}
+/* Middle panel */
+.mid{border-radius:6px;border:1px solid var(--line)}
+.tools{display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.tools input{grid-column:1/-1;min-width:0}
+.tools .lane{justify-content:center;padding:7px 4px;min-height:40px;min-width:0}
+@media (max-width:640px){.tools .lane span{display:none}.tools .lane img{width:22px;height:22px}}
+.lane{flex:none;font-weight:700;font-size:16px;letter-spacing:.04em;text-transform:uppercase;padding:7px 11px;border-radius:4px;white-space:nowrap}
+.lane.on{border-color:var(--you)!important;color:#fff!important;background:var(--you2)!important}
+.ch{border-radius:4px} .ch img{border-radius:3px}
+.ch .n{font-size:12px}
+.ch.sel{border-color:var(--you)!important;box-shadow:0 0 0 2px var(--you)!important;background:var(--you2)!important}
+/* Pink = you / now */
+.pill.blue,.pill.red,.pill{background:var(--you2);color:#f6c4ef;font-weight:700;font-size:16px;letter-spacing:.06em;text-transform:uppercase;border-radius:4px}
+.lock,.lock.blue,.lock.red{background:var(--you)!important;border-color:var(--you)!important;color:#fff;font-weight:800;font-size:26px;letter-spacing:.06em;text-transform:uppercase;border-radius:6px;box-shadow:0 8px 30px -10px rgba(224,90,208,.8)}
+.lock:disabled{background:#1b1920!important;border-color:#2a2732!important;color:#6f7484;box-shadow:none}
+.mini{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:16px;letter-spacing:.04em}
+.ico{width:16px;height:16px;flex:none;vertical-align:-3px}
+/* Spectator panel */
+.watch .vs{font-weight:800;font-size:96px;letter-spacing:.06em;color:#2a2733}
+.fact{font-style:normal}
+/* Join screen */
+.join h1{font-weight:800;font-size:52px;letter-spacing:.04em;text-transform:uppercase}
+.seat{border-radius:6px} .seat .big{font-weight:800;font-size:28px;letter-spacing:.06em;text-transform:uppercase}
+.seat .icon svg{width:34px;height:34px}
+.readybtn,.spec{border-radius:6px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.readybtn.blue,.readybtn.red{background:var(--you);border-color:var(--you)}
+.link{display:inline-flex;align-items:center;gap:5px}
+/* ✦ The one Deco moment: the finish */
+.done .big,.reveal .big{font-family:var(--fh)!important;font-weight:400!important;letter-spacing:.14em}
+.done .big{font-size:58px;color:#fff}
+/* Phones */
+@media (max-width:900px){
+  .top{gap:10px 12px} .tname{font-size:22px}
+  .bans{gap:4px;justify-content:center;flex-wrap:nowrap}
+  .ban{width:30px!important;height:30px!important;flex:0 0 30px!important}
+  .clock .sec{font-size:56px} .bar{width:220px}
+  .picks::before{left:-7px;width:3px} .picks.red::before{right:-7px}
+  .pick .nm{font-size:18px}
+  /* Your turn: champions first, compact picks, Lock in stuck to the bottom */
+  body.myturn .board .mid{order:-1}
+  body.myturn .picks{grid-template-rows:repeat(5,38px)!important}
+  body.myturn .pick .nm{font-size:15px;padding:4px 8px}
+  body.myturn .pick .tag{font-size:12px}
+  .actions{position:sticky;bottom:0;z-index:5;background:linear-gradient(to top,#0c0b0f 70%,rgba(12,11,15,0));padding:12px 0 6px;margin-top:0}
+  .lock{font-size:22px;width:100%}
+  .grid{max-height:none}
+  .watch .vs{font-size:64px}
+  .join h1{font-size:38px}
+}
+html,body{overflow-x:hidden}
+.seat .icon .ico{width:1em;height:1em}
+/* ── ▌Broadcast+ : stage lighting, sweeps and the lock-in moment ── */
+:root{--tc:var(--you)}
+body.turn-blue{--tc:var(--blue)} body.turn-red{--tc:var(--red)}
+/* stage: NTNUI purple from above + a glow on the side whose turn it is */
+.stage{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:#000}
+.stage{contain:strict;transform:translateZ(0)} .stage i{position:absolute;border-radius:50%;opacity:0;transition:opacity .6s ease;will-change:opacity,transform}
+.stage .p{width:110vw;height:70vh;left:-5vw;top:-42vh;opacity:1;background:radial-gradient(closest-side,rgba(118,58,190,.42),rgba(118,58,190,0));animation:drift 14s ease-in-out infinite alternate}
+.stage .b{width:70vw;height:120vh;left:-38vw;top:-10vh;background:radial-gradient(closest-side,rgba(59,130,246,.28),rgba(59,130,246,0))}
+.stage .r{width:70vw;height:120vh;right:-38vw;top:-10vh;background:radial-gradient(closest-side,rgba(239,68,68,.26),rgba(239,68,68,0))}
+.stage .g{inset:0;border-radius:0;opacity:.5;background:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px) 0 0/100% 4px}
+body.turn-blue .stage .b,body.turn-red .stage .r{opacity:1}
+@keyframes drift{from{transform:translateX(-4vw) scale(1)}to{transform:translateX(4vw) scale(1.08)}}
+.top,.board,.foot{position:relative}
+/* team names + clock light up */
+.tname.blue{text-shadow:0 0 28px rgba(59,130,246,.55)} .tname.red{text-shadow:0 0 28px rgba(239,68,68,.55)}
+.clock .sec{color:#fff;text-shadow:0 0 34px var(--tc)}
+.clock .ph{transition:color .3s}
+/* picks: team-coloured glass, splash zoom, a shine across the slot being picked */
+.pick{background:linear-gradient(160deg,#121018,#0a090d)}
+.pick.full.blue .img::after{background:linear-gradient(to top,rgba(10,30,80,.92),rgba(10,30,80,.15) 55%,transparent)}
+.pick.full.red .img::after{background:linear-gradient(to top,rgba(80,10,14,.92),rgba(80,10,14,.15) 55%,transparent)}
+.pick.full.blue{border-color:rgba(59,130,246,.45)} .pick.full.red{border-color:rgba(239,68,68,.45)}
+.pick.full .nm{text-shadow:0 2px 12px rgba(0,0,0,.9)}
+.pick.full .img{transform:scale(1.04);transition:transform 4s ease}
+.pick.full:hover .img{transform:scale(1.12)}
+.pick.act{overflow:hidden}
+.pick.act::before{content:"";position:absolute;top:0;bottom:0;width:45%;left:0;transform:translate3d(-130%,0,0);will-change:transform;z-index:2;pointer-events:none;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.16),transparent);animation:sweep 1.6s ease-in-out infinite}
+.pick.act.blue{box-shadow:inset 0 0 40px rgba(59,130,246,.35),0 0 24px rgba(59,130,246,.35)!important}
+.pick.act.red{box-shadow:inset 0 0 40px rgba(239,68,68,.35),0 0 24px rgba(239,68,68,.35)!important}
+@keyframes sweep{to{transform:translate3d(270%,0,0)}}
+.pick .tag{z-index:3} .pick .nm{z-index:3}
+body{background:transparent!important}
+/* bans: grey with a red slash drawn across */
+.ban.x{position:relative;overflow:hidden}
+.ban.x img{filter:grayscale(1) brightness(.6)}
+.ban.x::after{content:"";position:absolute;left:-10%;top:50%;width:120%;height:3px;background:var(--red);transform:rotate(-45deg);box-shadow:0 0 8px var(--red);z-index:2}
+.ban.slam::after{animation:slash .35s ease-out .15s both}
+@keyframes slash{from{transform:rotate(-45deg) scaleX(0)}to{transform:rotate(-45deg) scaleX(1)}}
+.ban.act{border-color:var(--tc)!important;box-shadow:0 0 0 2px var(--tc),0 0 18px var(--tc)}
+/* champion grid: lift on hover */
+.ch{transition:transform .12s ease,box-shadow .12s ease}
+.ch:not(.used):hover{transform:translateY(-3px);box-shadow:0 8px 20px -8px var(--you)}
+.mid{background:linear-gradient(180deg,rgba(20,17,26,.92),rgba(10,9,13,.92));backdrop-filter:none}
+/* spectators: the hovered champion, big */
+.watch .vs{background:linear-gradient(90deg,var(--blue),var(--you),var(--red));-webkit-background-clip:text;background-clip:text;color:transparent!important;filter:drop-shadow(0 0 30px rgba(224,90,208,.35))}
+.hovbig{position:relative;flex:1;min-height:320px;border-radius:6px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding:26px;text-align:center}
+.hovbig .img{position:absolute;inset:0;background:center 20%/cover no-repeat;animation:kenburns 8s ease-out both}
+.hovbig::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,#000 5%,rgba(0,0,0,.2) 60%,transparent)}
+.hovbig.blue{box-shadow:inset 0 0 0 2px rgba(59,130,246,.6)} .hovbig.red{box-shadow:inset 0 0 0 2px rgba(239,68,68,.6)}
+.hovbig .k,.hovbig .n{position:relative;z-index:2;font-family:var(--fh);text-transform:uppercase}
+.hovbig .k{font-weight:700;font-size:18px;letter-spacing:.2em}
+.hovbig.blue .k{color:#93b8ff} .hovbig.red .k{color:#ff9a9a}
+.hovbig .n{font-weight:800;font-size:72px;line-height:1;letter-spacing:.04em;color:#fff;text-shadow:0 0 30px rgba(0,0,0,.8)}
+@keyframes kenburns{from{transform:scale(1.15)}to{transform:scale(1.02)}}
+/* the moment: a banner sweeps across on every lock-in and new phase */
+.flash{position:fixed;left:0;right:0;top:50%;z-index:50;pointer-events:none;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px 0;isolation:isolate;animation:flfade 1.25s linear both}
+.flash::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,transparent,var(--fc) 18%,var(--fc) 82%,transparent);transform-origin:50% 50%;animation:flband 1.25s cubic-bezier(.22,1,.36,1) both;will-change:transform}
+@keyframes flband{0%{transform:scaleY(0)}18%{transform:scaleY(1)}80%{transform:scaleY(1)}100%{transform:scaleY(0)}}
+@keyframes flfade{0%{opacity:0}10%{opacity:1}84%{opacity:1}100%{opacity:0}}
+.flash b{font-family:var(--fh);font-weight:800;font-size:76px;line-height:1;letter-spacing:.06em;text-transform:uppercase;color:#fff;text-shadow:0 4px 30px rgba(0,0,0,.5);animation:slide 1.25s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
+.flash small{font-family:var(--fh);font-weight:700;font-size:18px;letter-spacing:.3em;text-transform:uppercase;color:rgba(255,255,255,.85)}
+.flash.blue{--fc:rgba(37,99,235,.88)} .flash.red{--fc:rgba(220,38,38,.88)} .flash.you{--fc:rgba(171,52,158,.9)}
+.flash.fban{--fc:rgba(40,40,46,.92)} .flash.fban b{color:#ff7b7b;text-decoration:line-through;text-decoration-thickness:5px}
+@keyframes band{0%{opacity:0;transform:translateY(-50%) scaleY(.05)}14%{opacity:1;transform:translateY(-50%) scaleY(1)}78%{opacity:1;transform:translateY(-50%) scaleY(1)}100%{opacity:0;transform:translateY(-50%) scaleY(.05)}}
+@keyframes slide{0%{transform:translate3d(-14vw,0,0) scaleX(1.15);opacity:0}18%{transform:translate3d(0,0,0);opacity:1}80%{transform:translate3d(2vw,0,0);opacity:1}100%{transform:translate3d(6vw,0,0);opacity:0}}
+@media (max-width:900px){.flash b{font-size:44px}.flash small{font-size:14px}.hovbig{min-height:200px}.hovbig .n{font-size:44px}}
+@media (prefers-reduced-motion:reduce){.stage .p,.pick.act::before,.hovbig .img,.ban.act{animation:none}.flash,.flash b{animation-duration:.01s}.flash{display:none}}
+.picks:not(.red) .pick:not(.full){background:linear-gradient(90deg,rgba(59,130,246,.10),rgba(12,11,15,.6) 55%)}
+.picks.red .pick:not(.full){background:linear-gradient(270deg,rgba(239,68,68,.10),rgba(12,11,15,.6) 55%)}
+.pick:not(.full){backdrop-filter:none}
+
+/* smooth: the timer bar shrinks with transform, not width */
+.bar i{width:100%!important;transform-origin:center;transition:transform .26s linear,background .2s;will-change:transform}
+.again{margin:18px auto 0;display:inline-flex;align-items:center;gap:8px;padding:12px 22px;background:var(--you)!important;border:0;color:#fff;font-size:20px;cursor:pointer}
+
+/* Ready check on the board */
+.rc{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;height:100%;min-height:360px;padding:24px}
+.rc .k{font-family:var(--fh);font-weight:700;font-size:16px;letter-spacing:.24em;text-transform:uppercase;color:var(--you)}
+.rc .h{font-family:var(--fh);font-weight:800;font-size:54px;line-height:1.05;text-transform:uppercase;letter-spacing:.03em;margin:6px 0 18px}
+.rcs{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:min(520px,100%);margin-bottom:18px}
+.rs{border:1px solid var(--line);border-radius:6px;padding:14px 10px;background:rgba(255,255,255,.02);transition:border-color .2s,background .2s}
+.rs .t{font-family:var(--fh);font-weight:800;font-size:22px;letter-spacing:.06em;text-transform:uppercase}
+.rs.blue .t{color:#6ea2ff} .rs.red .t{color:#ff7a7a}
+.rs .v{font-weight:600;color:var(--muted)}
+.rs.ok{border-color:#22c55e;background:rgba(34,197,94,.08)} .rs.ok .v{color:#4ade80}
+.rs.me{box-shadow:0 0 0 1px var(--you)}
+/* 3-2-1 */
+.cd{position:fixed;inset:0;z-index:60;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(closest-side,rgba(0,0,0,.55),rgba(0,0,0,0))}
+.cd small{font-family:var(--fh);font-weight:700;font-size:20px;letter-spacing:.3em;text-transform:uppercase;color:rgba(255,255,255,.8)}
+.cd b{font-family:var(--fh);font-weight:800;font-size:200px;line-height:1;color:#fff;text-shadow:0 0 50px var(--you);animation:cdpop .9s cubic-bezier(.2,.9,.2,1) both;will-change:transform,opacity}
+@keyframes cdpop{0%{transform:scale(1.6);opacity:0}25%{transform:scale(1);opacity:1}85%{opacity:1}100%{transform:scale(.85);opacity:0}}
+@media (max-width:900px){.rc .h{font-size:34px}.cd b{font-size:140px}.rc{min-height:0}}
+@media (prefers-reduced-motion:reduce){.cd b{animation:none}}
+@media (max-width:900px){body.readying .board .mid{order:-1}body.readying .picks{grid-template-rows:repeat(5,38px)!important}}
+.board,.top .bans{transition:opacity .3s} body.counting .board{opacity:.25}
+
+/* 👀 Spectator browser */
+.specwrap{display:flex;flex-direction:column;gap:12px;height:100%}
+.specwrap .hovbig,.specwrap .watch{flex:1}
+.specbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.browse{display:inline-flex;align-items:center;gap:8px;margin-left:auto;padding:10px 16px;border-radius:6px;border:1px solid var(--you);background:var(--you2);color:#fff;font-family:var(--fh);font-weight:700;font-size:17px;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;transition:background .15s}
+.browse:hover{background:rgba(224,90,208,.3)} .browse.sm{padding:7px 12px;font-size:15px;margin-left:0}
+.ideas{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:0}
+.ideas.big{margin:0 0 10px}
+.ideas .lbl{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.14em;margin-right:4px;font-weight:600}
+.idea-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 3px;border-radius:99px;border:1px solid rgba(224,90,208,.45);background:rgba(224,90,208,.1);color:#fff;font-size:13px;cursor:pointer;font-family:inherit}
+.idea-chip img{width:24px;height:24px;border-radius:50%}
+.idea-chip.gone{opacity:.4;text-decoration:line-through;border-color:var(--line);background:transparent}
+.ch.idea{border-color:var(--you)!important;box-shadow:0 0 0 2px var(--you)!important;background:var(--you2)!important;position:relative}
+.ch.idea::after{content:"★";position:absolute;top:4px;right:6px;color:#fff;font-size:13px;text-shadow:0 0 6px var(--you)}
+.livestrip{position:relative;min-height:66px;border-radius:6px;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;margin-bottom:10px;background:#16141b;border:1px solid var(--line)}
+.livestrip.blue{border-color:rgba(59,130,246,.55)} .livestrip.red{border-color:rgba(239,68,68,.55)}
+.livestrip .bg{position:absolute;inset:0;background:center 22%/cover no-repeat;opacity:.5}
+.livestrip .bg::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.85),rgba(0,0,0,.2))}
+.livestrip>*:not(.bg){position:relative}
+.livestrip .k{font-family:var(--fh);font-weight:700;font-size:14px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.livestrip.blue .k{color:#93b8ff} .livestrip.red .k{color:#ff9a9a}
+.livestrip .n{font-family:var(--fh);font-weight:800;font-size:28px;line-height:1.05;text-transform:uppercase;color:#fff}
+@media (max-width:900px){.browse:not(.sm){width:100%;justify-content:center;margin-left:0}.livestrip .n{font-size:22px}.livestrip .k{font-size:12px;letter-spacing:.1em}}
+.browse{white-space:nowrap;flex:none}
+
+/* smoother: a calm backdrop (no constant full-screen animation), hovered champions fade in */
+.stage .p{animation:none!important}
+.pick[data-act] .img{opacity:0;transition:opacity .28s ease}
+.pick[data-act].hov .img{opacity:1}
+.pick[data-act] .nm{transition:opacity .2s}
+.hovbig .img{transition:opacity .17s ease}
+.flash b{animation-timing-function:cubic-bezier(.22,1,.36,1)!important}
+.flash small{animation:slide 1.25s cubic-bezier(.22,1,.36,1) both}
+/* spectator bar: centred */
+.specbar{flex-direction:column;justify-content:center;align-items:center;text-align:center}
+.specbar .browse{margin-left:0}
+.specbar .ideas{justify-content:center}
+/* role labels + role confirmation */
+.prole{position:absolute;top:8px;z-index:3;display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 4px;border-radius:99px;background:rgba(0,0,0,.55);font-family:var(--fh);font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#fff}
+.picks:not(.red) .prole{right:8px} .picks.red .prole{left:8px}
+.prole img{width:16px;height:16px}
+.rolesc{display:flex;flex-direction:column;align-items:center;text-align:center;padding:18px 10px}
+.rolesc .k{font-family:var(--fh);font-weight:700;font-size:15px;letter-spacing:.24em;text-transform:uppercase;color:var(--you)}
+.rolesc .h{font-family:var(--fh);font-weight:800;font-size:44px;line-height:1.05;text-transform:uppercase;margin:4px 0 6px}
+.rrows{display:flex;flex-direction:column;gap:8px;width:min(620px,100%);margin:16px 0}
+.rrow{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.02)}
+.rrow .ci{width:44px;height:44px;border-radius:6px}
+.rrow .rn{flex:1;text-align:left;font-family:var(--fh);font-weight:700;font-size:20px;text-transform:uppercase;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rbtns{display:flex;gap:4px}
+.rb{display:inline-flex;align-items:center;gap:5px;padding:6px 9px;border-radius:6px;border:1px solid var(--line);background:#16141b;color:var(--muted);font-family:var(--fh);font-weight:700;font-size:14px;text-transform:uppercase;cursor:pointer;transition:background .12s,border-color .12s}
+.rb img{width:18px;height:18px;opacity:.7}
+.rb.on{border-color:var(--you);background:var(--you2);color:#fff} .rb.on img{opacity:1}
+.bluet{color:#6ea2ff} .redt{color:#ff7a7a}
+@media (max-width:900px){.rb span{display:none}.rolesc .h{font-size:32px}.rrow .rn{font-size:16px}}
+
+/* ══ NTNUI club theme ═══════════════════════════════════════════
+   Matches ntnuiesport.com: Anton for headings, Inter for the rest,
+   club purple/pink accents, side colours only where they mean something. */
+:root{
+  --fh:"Anton",Impact,"Arial Narrow",sans-serif; --fb:"Inter",system-ui,sans-serif;
+  --bg:#0D0B10; --panel:#1A1620; --panel2:#221C29; --line:#2A2433; --text:#F4F1F7; --muted:#A9A1B3; --dim:#8E86A0;
+  --club:#8C007E; --you:#E05AD0; --you2:rgba(224,90,208,.14); --brand:#E05AD0; --gold:#E05AD0;
+  --blue:#3B82F6; --blue2:rgba(59,130,246,.14); --red:#EF4444; --red2:rgba(239,68,68,.14);
+  --r-lg:16px; --r-md:12px; --r-sm:10px;
+}
+html{background:var(--bg)!important}
+body{background:transparent!important;color:var(--text);font-family:var(--fb);font-weight:500} /* transparent: the glow layer behind the page must show through */
+header{background:transparent!important;border-bottom:1px solid var(--line)!important}
+header .t1{font-family:var(--fh);font-weight:400;letter-spacing:.06em;text-transform:uppercase}
+
+/* headings: Anton, uppercase, a little air between letters */
+.tname span,.clock .ph,.clock .sec,.clock .done,.done .big,.reveal .big,.join h1,.seat .big,.vs,.watch .vs,.pick .nm,.hovbig .n,.livestrip .n,
+.rc .h,.rolesc .h,.rrow .rn,.flash b,.cd b,.wanted h3,.mp .n,.coin .f,.toss{font-family:var(--fh)!important;font-weight:400!important;text-transform:uppercase;letter-spacing:.03em}
+/* everything small: Inter 600–700 */
+.pick .tag,.lane,.pill,.mini,.spec,.rb,.prole,.lock,.readybtn,.browse,.ideas .lbl,.livestrip .k,.hovbig .k,.rc .k,.rolesc .k,.rs .t,.mp .tag,.sbtn,.sideb,
+.flash small,.cd small,.reveal .k,.seat .st,.yourturn,.tp,.link,.idea-chip,.ch .n,.tools input,.toast,.fact,.muted,.small{font-family:var(--fb)!important}
+.pick .tag,.lane,.pill,.mini,.spec,.prole,.lock,.readybtn,.browse,.ideas .lbl,.livestrip .k,.hovbig .k,.rc .k,.rolesc .k,.rs .t,.sbtn,.sideb,.flash small,.cd small,.reveal .k,.tp{font-weight:700!important;letter-spacing:.08em;text-transform:uppercase}
+
+/* backdrop: one soft glow that follows whose turn it is */
+.stage{background:var(--bg)!important}
+.stage i{transition:opacity .6s ease!important}
+.stage .g{display:none}
+.stage .p{opacity:.45!important;background:radial-gradient(closest-side,rgba(140,0,126,.22),rgba(140,0,126,0))!important}
+.stage .b{width:90vw!important;height:150vh!important;left:-45vw!important;top:-25vh!important;background:radial-gradient(closest-side,rgba(59,130,246,.25),rgba(59,130,246,0))!important}
+.stage .r{width:90vw!important;height:150vh!important;right:-45vw!important;left:auto!important;top:-25vh!important;background:radial-gradient(closest-side,rgba(239,68,68,.25),rgba(239,68,68,0))!important}
+.stage .d{width:100vw;height:100vh;left:0;top:0;border-radius:0!important;background:radial-gradient(60% 55% at 50% 45%,rgba(224,90,208,.22),rgba(140,0,126,.14) 45%,rgba(140,0,126,0) 75%)}
+body.turn-blue .stage .p,body.turn-red .stage .p,body.drafted .stage .p{opacity:0!important}
+body.drafted .stage .d{opacity:1}
+
+/* top bar */
+.top{align-items:end}
+.side{transition:opacity .4s ease}
+body.turn-blue .s2,body.turn-red .s1{opacity:.6}
+.tname{display:flex!important;align-items:center;gap:12px;font-size:36px!important;line-height:1;text-shadow:none!important;transition:text-shadow .4s}
+.tname.red{justify-content:flex-end}
+body.turn-blue .tname.blue{text-shadow:0 0 22px rgba(59,130,246,.55)!important}
+body.turn-red .tname.red{text-shadow:0 0 22px rgba(239,68,68,.55)!important}
+.tp{display:none;font-style:normal;font-size:11px;padding:5px 10px;border-radius:99px;line-height:1;color:#fff}
+.tp:not(:empty){display:inline-block}
+.s1 .tp{background:var(--blue)} .s2 .tp{background:var(--red)}
+.tp:not(:empty){animation:tpPulse 1.4s ease-in-out infinite}
+@keyframes tpPulse{0%,100%{opacity:1}50%{opacity:.55}}
+.clock .ph{font-size:20px!important;letter-spacing:.08em!important;color:var(--muted)}
+.clock .ph.blue{color:var(--blue)!important} .clock .ph.red{color:var(--red)!important}
+.clock .ph.done-ph{color:var(--you)!important}
+.clock .sec{font-size:72px!important;line-height:1.02!important;color:var(--text)!important;letter-spacing:.02em!important;text-shadow:none!important}
+.clock .sec.low{color:var(--red)!important}
+.bar{height:4px!important;border-radius:99px!important;background:rgba(255,255,255,.06)!important;overflow:hidden}
+.bar i{border-radius:99px!important;box-shadow:none!important}
+.clock .done{font-size:84px!important;line-height:1!important;color:transparent!important;background:linear-gradient(90deg,var(--you),var(--club));-webkit-background-clip:text;background-clip:text;
+  animation:ggPop .5s cubic-bezier(.2,1.4,.4,1) both;text-shadow:none!important}
+@keyframes ggPop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+
+/* bans: rounded squares, faded art, thin red slash */
+.ban{border-radius:var(--r-sm)!important;border:1px solid var(--line)!important;background:var(--panel)!important;overflow:hidden}
+.bans .ban{--sc:var(--blue)} .bans.red .ban{--sc:var(--red)}
+.ban.x img{filter:grayscale(1)!important;opacity:.5!important}
+.ban.x::after{height:2px!important;background:var(--red)!important;box-shadow:none!important}
+.ban.act{border-color:var(--sc)!important;box-shadow:0 0 0 1px var(--sc)!important;animation:none!important;position:relative}
+.ban.act::before{content:"";position:absolute;inset:-1px;border-radius:inherit;box-shadow:0 0 14px var(--sc),inset 0 0 10px var(--sc);animation:glowPulse 1.2s ease-in-out infinite alternate;pointer-events:none}
+.ban.slam{animation:lockIn .25s cubic-bezier(.2,.9,.3,1.25) both}
+.ban.slam img{animation:none!important}
+
+/* pick cards */
+.pick{--sc:var(--blue);border-radius:var(--r-md)!important;border:1px solid var(--line)!important;border-left:3px solid var(--sc)!important;background:var(--panel)!important;overflow:hidden;box-shadow:none!important}
+.picks.red .pick,.pick.red{--sc:var(--red)}
+.pick:not(.full){background:linear-gradient(90deg,color-mix(in srgb,var(--sc) 9%,var(--panel)),var(--panel) 60%)!important}
+.pick.full .img{transform:none!important;transition:transform .6s ease!important}
+.pick.full:hover .img{transform:scale(1.04)!important}
+.pick.full .img::after,.pick.full.blue .img::after,.pick.full.red .img::after{background:linear-gradient(to top,rgba(13,11,16,.96) 2%,rgba(13,11,16,.55) 35%,rgba(13,11,16,0) 65%)!important}
+.pick .nm{font-size:28px!important;letter-spacing:.03em!important;text-shadow:0 2px 14px rgba(0,0,0,.6)!important}
+.pick .pl{position:absolute;z-index:3;bottom:46px;font-family:var(--fb);font-weight:600;font-size:13px;color:rgba(244,241,247,.88);letter-spacing:.01em;max-width:80%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.picks:not(.red) .pick .pl{left:16px} .picks.red .pick .pl{right:16px;text-align:right}
+.pick .tag{font-size:11px!important;color:var(--muted)!important}
+.pick.act::before{display:none!important}
+.pick.act{border-color:var(--sc)!important;box-shadow:none!important}
+.pick.act::after{content:"";position:absolute;inset:-1px;border-radius:inherit;border:2px solid var(--sc);box-shadow:0 0 18px var(--sc),inset 0 0 16px color-mix(in srgb,var(--sc) 40%,transparent);animation:glowPulse 1.3s ease-in-out infinite alternate;pointer-events:none;z-index:4}
+.pick.act .tag{color:var(--sc)!important}
+@keyframes glowPulse{from{opacity:.45}to{opacity:1}}
+/* lock-in: quick scale-in + a flash of the side colour */
+.pick.slam{animation:lockIn .25s cubic-bezier(.2,.9,.3,1.25) both!important}
+.pick.slam .img{animation:imgIn .35s ease both!important}
+.pick.slam::after,.ban.slam::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--sc);animation:flashOut .45s ease-out both;pointer-events:none;z-index:5}
+@keyframes lockIn{from{transform:scale(.92)}to{transform:scale(1)}}
+@keyframes imgIn{from{opacity:0}to{opacity:1}}
+@keyframes flashOut{from{opacity:.55}to{opacity:0}}
+
+/* panels, buttons, grid: rounded, quiet borders */
+.mid{background:var(--panel)!important;border:1px solid var(--line)!important;border-radius:var(--r-lg)!important}
+.ch{border-radius:var(--r-sm)!important;border-color:var(--line)!important}
+.ch img{border-radius:8px!important}
+.ch:not(.used):hover{box-shadow:0 8px 20px -10px var(--you)!important}
+.lane,.tools input,.mini,.spec,.link,.rb,.idea-chip{border-color:var(--line)!important}
+.lane,.tools input,.mini,.spec,.rb{border-radius:var(--r-sm)!important}
+.lane.on{background:var(--you2)!important;border-color:var(--you)!important;color:var(--text)!important}
+.lock,.readybtn,.browse{border-radius:var(--r-md)!important}
+.lock{background:var(--you)!important;color:#fff!important}
+.lock:disabled{background:var(--panel2)!important;color:var(--dim)!important}
+.seat,.rs,.rrow,.hovbig,.livestrip,.wcard,.toast{border-radius:var(--r-md)!important;border-color:var(--line)!important}
+.seat{background:var(--panel)!important}
+.hovbig::after{background:linear-gradient(to top,var(--bg) 4%,rgba(13,11,16,.25) 60%,transparent)!important}
+.hovbig .n{font-size:76px!important}
+.done .big,.reveal .big{font-size:56px!important;letter-spacing:.04em!important;color:var(--text)!important}
+.watch .vs{background:linear-gradient(90deg,var(--blue),var(--you),var(--red));-webkit-background-clip:text;background-clip:text;color:transparent!important;filter:none!important}
+.flash b{font-size:80px!important}
+.cd b{font-size:200px!important;text-shadow:0 0 40px rgba(224,90,208,.5)!important}
+.pill{border-radius:99px!important}
+
+/* phones and narrow laptops */
+@media (max-width:1320px){.tname{font-size:30px!important}.clock .sec{font-size:62px!important}.pick .nm{font-size:24px!important}}
+@media (max-width:900px){
+  .tname{font-size:24px!important;gap:8px}.tname.red{justify-content:center!important}.tname.blue{justify-content:center}
+  .tp{font-size:10px;padding:4px 8px}
+  .clock .sec{font-size:52px!important}.clock .done{font-size:60px!important}
+  .pick .nm{font-size:20px!important}.pick .pl{bottom:34px;font-size:12px}
+  .done .big,.reveal .big{font-size:38px!important}.hovbig .n{font-size:44px!important}.flash b{font-size:46px!important}
+}
+@media (prefers-reduced-motion:reduce){
+  .tp:not(:empty),.ban.act::before,.pick.act::after,.clock .done,.pick.slam,.pick.slam .img,.pick.slam::after,.ban.slam,.ban.slam::before{animation:none!important}
+  .pick.slam::after,.ban.slam::before{display:none}
+  .stage i,.side{transition:none!important}
+}
+
+/* ══ Bedazzle (only transform/opacity animate — stays smooth) ══ */
+header{position:relative}
+header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:linear-gradient(90deg,transparent,var(--club) 20%,var(--you) 50%,var(--club) 80%,transparent);opacity:.85}
+.stage .b{background:radial-gradient(closest-side,rgba(59,130,246,.34),rgba(59,130,246,0))!important}
+.stage .r{background:radial-gradient(closest-side,rgba(239,68,68,.34),rgba(239,68,68,0))!important}
+.mid{position:relative;background:linear-gradient(180deg,#1E1926,#16121B)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+
+/* your turn: the middle panel glows, a bold banner says so */
+body.myturn .mid::before{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
+  box-shadow:0 0 0 1.5px var(--you),0 0 44px rgba(224,90,208,.38),inset 0 0 40px rgba(224,90,208,.07);animation:glowPulse 1.6s ease-in-out infinite alternate}
+.mid>*{position:relative;z-index:1}
+.yourturn .pill{display:inline-flex!important;align-items:center;gap:10px;font-size:15px!important;padding:10px 18px!important;border:0!important;color:#fff!important;
+  background:linear-gradient(90deg,var(--club),var(--you))!important;box-shadow:0 8px 26px -8px rgba(224,90,208,.75)}
+.yourturn .pill::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;animation:tpPulse 1s ease-in-out infinite}
+
+/* champion tiles: art zooms inside the frame, the chosen one glows */
+.grid{gap:10px!important}
+.ch{position:relative;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;border-radius:12px!important;
+  transition:transform .16s cubic-bezier(.2,.8,.2,1)!important;color:var(--muted)}
+.ch .pic{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:var(--panel2);box-shadow:0 0 0 1px var(--line);transition:box-shadow .15s}
+.ch .pic img{width:100%!important;height:100%!important;object-fit:cover;border-radius:0!important;transform:scale(1.08);transition:transform .28s cubic-bezier(.2,.8,.2,1),filter .2s;aspect-ratio:auto!important}
+.ch .pic::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 2px var(--you);opacity:0;transition:opacity .15s;pointer-events:none}
+.ch .n{font-size:12px!important;font-weight:600;margin-top:6px!important;color:var(--muted);transition:color .15s}
+.ch:not(.used):hover{transform:translateY(-2px)!important;box-shadow:none!important}
+.ch:not(.used):hover .pic img{transform:scale(1.18)}
+.ch:not(.used):hover .pic::after{opacity:.5}
+.ch:not(.used):hover .n{color:var(--text)}
+.ch.sel{transform:translateY(-3px) scale(1.05)!important;box-shadow:none!important;background:transparent!important}
+.ch.sel .pic{box-shadow:0 0 0 1px var(--you),0 0 24px rgba(224,90,208,.6)}
+.ch.sel .pic::after{opacity:1;box-shadow:inset 0 0 0 3px var(--you)}
+.ch.sel .pic::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(to top,rgba(224,90,208,.38),transparent 60%);pointer-events:none}
+.ch.sel .n{color:#fff}
+.ch.used{opacity:.42!important;filter:none!important}
+.ch.used .pic img{filter:grayscale(1) brightness(.55)}
+.ch.idea{background:transparent!important;box-shadow:none!important} .ch.idea .pic{box-shadow:0 0 0 2px var(--you),0 0 18px rgba(224,90,208,.45)}
+.grid.off .ch{opacity:.55}
+
+/* search + lanes */
+.tools input{background:var(--panel2)!important;border:1px solid var(--line)!important;border-radius:12px!important;color:var(--text)!important;transition:border-color .15s,box-shadow .15s}
+.tools input:focus{border-color:var(--you)!important;box-shadow:0 0 0 3px rgba(224,90,208,.18)!important;outline:none}
+.lane{border-radius:99px!important;background:var(--panel2)!important;transition:background .15s,border-color .15s}
+.lane.on{background:linear-gradient(90deg,rgba(140,0,126,.55),rgba(224,90,208,.45))!important;border-color:var(--you)!important}
+
+/* lock in: club gradient with a shine */
+.lock,.lock.blue,.lock.red{position:relative;overflow:hidden;background:linear-gradient(90deg,var(--club),var(--you))!important;color:#fff!important;box-shadow:0 10px 30px -10px rgba(224,90,208,.75)!important;font-size:17px!important;letter-spacing:.1em!important}
+.lock:not(:disabled)::after{content:"";position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);transform:translateX(-130%);animation:shine 2.4s ease-in-out infinite}
+@keyframes shine{55%,100%{transform:translateX(320%)}}
+.lock:disabled,.lock.blue:disabled,.lock.red:disabled{background:var(--panel2)!important;box-shadow:none!important;color:var(--dim)!important}
+.mini{background:var(--panel2)!important}
+
+/* finished: no "draft complete"/"GG" — just the board, tidy */
+body.drafted .clock{min-height:0}
+body.drafted .mid{min-height:0!important}
+.done{padding:26px 16px!important}
+.done>.muted:first-child{font-size:17px;color:var(--text);font-weight:600}
+
+/* ✏️ fix a mistake */
+.fixable{cursor:pointer}
+.pick.fixable:hover::before{content:"✎  Change";display:block!important;position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:6;white-space:nowrap;
+  font:700 11px var(--fb);letter-spacing:.1em;text-transform:uppercase;padding:5px 11px;border-radius:99px;background:rgba(13,11,16,.82);color:#fff;border:1px solid var(--line)}
+.ban.fixable:hover{box-shadow:0 0 0 2px var(--you)!important}
+.fixov{position:fixed;inset:0;z-index:70;background:rgba(5,3,8,.72);display:flex;align-items:center;justify-content:center;padding:16px;animation:imgIn .15s ease}
+.fixbox{width:min(760px,100%);max-height:86vh;display:flex;flex-direction:column;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 30px 80px -20px #000}
+.fixbox.blue{border-top:3px solid var(--blue)} .fixbox.red{border-top:3px solid var(--red)}
+.fixbox .fk{font:700 12px var(--fb);letter-spacing:.16em;text-transform:uppercase;color:var(--you)}
+.fixbox .fh{font-family:var(--fh);font-size:34px;line-height:1.05;text-transform:uppercase;letter-spacing:.02em}
+.fixbox input{background:var(--panel2);border:1px solid var(--line);border-radius:12px;color:var(--text);padding:11px 14px;font:500 15px var(--fb)}
+.fixbox input:focus{border-color:var(--you);outline:none;box-shadow:0 0 0 3px rgba(224,90,208,.18)}
+.fixgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:10px;overflow:auto;padding:4px 2px;min-height:120px}
+.fixgrid .ch{cursor:pointer;font:inherit}
+.fixbox .link{align-self:center}
+.fixbar{position:fixed;left:50%;top:78px;transform:translateX(-50%);z-index:65;display:flex;align-items:center;gap:14px;width:min(660px,calc(100% - 24px));padding:12px 14px;
+  border-radius:16px;background:rgba(26,22,32,.97);border:1px solid var(--line);box-shadow:0 20px 60px -15px #000;animation:barIn .3s cubic-bezier(.2,.9,.3,1.2) both}
+.fixbar.blue{border-left:4px solid var(--blue)} .fixbar.red{border-left:4px solid var(--red)}
+.fixbar .fa{width:72px;height:52px;border-radius:10px;background:center 20%/cover no-repeat var(--panel2);flex:none}
+.fixbar .ft{flex:1;min-width:0;font-size:14px;line-height:1.4}
+.fixbar .fk{font:700 11px var(--fb);letter-spacing:.14em;text-transform:uppercase;color:var(--you);margin-bottom:2px}
+.fixbar s{color:var(--dim)} .fixbar b{font-weight:700;color:#fff}
+.fixbar .fb{display:flex;gap:8px;align-items:center;flex:none}
+.fixbar .readybtn{padding:9px 18px!important;font-size:14px!important;margin:0!important;background:linear-gradient(90deg,var(--club),var(--you))!important;color:#fff!important;border:0!important;box-shadow:0 8px 22px -8px rgba(224,90,208,.7)}
+@keyframes barIn{from{transform:translate(-50%,-18px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+@media (min-width:901px){.fixbar{top:auto;bottom:20px;left:auto;right:20px;transform:none;width:min(500px,42vw);animation-name:barInR}}
+@keyframes barInR{from{transform:translateY(18px);opacity:0}to{transform:none;opacity:1}}
+@media (max-width:900px){.fixbar{top:70px;flex-wrap:wrap}.fixbar .fa{width:56px;height:44px}.fixbox .fh{font-size:26px}}
+
+@media (prefers-reduced-motion:reduce){
+  body.myturn .mid::before,.yourturn .pill::before,.lock:not(:disabled)::after,.fixbar,.fixov{animation:none!important}
+  .ch,.ch .pic img{transition:none!important}
+}
+
+/* ══ Turn colours: every accent follows the team that's picking (pink between turns) ══ */
+@property --ac{syntax:'<color>';inherits:true;initial-value:#E05AD0}
+@property --ac2{syntax:'<color>';inherits:true;initial-value:#8C007E}
+:root{--ac:#E05AD0;--ac2:#8C007E;--acg:rgba(224,90,208,.42)}
+body.turn-blue{--ac:#3B82F6;--ac2:#1D4ED8;--acg:rgba(59,130,246,.45)}
+body.turn-red{--ac:#EF4444;--ac2:#B91C1C;--acg:rgba(239,68,68,.45)}
+header::after{background:linear-gradient(90deg,transparent,var(--ac2) 18%,var(--ac) 50%,var(--ac2) 82%,transparent)!important;box-shadow:0 0 14px var(--acg);opacity:1!important}
+/* the box around the champions: always glows in the turn colour, stronger + pulsing on your turn */
+.mid{border-color:color-mix(in srgb,var(--ac) 35%,var(--line))!important}
+.mid::before{content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;z-index:0;
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--ac) 45%,transparent),0 0 34px color-mix(in srgb,var(--ac) 22%,transparent)}
+body.myturn .mid::before{box-shadow:0 0 0 1.5px var(--ac),0 0 50px var(--acg),inset 0 0 42px color-mix(in srgb,var(--ac) 9%,transparent)!important}
+.yourturn .pill{background:linear-gradient(90deg,var(--ac2),var(--ac))!important;box-shadow:0 8px 28px -8px var(--acg),0 0 22px color-mix(in srgb,var(--ac) 30%,transparent)!important}
+.lock,.lock.blue,.lock.red{background:linear-gradient(90deg,var(--ac2),var(--ac))!important;box-shadow:0 10px 32px -10px var(--acg),0 0 24px color-mix(in srgb,var(--ac) 28%,transparent)!important}
+.lock:disabled,.lock.blue:disabled,.lock.red:disabled{background:var(--panel2)!important;box-shadow:none!important}
+.lane.on{background:linear-gradient(90deg,color-mix(in srgb,var(--ac2) 60%,transparent),color-mix(in srgb,var(--ac) 45%,transparent))!important;border-color:var(--ac)!important;box-shadow:0 0 16px color-mix(in srgb,var(--ac) 30%,transparent)}
+.tools input:focus{border-color:var(--ac)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 22%,transparent)!important}
+.ch:not(.used):hover .pic::after{box-shadow:inset 0 0 0 2px var(--ac)}
+.ch.sel .pic{box-shadow:0 0 0 1px var(--ac),0 0 26px var(--acg)!important}
+.ch.sel .pic::after{box-shadow:inset 0 0 0 3px var(--ac)!important}
+.ch.sel .pic::before{background:linear-gradient(to top,color-mix(in srgb,var(--ac) 40%,transparent),transparent 60%)!important}
+/* side bars down the pick columns (blue left, red right) — they glow on their team's turn */
+.picks::before{border-radius:99px;transition:box-shadow .5s ease,opacity .5s ease;opacity:.75}
+.picks.red::before{left:auto!important;right:-12px;background:var(--red)!important}
+body.turn-blue .picks:not(.red)::before{opacity:1;box-shadow:0 0 14px var(--blue),0 0 30px rgba(59,130,246,.5)}
+body.turn-red .picks.red::before{opacity:1;box-shadow:0 0 14px var(--red),0 0 30px rgba(239,68,68,.5)}
+/* more glow, cheap: the timer, its bar, locked-in cards, side names */
+.clock .sec{text-shadow:0 0 30px var(--acg)!important}
+.bar i{box-shadow:0 0 12px var(--acg)!important}
+.pick.full{box-shadow:0 8px 26px -14px var(--sc)!important}
+.picks:not(.red) .pick.full{box-shadow:-6px 0 22px -14px var(--blue),0 8px 26px -14px var(--blue)!important}
+.picks.red .pick.full{box-shadow:6px 0 22px -14px var(--red),0 8px 26px -14px var(--red)!important}
+body.turn-blue .tname.blue{text-shadow:0 0 18px rgba(59,130,246,.7),0 0 40px rgba(59,130,246,.35)!important}
+body.turn-red .tname.red{text-shadow:0 0 18px rgba(239,68,68,.7),0 0 40px rgba(239,68,68,.35)!important}
+@media (max-width:900px){.picks.red::before{right:-7px}}
+@media (prefers-reduced-motion:reduce){body{transition:none}.picks::before{transition:none}}
+.lock,.lock.blue,.lock.red{border:0!important;outline:none}
+.fixbox input:focus{border-color:var(--ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 22%,transparent)}
+
+/* join screen: hovering a side fills the card with the team colour and lights the bottom of the screen */
+.stage .hb,.stage .hr{width:130vw;height:70vh;left:-15vw;bottom:-38vh;top:auto!important;border-radius:50%}
+.stage .hb{background:radial-gradient(closest-side,rgba(59,130,246,.55),rgba(29,78,216,.22) 55%,rgba(29,78,216,0))}
+.stage .hr{background:radial-gradient(closest-side,rgba(239,68,68,.55),rgba(185,28,28,.22) 55%,rgba(185,28,28,0))}
+body.hov-blue .stage .hb,body.hov-red .stage .hr{opacity:1}
+.seat{position:relative;overflow:hidden;transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .3s ease,border-color .3s ease!important}
+.seat::before{content:"";position:absolute;inset:0;z-index:0;opacity:0;transition:opacity .3s ease;pointer-events:none}
+.seat.blue::before{background:linear-gradient(160deg,#4F8FF7,#1D4ED8 70%,#1E3A8A)}
+.seat.red::before{background:linear-gradient(160deg,#F45B5B,#DC2626 70%,#991B1B)}
+.seat>*{position:relative;z-index:1;transition:color .25s ease,opacity .25s ease}
+.seat:not(.taken):hover{transform:translateY(-4px)}
+.seat.blue:not(.taken):hover{border-color:#60A5FA!important;box-shadow:0 22px 60px -16px rgba(59,130,246,.75),0 0 0 1px rgba(96,165,250,.6)!important}
+.seat.red:not(.taken):hover{border-color:#F87171!important;box-shadow:0 22px 60px -16px rgba(239,68,68,.75),0 0 0 1px rgba(248,113,113,.6)!important}
+.seat:not(.taken):hover::before{opacity:1}
+.seat:not(.taken):hover .big,.seat:not(.taken):hover .icon,.seat:not(.taken):hover .icon svg{color:#fff!important;stroke:#fff}
+.seat:not(.taken):hover .st{color:rgba(255,255,255,.88)!important}
+@media (prefers-reduced-motion:reduce){.seat,.seat::before,.seat>*{transition:none!important}.seat:not(.taken):hover{transform:none}}
+
+/* sleek: a wide middle with small, tight champion icons (desktop) */
+@media (min-width:901px){
+  .top,.board{grid-template-columns:minmax(240px,1fr) minmax(0,1100px) minmax(240px,1fr)!important;gap:16px!important} /* the champion grid keeps its size; the pick columns take the rest */
+  main{padding:12px 12px 14px!important}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))!important;gap:8px 8px!important;padding:4px 2px!important}
+  .ch .pic{border-radius:10px}
+  .ch .n{font-size:11px!important;margin-top:4px!important;font-weight:500}
+  .ch:not(.used):hover .pic img{transform:scale(1.14)}
+  .ch.sel{transform:translateY(-2px) scale(1.06)!important}
+  .ch.sel .pic{box-shadow:0 0 0 1px var(--ac),0 0 16px var(--acg)!important}
+  .pick .nm{font-size:24px!important}
+  .tname{font-size:32px!important}
+}
+
+/* ══ Performance: nothing animates that forces the page to repaint ══
+   Big glows are static (painted once). The few things that pulse are small and sit on their own GPU layer,
+   so a pulse never repaints the board. */
+body.myturn .mid::before{animation:none!important}
+.lock:not(:disabled)::after{display:none!important}
+.bar i.urgent,.clock .sec.low{will-change:opacity}
+.stage .p{animation:none!important}
+.grid{contain:content}
+.ch{contain:layout style}
+
+/* champion tiles: instant, crisp feedback (nothing that repaints the picture while it animates) */
+.ch{transition:transform .09s ease-out!important}
+.ch .pic,.ch .n,.ch .pic::after{transition:none!important}
+.ch .pic img,.ch:not(.used):hover .pic img{transform:none!important;transition:none!important}
+.ch:not(.used):hover{transform:translateY(-2px)!important}
+.ch:not(.used):hover .pic::after{opacity:.9!important}
+.ch.sel{transform:translateY(-2px) scale(1.04)!important}
+.grid.off .ch:hover{transform:none!important}
+.ch:active:not(.used){transform:scale(.97)!important}
+.pick .img{transition:opacity .14s ease-out!important}
+.tp:not(:empty),.ban.act::before,.pick.act::after,.yourturn .pill::before{will-change:opacity}
+
+/* glows: screen-sized gradients painted into ONE background layer (no oversized GPU layers to blend every frame) */
+.stage{position:fixed;inset:0;contain:strict;transform:translateZ(0)}
+.stage i[class]{will-change:auto!important;inset:0!important;width:auto!important;height:auto!important;left:0!important;right:0!important;top:0!important;bottom:0!important;border-radius:0!important;transform:none!important}
+.stage .p{background:radial-gradient(70% 45% at 50% 0%,rgba(140,0,126,.22),rgba(140,0,126,0) 70%)!important}
+.stage .b{background:radial-gradient(55% 80% at 0% 50%,rgba(59,130,246,.34),rgba(59,130,246,0) 72%)!important}
+.stage .r{background:radial-gradient(55% 80% at 100% 50%,rgba(239,68,68,.34),rgba(239,68,68,0) 72%)!important}
+.stage .d{background:radial-gradient(55% 55% at 50% 45%,rgba(224,90,208,.22),rgba(140,0,126,.12) 45%,rgba(140,0,126,0) 75%)!important}
+.stage .hb{background:radial-gradient(75% 45% at 50% 100%,rgba(59,130,246,.5),rgba(29,78,216,.18) 50%,rgba(29,78,216,0) 75%)!important}
+.stage .hr{background:radial-gradient(75% 45% at 50% 100%,rgba(239,68,68,.5),rgba(185,28,28,.18) 50%,rgba(185,28,28,0) 75%)!important}
+
+/* ══ Slick pass ══ */
+/* the board fits the screen exactly on desktop: no stray page scroll */
+@media (min-width:901px){
+  body.onboard{height:100vh;display:flex;flex-direction:column}
+  body.onboard main{flex:1;min-height:0;display:flex;flex-direction:column}
+  body.onboard #boardRoot{flex:1;min-height:0;display:flex;flex-direction:column}
+  body.onboard .board{flex:1;min-height:480px;height:auto!important}
+}
+/* choose-your-side: no purple blob; the team glow rises wide and soft from the bottom */
+body.joining .stage .p,body.joining .stage .d{opacity:0!important}
+.stage .hb{background:radial-gradient(150% 75% at 50% 100%,rgba(59,130,246,.42),rgba(29,78,216,.16) 45%,rgba(29,78,216,0) 80%)!important}
+.stage .hr{background:radial-gradient(150% 75% at 50% 100%,rgba(239,68,68,.42),rgba(185,28,28,.16) 45%,rgba(185,28,28,0) 80%)!important}
+.stage .hb,.stage .hr{transition:opacity .25s ease!important}
+/* champion tiles: hover only fades a thin ring on that one tile — nothing moves, nothing else redraws */
+.ch,.ch:hover,.ch:not(.used):hover,.grid.off .ch:hover{transform:none!important;transition:none!important}
+.ch .pic::after{transition:none!important}
+.ch:not(.used):hover .n{color:var(--muted)!important}
+.ch.sel{transform:scale(1.04)!important;transition:transform .1s ease-out!important}
+.ch:active:not(.used){transform:scale(.96)!important}
+/* "Blue picking…" / "is hovering" labels: a solid team chip with white text, readable on any splash */
+.pick.act .tag{color:#fff!important;background:var(--sc);padding:4px 10px;border-radius:999px;top:10px;box-shadow:0 0 16px color-mix(in srgb,var(--sc) 70%,transparent);text-shadow:none!important;letter-spacing:.1em}
+.hovbig .k,.livestrip .k{display:inline-block;color:#fff!important;padding:5px 12px;border-radius:999px;background:var(--club);box-shadow:0 0 18px rgba(140,0,126,.6);text-shadow:none}
+.hovbig.blue .k,.livestrip.blue .k{background:var(--blue);box-shadow:0 0 18px rgba(59,130,246,.6)}
+.hovbig.red .k,.livestrip.red .k{background:var(--red);box-shadow:0 0 18px rgba(239,68,68,.6)}
+.hovbig .k{margin-bottom:10px}
+/* 3-2-1: the overlay stays put, only the digit pops (no giant blurred shadow being redrawn) */
+.cd{background:radial-gradient(40% 40% at 50% 50%,rgba(13,11,16,.75),rgba(13,11,16,0))!important;contain:strict}
+.cd b{display:block;text-shadow:none!important;color:#fff;-webkit-text-stroke:0;animation:cdpop .9s cubic-bezier(.2,.9,.2,1) both}
+.cd .cdn{display:block;position:relative}
+.cd .cdn::before{content:"";position:absolute;left:50%;top:50%;width:340px;height:340px;margin:-170px 0 0 -170px;border-radius:50%;background:radial-gradient(closest-side,rgba(224,90,208,.35),rgba(224,90,208,0));z-index:-1}
+.board,.top .bans{transition:opacity .2s linear!important}
+/* lock-in banner: lighter text shadow */
+.flash b{text-shadow:0 3px 0 rgba(0,0,0,.35)!important}
+/* nothing loops forever: glows are lit and still, so an idle board costs nothing to show */
+.tp:not(:empty),.ban.act::before,.pick.act::after,.yourturn .pill::before,.bar i.urgent,.clock .sec.low,.hovbig .img,body.myturn .mid::before{animation:none!important}
+.ban.act::before,.pick.act::after{opacity:.9}
+.hovbig .img{transform:scale(1.03)}
+/* turn glows switch in one step: fading a full-screen glow forces the whole screen to be redrawn every frame */
+.stage i,.stage i[class]{transition:none!important}
+.stage .hb,.stage .hr{transition:opacity .2s ease!important;will-change:opacity!important}
+/* 3-2-1: the overlay darkens the board itself (its own layer) — the board underneath is never redrawn when it ends */
+body.counting .board,body.counting .top .bans{opacity:1!important}
+.board,.top .bans{transition:none!important}
+.cd{background:radial-gradient(45% 45% at 50% 50%,rgba(13,11,16,.55),rgba(13,11,16,0)),rgba(13,11,16,.72)!important;will-change:opacity}
+/* the champion box wears the club colours (purple → pink); the side colours stay on the sides, the timer and the lock button */
+.mid{border-color:rgba(224,90,208,.38)!important;background:linear-gradient(180deg,#1E1626,#150F1B)!important}
+.mid::before{box-shadow:0 0 0 1px rgba(224,90,208,.42),0 0 36px rgba(140,0,126,.32)!important}
+body.myturn .mid::before{box-shadow:0 0 0 1.5px #E05AD0,0 0 52px rgba(224,90,208,.42),inset 0 0 44px rgba(140,0,126,.16)!important}
+.tools input:focus{border-color:#E05AD0!important;box-shadow:0 0 0 3px rgba(224,90,208,.22)!important}
+/* spectators: the hovered champion gets a team glow rising from the bottom */
+.hovbig::before{content:"";position:absolute;left:0;right:0;bottom:0;height:60%;z-index:1;pointer-events:none;opacity:.95}
+.hovbig.blue::before{background:radial-gradient(85% 100% at 50% 100%,rgba(59,130,246,.55),rgba(29,78,216,.2) 45%,rgba(29,78,216,0) 75%)}
+.hovbig.red::before{background:radial-gradient(85% 100% at 50% 100%,rgba(239,68,68,.55),rgba(185,28,28,.2) 45%,rgba(185,28,28,0) 75%)}
+.hovbig.blue{box-shadow:inset 0 -3px 0 #3B82F6!important} .hovbig.red{box-shadow:inset 0 -3px 0 #EF4444!important}
+.livestrip.blue::before,.livestrip.red::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0}
+.livestrip.blue::before{background:radial-gradient(70% 120% at 50% 100%,rgba(59,130,246,.35),rgba(59,130,246,0) 70%)}
+.livestrip.red::before{background:radial-gradient(70% 120% at 50% 100%,rgba(239,68,68,.35),rgba(239,68,68,0) 70%)}
+.livestrip>*:not(.bg){position:relative;z-index:1}
+.lane.on{background:linear-gradient(90deg,#8C007E,#C23DB4)!important;border-color:#E05AD0!important;box-shadow:0 0 18px rgba(224,90,208,.32)!important;color:#fff!important}
+/* ready check sits on top of the (already drawn) champion board */
+.mid>#rcov{position:absolute;inset:0;z-index:6;border-radius:inherit;background:rgba(21,15,27,.88);will-change:transform;display:flex;align-items:center;justify-content:center}
+#rcov .rc{min-height:0;height:auto}
+/* bigger champion icons */
+@media (min-width:901px){.grid{grid-template-columns:repeat(auto-fill,minmax(82px,1fr))!important;gap:10px!important}.ch .n{font-size:12px!important}}
+/* 3-2-1: the digit fades in on its own layer (smooth even while the page is busy) */
+@keyframes cdIn{from{opacity:0;transform:scale(1.12)}to{opacity:1;transform:scale(1)}}
+.cd b{animation:cdIn .28s cubic-bezier(.2,.8,.2,1) both!important;will-change:transform,opacity}
+/* ⚡ Lite mode: same layout and colours, no glows, no fades */
+.litenote{position:fixed;left:10px;bottom:8px;z-index:70;background:transparent;border:0;color:var(--muted);font:500 11px/1.2 var(--fb);opacity:.55;cursor:pointer;padding:4px 6px}
+.litenote:hover{opacity:1;color:var(--text)}
+body.lite .stage,body.lite .mid::before,body.lite .pick.act::after,body.lite .ban.act::before,body.lite .cd .cdn::before,body.lite .hovbig::before,body.lite .livestrip::before,body.lite .flash::before{display:none!important}
+body.lite *,body.lite *::before,body.lite *::after{text-shadow:none!important;animation-duration:0s!important;animation-delay:0s!important;transition:none!important}
+body.lite .yourturn .pill,body.lite .lock,body.lite .tp,body.lite .seat,body.lite .ch.sel .pic,body.lite .ch.idea .pic,body.lite .pick,body.lite .pick.act .tag,body.lite .hovbig .k,body.lite .livestrip .k,body.lite header::after,body.lite .lane.on,body.lite .readybtn,body.lite .fixbar,body.lite .mid{box-shadow:none!important}
+body.lite .ch.sel .pic{outline:3px solid var(--ac,#E05AD0);outline-offset:-3px}
+body.lite .mid{border-color:#E05AD0!important}
+body.lite .pick.act{border:2px solid var(--sc)!important}
+body.lite .cd{background:rgba(13,11,16,.8)!important}
+body.lite .flash{background:rgba(13,11,16,.85)}
+/* phone: role chips show just the icon (names stay readable); lite switch sits under the page instead of over it */
+@media (max-width:900px){
+  .prole{font-size:0!important;gap:0!important;padding:4px!important}
+  .prole img{width:16px!important;height:16px!important;margin:0!important}
+  .litenote{position:static;display:block;margin:6px auto 10px;text-align:center}
+}
+/* each locked-in card is drawn once on its own layer, so later picks never make it redraw its big splash */
+.pick.full .img{will-change:transform;transform:translateZ(0)}
+</style>
+</head>
+<body>
+<header>
+  <img src="/logo.png" alt="" onerror="this.style.display='none'">
+  <div><div class="t1">NTNUI E-Sport</div><div class="t2" id="sub">League inhouse draft</div></div>
+  <div class="right" id="watching"></div>
+</header>
+<main id="app"><p class="center muted">Loading the draft…</p></main>
+<div class="toast" id="toast"></div>
+<script>
+(function () {
+  const key = location.pathname.split('/')[2] || '';
+  const app = document.getElementById('app');
+  const cid = sessionStorage.getItem('ntnui-cid') || Math.random().toString(36).slice(2, 12);
+  sessionStorage.setItem('ntnui-cid', cid);
+  const SEAT = 'ntnui-draft:' + key;
+  const MEK = 'ntnui-me:' + key; // personal link ("?me=…"), remembered so a refresh keeps it
+  let ME = ''; try { ME = new URLSearchParams(location.search).get('me') || localStorage.getItem(MEK) || ''; if (ME) localStorage.setItem(MEK, ME); } catch (e) { ME = ''; }
+  let autoSeat = false; let roleDraft = null;
+  const ROLE_LIST = [['top', 'Top'], ['jungle', 'Jungle'], ['mid', 'Mid'], ['adc', 'ADC'], ['support', 'Support']];
+  let seat = null; try { seat = JSON.parse(localStorage.getItem(SEAT) || 'null'); } catch (e) { seat = null; }
+  let S = null; let champs = []; let byId = {}; let offset = 0;
+  // 👀 Spectators: a private champion browser + shortlist. Lives only in this browser, never sent anywhere.
+  let browsing = false;
+  const IDEAS = 'ntnui-ideas:' + key;
+  let ideas = []; try { ideas = JSON.parse(localStorage.getItem(IDEAS) || '[]').filter((x) => typeof x === 'string').slice(0, 12); } catch (e) { ideas = []; }
+  const saveIdeas = () => { try { localStorage.setItem(IDEAS, JSON.stringify(ideas)); } catch (e) { /* private mode */ } };
+  let search = ''; let lane = 'all'; let lastTurnMine = false; let gridKey = '';
+  let localHover = null; let hoverBusy = false; let hoverNext = null; let lastJson = '';
+  const svg = (d) => '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+  const ICON = {
+    dice: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1" fill="currentColor"/><circle cx="15" cy="15" r="1" fill="currentColor"/><circle cx="15" cy="9" r="1" fill="currentColor"/><circle cx="9" cy="15" r="1" fill="currentColor"/>'),
+    skip: svg('<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>'),
+    restart: svg('<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/>'),
+    eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+    shield: svg('<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/>'),
+    grid: svg('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>'),
+    back: svg('<path d="M15 6l-6 6 6 6"/>'),
+    swords: svg('<path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6M16 16l4 4M19 21l2-2"/><path d="M9.5 17.5L21 6V3h-3L6.5 14.5"/><path d="M11 19l-6-6M8 16l-4 4M5 21l-2-2"/>'),
+  };
+  const seenPick = new Set(); let primed = false; // for the lock-in slam
+  let justLocked = null; let lastPhase = null;
+  if (!document.querySelector('.stage')) document.body.insertAdjacentHTML('afterbegin', '<div class="stage" aria-hidden="true"><i class="p"></i><i class="b"></i><i class="r"></i><i class="d"></i><i class="hb"></i><i class="hr"></i><i class="g"></i></div>');
+  let flashT = 0;
+  function flash(big, small, cls) {
+    document.querySelectorAll('.flash').forEach((x) => x.remove());
+    const el = document.createElement('div');
+    el.className = 'flash ' + cls; el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<small>' + esc(small) + '</small><b>' + esc(big) + '</b>';
+    document.body.appendChild(el);
+    clearTimeout(flashT); flashT = setTimeout(() => el.remove(), 1300);
+  }
+  const LANES = [['all', 'All', 'fill'], ['top', 'Top', 'top'], ['jungle', 'Jungle', 'jungle'], ['mid', 'Mid', 'mid'], ['adc', 'Bot', 'adc'], ['support', 'Support', 'support']];
+  const FACTS = ['Garen and Lux are siblings from Demacia.', 'Vi and Jinx are sisters from Zaun.', 'Yasuo and Yone are brothers.', 'Kayle and Morgana are twin sisters.',
+    'Darius and Draven are brothers from Noxus.', 'Nunu\'s yeti friend is called Willump.', 'Kindred is two beings in one: Lamb and Wolf.', 'Xayah and Rakan are a couple.',
+    'Zed and Shen both trained under Shen\'s father, Kusho.', 'Teemo\'s title is "the Swift Scout".', 'Jinx\'s ultimate is called Super Mega Death Rocket!',
+    'Rammus is famous for saying "OK."', 'Thresh keeps the souls he collects in his lantern.', 'Heimerdinger is a yordle inventor from Piltover.',
+    'Arcane is set in Piltover and Zaun.', 'Jayce and Viktor once worked together in Piltover.', 'Bard collects chimes all over the map.',
+    'Ivern doesn\'t kill jungle camps — he frees them.', 'Ornn can upgrade his teammates\' items.', 'Faker has won more World Championships than any other player.',
+    'Annie has been in League since the very beginning in 2009.', 'Ezreal\'s title is "the Prodigal Explorer".', 'Aurelion Sol is a star-forging celestial dragon.',
+    'Sett\'s mother is a vastaya and his father is Noxian.', 'Teemo and Heimerdinger are both yordles.'];
+  const factSeed = Math.floor(Math.random() * FACTS.length);
+  const fact = () => 'Did you know? ' + FACTS[(factSeed + (S ? S.step + S.epoch * 7 : 0)) % FACTS.length];
+
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const token = () => (seat && S && seat.epoch === S.epoch ? seat.token : (seat && !S ? seat.token : null));
+  // splash art from the live game client (CommunityDragon) — Riot's Data Dragon still has some pre-rework art (e.g. Fiddlesticks)
+  const oldSplash = new Set();
+  const ddSplash = (id) => 'https://ddragon.leagueoflegends.com/cdn/img/champion/splash/' + encodeURIComponent(id) + '_0.jpg';
+  let cdOk = 0; let cdBad = 0; // if the newer source keeps failing (and never worked), stop trying it this visit
+  const splash = (id) => { const k = byId[id] && byId[id].key; return k && !oldSplash.has(id) && !(cdBad >= 3 && !cdOk) ? 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-splashes/' + k + '/' + k + '000.jpg' : ddSplash(id); };
+  const nameOf = (id) => (byId[id] ? byId[id].name : id);
+  const side = (t) => (t === 1 ? 'blue' : 'red');
+  const Side = (t) => (t === 1 ? 'Blue' : 'Red');
+  function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => { t.style.display = 'none'; }, 3200); }
+  function beep() { /* sounds removed — the glow and banners show whose turn it is */ }
+
+  async function loadChamps() {
+    try { const r = await fetch('/api/champions'); const j = await r.json(); champs = j.list || []; byId = {}; champs.forEach((c) => { byId[c.id] = c; }); } catch (e) { setTimeout(loadChamps, 3000); }
+    warmIcons();
+  }
+  // 🔔 when it's your turn and you're in another tab, the tab title tells you
+  const baseTitle = document.title; let titleT = 0;
+  function yourTurnTitle(on) {
+    clearInterval(titleT); document.title = baseTitle;
+    if (on && document.hidden) { let f = false; titleT = setInterval(() => { f = !f; document.title = f ? '🟢 YOUR TURN!' : baseTitle; if (!document.hidden) { clearInterval(titleT); document.title = baseTitle; } }, 900); }
+  }
+  // ⌨️ just start typing on your turn: the search box catches it. Esc clears the search.
+  document.addEventListener('keydown', (e) => {
+    const si = document.getElementById('search'); if (!si || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (e.key === 'Escape') { if (si.value) { si.value = ''; search = ''; drawGrid(true); } si.blur(); return; }
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || document.getElementById('fixov')) return;
+    if (e.key.length === 1 && /[a-z0-9' .&]/i.test(e.key)) si.focus(); // the key then lands in the box
+  });
+  function warmIcons() { // fetch + decode every champion icon quietly in the background, so the board appears instantly when the draft starts
+    const list = champs.slice(); const idle = window.requestIdleCallback || ((f) => setTimeout(f, 50));
+    const step = () => { const batch = list.splice(0, 12); batch.forEach((c) => { const im = new Image(); im.decoding = 'async'; im.src = c.img; if (im.decode) im.decode().catch(() => {}); }); if (list.length) idle(step); };
+    idle(step);
+  }
+  async function act(action, extra) {
+    const body = Object.assign({ action: action, token: token(), me: ME }, extra || {});
+    try {
+      const r = await fetch('/api/d/' + key + '/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if ('token' in j) { seat = j.token ? { token: j.token, epoch: j.state ? j.state.epoch : 0 } : null; if (seat) localStorage.setItem(SEAT, JSON.stringify(seat)); else localStorage.removeItem(SEAT); }
+      if (j.error) toast(j.error);
+      if (j.state) setState(j.state);
+    } catch (e) { toast('Connection problem — try again.'); }
+  }
+  async function poll() {
+    for (;;) {
+      try {
+        const v = S ? S.v : -1;
+        const r = await fetch('/api/d/' + key + '/state?v=' + v + '&c=' + cid + '&t=' + encodeURIComponent(token() || '') + (ME ? '&me=' + encodeURIComponent(ME) : ''));
+        if (r.status === 404) { const j = await r.json().catch(() => ({})); app.innerHTML = '<div class="over"><h2>Draft not found</h2><p class="muted">' + esc(j.error || 'This link is no longer active.') + '</p></div>'; return; }
+        setState(await r.json());
+        if (S && S.phase === 'over') await new Promise((res) => setTimeout(res, 15000));
+      } catch (e) { await new Promise((res) => setTimeout(res, 2000)); }
+    }
+  }
+  function setState(st) {
+    if (!st || typeof st.v !== 'number') return;
+    if (S && st.v < S.v && st.epoch === S.epoch) return;
+    offset = st.now - Date.now();
+    // your own click shows instantly; a slower server reply about an older click must not flick it back
+    if (localHover) {
+      const myTurn = st.turn && st.you && st.turn.team === st.you && S && S.step === st.step && st.epoch === S.epoch;
+      if (!myTurn || st.hover === localHover.id || Date.now() - localHover.at > 2500) localHover = null;
+      else st.hover = localHover.id;
+    }
+    const js = JSON.stringify(Object.assign({}, st, { now: 0 }));
+    if (S && js === lastJson) return; // nothing changed (e.g. the poll and the click reply carry the same state)
+    lastJson = js;
+    if (seat && seat.epoch !== st.epoch && st.you === 0) { seat = null; localStorage.removeItem(SEAT); }
+    if (S && st.epoch !== S.epoch) { roleDraft = null; autoSeat = false; seenPick.clear(); primed = false; lastPhase = null; document.querySelectorAll('.flash').forEach((x) => x.remove()); }
+    const stepMoved = S && st.you && (st.step !== S.step || st.epoch !== S.epoch);
+    S = st;
+    if (stepMoved && search) { search = ''; const si = document.getElementById('search'); if (si) si.value = ''; gridKey = ''; } // a fresh turn starts with the full list
+    const mine = S.turn && S.you && S.turn.team === S.you;
+    yourTurnTitle(!!mine && S.phase === 'live');
+    if (mine && !lastTurnMine) beep();
+    lastTurnMine = !!mine;
+    render();
+  }
+
+  // ── views ─────────────────────────────────────────
+  function render() {
+    document.getElementById('sub').textContent = S.title ? S.title + ' · nothing is recorded' : 'Match #' + S.matchId + ' · League draft';
+    const wh = S.watching ? ICON.eye + ' ' + S.watching + ' watching' : '';
+    const we = document.getElementById('watching'); if (we._h !== wh) { we._h = wh; we.innerHTML = wh; }
+    const onBoard = S.phase !== 'over' && (S.phase !== 'ready' || !!S.you);
+    if (!onBoard) { // leaving the board: drop its turn colours, glows and countdown
+      const bc = document.body.classList;
+      ['myturn', 'readying', 'turn-blue', 'turn-red', 'drafted', 'counting'].forEach((c) => bc.remove(c));
+      countdown(0); closeFix(); const fb = document.getElementById('fixbar'); if (fb) fb.remove();
+    }
+    document.body.classList.toggle('onboard', onBoard);
+    document.body.classList.toggle('joining', S.phase === 'ready' && !S.you);
+    if (S.phase === 'over') { app.innerHTML = '<div class="over"><h2>This match is over</h2><p class="muted">The draft can\'t be changed anymore.</p></div>'; return; }
+    if (S.phase === 'ready' && !S.you && S.me && S.me.captain && !S.seats[S.me.team] && !autoSeat) { autoSeat = true; act('join', { team: S.me.team }); }
+    if (S.phase === 'ready') return S.you ? renderBoard() : renderJoin(); // captains ready up on the board itself
+    renderBoard();
+  }
+
+  const canTake = (t) => S.test || (S.me && S.me.team === t);
+  function seatCard(t) {
+    const st = S.seats[t]; const mine = S.you === t;
+    let label = 'Free · click to join';
+    if (st === 'bot') label = '🤖 A bot is playing';
+    else if (mine) label = S.ready[t] ? '✅ You · ready' : 'You · press Ready below';
+    else if (st) label = S.ready[t] ? 'Taken · ✅ ready' : 'Taken · not ready yet';
+    const cls = 'seat ' + side(t) + (mine ? ' mine' : '') + (st && !mine ? ' taken' : '');
+    return '<div class="' + cls + '" data-seat="' + t + '"><div class="icon">' + (t === 1 ? ICON.shield : ICON.swords) + '</div><div class="big">' + Side(t) + ' captain</div><div class="st">' + label + '</div></div>';
+  }
+  let watchOnly = false;
+  function renderJoin() {
+    const you = S.you;
+    const jk = JSON.stringify([S.epoch, S.seats, S.ready, you, S.me, S.watching, S.test, S.turnMs, watchOnly]);
+    if (app._jk === jk && app.querySelector('.join')) return;
+    app._jk = jk; document.body.classList.remove('hov-blue', 'hov-red');
+    let h = '<div class="join center"><div class="muted small">Tournament draft · 6 bans → 6 picks → 4 bans → 4 picks · ' + Math.round(S.turnMs / 1000) + ' s per turn</div>' +
+      '<h1>Choose your side</h1><div class="muted">' + (S.me && S.me.team ? 'You\'re on <b class="' + side(S.me.team) + 't">' + Side(S.me.team) + '</b>' + (S.me.captain ? ' and you\'re the captain.' : '.') + ' ' : '') + 'Captains ready up together on the draft board.</div>' +
+      '<div class="seats">' + seatCard(1) + seatCard(2) + '</div>';
+    if (you && !S.ready[you]) h += '<button class="readybtn ' + side(you) + '" id="ready">Ready</button><div style="margin-top:8px"><button class="link" id="leave">Leave the ' + Side(you) + ' spot</button></div>';
+    else if (you) h += '<div class="muted">Waiting for the other captain…</div><div style="margin-top:8px"><button class="link" id="leave">Leave the ' + Side(you) + ' spot</button></div>';
+    else if (watchOnly) h += '<div class="muted">You\'re watching — the board appears here when the draft starts.</div>';
+    else h += '<button class="spec" id="spec">' + ICON.eye + ' Watch as spectator' + (S.watching ? ' <span class="muted small">· ' + S.watching + ' watching</span>' : '') + '</button>';
+    h += '<div class="foot">';
+    if (S.test) [1, 2].forEach((t) => { if (!S.seats[t]) h += '<button class="link" data-bot="' + t + '">🤖 Let a bot play ' + Side(t) + ' (test)</button>'; });
+    [1, 2].forEach((t) => { if (S.seats[t] && S.seats[t] !== 'bot' && you !== t && canTake(t)) h += '<button class="link" data-take="' + t + '">Take over ' + Side(t) + '</button>'; });
+    if (you || S.test) h += '<button class="link" id="restart">' + ICON.restart + ' Restart draft</button>';
+    h += '</div></div>';
+    app.innerHTML = h;
+    app.querySelectorAll('[data-seat]').forEach((el) => {
+      el.onclick = () => { document.body.classList.remove('hov-blue', 'hov-red'); const t = +el.dataset.seat; if (!S.seats[t] || S.you === t) { beep(); act('join', { team: t }); } };
+      const cls = 'hov-' + (el.dataset.seat === '1' ? 'blue' : 'red');
+      el.onmouseenter = () => document.body.classList.add(cls);
+      el.onmouseleave = () => document.body.classList.remove(cls);
+    });
+    app.querySelectorAll('[data-bot]').forEach((el) => el.onclick = () => act('bot', { team: +el.dataset.bot }));
+    app.querySelectorAll('[data-take]').forEach((el) => el.onclick = () => { if (confirm('Take over the ' + Side(+el.dataset.take) + ' captain spot from whoever has it?')) act('takeover', { team: +el.dataset.take }); });
+    const q = (id) => document.getElementById(id);
+    if (q('ready')) q('ready').onclick = () => act('ready');
+    if (q('leave')) q('leave').onclick = () => act('leave');
+    if (q('spec')) q('spec').onclick = () => { watchOnly = true; renderJoin(); };
+    if (q('restart')) q('restart').onclick = restart;
+  }
+  function restart() { if (confirm('Start the draft over? All bans and picks are wiped and both captain spots open up.')) act('restart'); }
+
+  function banRow(t) {
+    const out = [];
+    for (let k = 0; k < 5; k++) {
+      let h = '';
+      const id = S.bans[t][k];
+      const active = S.turn && S.turn.team === t && S.turn.kind === 'ban' && k === S.bans[t].length;
+      if (id === undefined) h += '<div class="ban' + (active ? ' act' : '') + '"></div>'; // the hovered champion is painted in place (paintHover)
+      else if (id === null) h += '<div class="ban none' + (canFix(t) ? ' fixable" data-fix="ban:' + k : '') + '" title="No ban' + (canFix(t) ? ' — click to ask to change it' : '') + '"></div>';
+      else { const bk = 'b' + t + ':' + k + ':' + id; const fresh = primed && !seenPick.has(bk); seenPick.add(bk); if (fresh) justLocked = { t, id, kind: 'ban' }; h += '<div class="ban x' + (fresh ? ' slam' : '') + (canFix(t) ? ' fixable" data-fix="ban:' + k : '') + '" title="' + esc(nameOf(id)) + (canFix(t) ? ' — click to ask to change it' : '') + '"><img src="' + esc(byId[id] ? byId[id].img : '') + '" alt=""></div>'; }
+      out.push(h);
+    }
+    return out;
+  }
+  function pickCol(t) {
+    const out = [];
+    for (let k = 0; k < 5; k++) {
+      let h = '';
+      const p = S.picks[t][k];
+      const active = S.turn && S.turn.team === t && S.turn.kind === 'pick' && k === S.picks[t].length;
+      const pk = t + ':' + k + ':' + (p ? p.id : '');
+      const fresh = p && primed && !seenPick.has(pk);
+      if (p) seenPick.add(pk);
+      if (fresh) justLocked = { t, id: p.id, kind: 'pick' };
+      if (p) h += '<div class="pick full ' + side(t) + (fresh ? ' slam' : '') + (canFix(t) ? ' fixable" data-fix="pick:' + k + '" title="Made a mistake? Ask to change this pick' : '') + '"><div class="img" data-sp="' + esc(p.id) + '"></div>' +
+        playerLine(t, p) + (S.phase === 'done' && p.role ? '<span class="prole"><img src="/role/' + esc(p.role) + '.png" alt="">' + esc((ROLE_LIST.find((x) => x[0] === p.role) || ['', p.role])[1]) + '</span>' : '') + '<div class="nm">' + esc(nameOf(p.id)) + '</div></div>';
+      else if (active) h += '<div class="pick act ' + side(t) + '" data-act="1"><div class="img"></div><div class="tint"></div><span class="tag">' + Side(t) + ' picking…</span><div class="nm"></div></div>';
+      else h += '<div class="pick ' + side(t) + '"><span class="tag">Pick ' + (k + 1) + '</span></div>';
+      out.push(h);
+    }
+    return out;
+  }
+  const LANE_NAME = { top: ['Top', 'top'], jungle: ['Jungle', 'jungle'], mid: ['Mid', 'mid'], adc: ['Bottom', 'adc'], support: ['Support', 'support'] };
+  function badge(role) { const l = LANE_NAME[role]; return l ? '<span class="badge"><img src="/role/' + l[1] + '.png" alt="" onerror="this.remove()">' + l[0] + '</span>' : ''; }
+  function used() { const u = new Set(); [1, 2].forEach((t) => { S.bans[t].forEach((x) => { if (x) u.add(x); }); S.picks[t].forEach((p) => u.add(p.id)); }); return u; }
+
+  function renderBoard() {
+    const you = S.you; const cur = S.turn; const mine = cur && you && cur.team === you; const done = S.phase === 'done'; const rdy = S.phase === 'ready';
+    app._jk = '';
+    if (!document.getElementById('boardRoot')) {
+      app.innerHTML = '<div id="boardRoot"><div class="top"><div class="side s1"><div class="tname blue"><span>Blue side</span><em class="tp" id="tp1"></em></div><div class="bans" id="bb"></div></div>' +
+        '<div class="clock" id="clock"></div><div class="side s2"><div class="tname red"><em class="tp" id="tp2"></em><span>Red side</span></div><div class="bans red" id="rb"></div></div></div>' +
+        '<div class="board"><div class="picks" id="bp"></div><div class="mid" id="mid"></div><div class="picks red" id="rp"></div></div>' +
+        '<div class="foot" id="foot"></div></div>';
+    }
+    justLocked = null;
+    const put = (id, html) => { const el = document.getElementById(id); if (el._h !== html) { el._h = html; el.innerHTML = html; } };
+    // only the slot that changed is redrawn — earlier picks (big splash art) are left alone
+    const putSlots = (id, arr) => {
+      const el = document.getElementById(id);
+      if (el.children.length !== arr.length) { el.innerHTML = arr.join(''); [...el.children].forEach((c, i) => { c._k = arr[i].replace(' slam', ''); }); return; }
+      arr.forEach((h, i) => {
+        const k = h.replace(' slam', ''); const c = el.children[i]; if (c._k === k) return;
+        const tmp = document.createElement('div'); tmp.innerHTML = h; const n = tmp.firstElementChild; n._k = k; el.replaceChild(n, c);
+      });
+    };
+    putSlots('bb', banRow(1)); putSlots('rb', banRow(2)); putSlots('bp', pickCol(1)); putSlots('rp', pickCol(2));
+    paintHover(); renderFixBar(); paintSplashes();
+    primed = true;
+    document.body.classList.toggle('myturn', !!mine && !done);
+    document.body.classList.toggle('turn-blue', !done && !rdy && !!cur && cur.team === 1);
+    document.body.classList.toggle('turn-red', !done && !rdy && !!cur && cur.team === 2);
+    document.body.classList.toggle('readying', rdy);
+    document.body.classList.toggle('drafted', done);
+    [1, 2].forEach((t) => { const tp = document.getElementById('tp' + t); if (tp) tp.textContent = cur && cur.team === t && !done && !rdy ? (cur.kind === 'ban' ? 'Banning' : 'Picking') : ''; });
+    const newPhase = !done && S.phaseName && lastPhase && lastPhase !== 'done' && S.phaseName !== lastPhase;
+    const phaseFlash = () => flash(S.phaseName, 'Next up', cur ? side(cur.team) : 'you');
+    if (justLocked) {
+      const j = justLocked;
+      if (j.kind === 'ban') flash(nameOf(j.id), Side(j.t) + ' bans', 'fban');
+      else flash(nameOf(j.id), (you === j.t ? 'You lock in' : Side(j.t) + ' locks in'), you === j.t ? 'you' : side(j.t));
+      if (newPhase) setTimeout(phaseFlash, 1350);
+    } else if (newPhase) phaseFlash();
+    if (done && lastPhase && lastPhase !== 'done') flash('Draft complete', 'GG', 'you');
+    lastPhase = done ? 'done' : rdy ? null : S.phaseName || lastPhase;
+    tickClock();
+    const mid = document.getElementById('mid');
+    const pre = rdy && wide.matches; // computer: the champion board is built (and drawn) underneath the ready check, so "3" has nothing to build
+    if (done || (rdy && !pre)) mid.dataset.mode = '';
+    const ov0 = document.getElementById('rcov'); if (ov0 && !rdy) { ov0.remove(); mid.dataset.k = ''; }
+    if (rdy) {
+      const st = (t) => (S.seats[t] === 'bot' ? ['ok', 'Bot · ready'] : !S.seats[t] ? ['wait', 'No captain yet'] : S.ready[t] ? ['ok', 'Ready'] : ['no', 'Not ready']);
+      const both = [1, 2].map(st);
+      const rk = 'r|' + you + '|' + S.epoch + '|' + both.map((x) => x[1]).join(',') + '|' + S.ready[you];
+      if (pre) { renderPicker(mid, false, null); if (!document.getElementById('rcov')) { const o = document.createElement('div'); o.id = 'rcov'; mid.appendChild(o); mid.dataset.k = ''; } }
+      if (mid.dataset.k !== rk) {
+        mid.dataset.k = rk;
+        const other = you === 1 ? 2 : 1;
+        (pre ? document.getElementById('rcov') : mid).innerHTML = '<div class="rc"><div class="k">Ready check</div><div class="h">' + (S.ready[you] ? (S.seats[other] ? 'Waiting for ' + Side(other) + '…' : 'Waiting for a ' + Side(other) + ' captain…') : 'Ready to draft?') + '</div>' +
+          '<div class="rcs">' + [1, 2].map((t) => '<div class="rs ' + side(t) + ' ' + both[t - 1][0] + (t === you ? ' me' : '') + '"><div class="t">' + Side(t) + (t === you ? ' · you' : '') + '</div><div class="v">' + both[t - 1][1] + '</div></div>').join('') + '</div>' +
+          (S.ready[you] ? '<button class="link" id="unready">Not ready anymore</button>' : '<button class="readybtn again" id="ready">I\'m ready</button>') +
+          '<div class="muted small" style="margin-top:14px">The draft starts with a 3-2-1 as soon as both captains are ready.</div>' +
+          (S.test && !S.seats[other] ? '<div style="margin-top:10px"><button class="link" data-bot="' + other + '">Let a bot play ' + Side(other) + '</button></div>' : '') +
+          '<div style="margin-top:6px"><button class="link" id="leave">Leave the ' + Side(you) + ' spot</button></div></div>';
+        const q = (id) => document.getElementById(id);
+        if (q('ready')) q('ready').onclick = () => act('ready');
+        if (q('unready')) q('unready').onclick = () => act('unready');
+        if (q('leave')) q('leave').onclick = () => act('leave');
+        mid.querySelectorAll('[data-bot]').forEach((el) => el.onclick = () => act('bot', { team: +el.dataset.bot }));
+      }
+      if (!pre) gridKey = '';
+    }
+    else if (done && you && S.confirm && !S.confirm[you]) {
+      const rk2 = 'roles|' + S.epoch + '|' + JSON.stringify(S.confirm);
+      if (mid.dataset.k !== rk2) { mid.dataset.k = rk2; rolesPanel(mid); }
+      gridKey = '';
+    }
+    else if (done) {
+      const bl = S.bounties || [];
+      const conf = S.confirm ? '<div class="muted small" style="margin-top:8px">Roles: ' + [1, 2].map((t) => Side(t) + ' ' + (S.confirm[t] ? '✓' : 'confirming…')).join(' · ') + '</div>' : '';
+      const wk = 'done|' + S.epoch + '|' + bl.map((b) => b.name).join(',') + '|' + JSON.stringify(S.confirm);
+      if (mid.dataset.k !== wk) {
+        mid.dataset.k = wk;
+        mid.innerHTML = '<div class="done"><div class="muted">' + (S.title ? 'Practice draft finished — nothing was recorded.' : 'Good luck, have fun! The result is posted in your Discord lobby.') + '</div>' + conf +
+          (S.test ? '<button class="readybtn again" id="again">' + ICON.restart + ' Draft again</button>' : '') +
+          (bl.length ? '<div class="wanted"><h3>💰 WANTED</h3><div class="muted small">Beat their team to collect the bounty</div><div class="wcards">' +
+            bl.map((b) => '<div class="wcard"><img src="' + esc(b.avatar) + '" alt="" onerror="this.style.visibility=\'hidden\'"><div class="n">' + esc(b.name) + '</div><div class="s">' + Side(b.team) + ' side</div>' + (b.streak ? '<div class="s">🔥 ' + b.streak + '-win streak</div>' : '') + '<div class="r">⭐ ' + esc(b.reward) + ' Studiepoeng</div></div>').join('') + '</div></div>' : '') + '</div>';
+      }
+      gridKey = '';
+    }
+    else if (!you && browsing) { if (mid.dataset.k) mid.dataset.k = ''; renderBrowser(mid, cur); }
+    else if (!you) { // spectators: the champion being hovered, big — otherwise VS
+      const hk = 'w|' + (cur ? cur.team + cur.kind : '') + '|' + (S.hover ? 1 : 0) + '|' + ideas.join(',') + '|' + S.step;
+      if (mid.dataset.k !== hk) {
+        mid.dataset.k = hk; mid.dataset.mode = '';
+        mid.innerHTML = '<div class="specwrap">' + (cur && S.hover
+          ? '<div class="hovbig ' + side(cur.team) + '"><div class="img"></div><div class="k">' + Side(cur.team) + (cur.kind === 'ban' ? ' wants to ban' : ' is hovering') + '</div><div class="n"></div></div>'
+          : '<div class="watch"><div class="vs">VS</div><div class="muted">You\'re watching. ' + (cur ? Side(cur.team) + ' is ' + (cur.kind === 'ban' ? 'banning' : 'picking') + '.' : '') + '</div><div class="fact">' + esc(fact()) + '</div></div>') +
+          '<div class="specbar"><div class="ideas" id="ideas"></div><button class="browse" id="browse">' + ICON.grid + ' Browse champions</button></div></div>';
+        document.getElementById('browse').onclick = () => { browsing = true; mid.dataset.k = ''; renderBoard(); };
+        renderIdeas(false);
+      }
+      paintBig(mid);
+      gridKey = '';
+    }
+    else { if (mid.dataset.k) mid.dataset.k = ''; renderPicker(mid, mine, cur); }
+    const foot = document.getElementById('foot');
+    let f = '';
+    if (done && S.test) f += '<button class="link" id="restart">' + ICON.restart + ' Restart draft</button>';
+    if (!done) {
+      [1, 2].forEach((t) => { if (you !== t && S.seats[t] !== 'bot' && (S.seats[t] ? canTake(t) : !S.me || !S.me.team || S.me.team === t || S.test)) f += '<button class="link" data-take="' + t + '">' + (S.seats[t] ? 'Take over ' : 'Join as ') + Side(t) + '</button>'; });
+      if (you || S.test) f += '<button class="link" id="restart">' + ICON.restart + ' Restart draft</button>';
+    }
+    if (foot._h !== f) {
+      foot._h = f; foot.innerHTML = f;
+      foot.querySelectorAll('[data-take]').forEach((el) => el.onclick = () => { if (confirm('Become the ' + Side(+el.dataset.take) + ' captain for the rest of this draft?')) act('takeover', { team: +el.dataset.take }); });
+      const rs = document.getElementById('restart'); if (rs) rs.onclick = restart;
+    }
+    const ag = document.getElementById('again'); if (ag) ag.onclick = () => act('restart');
+  }
+
+  function renderPicker(mid, mine, cur) {
+    if (mid.dataset.mode !== 'pick' || !document.getElementById('grid')) {
+      mid.dataset.mode = 'pick';
+      mid.innerHTML = '<div class="yourturn" id="yt"></div><div class="tools"><input id="search" placeholder="Search champions" autocomplete="off">' +
+        LANES.map((l) => '<button class="lane" data-lane="' + l[0] + '" title="' + l[1] + '" aria-label="' + l[1] + '"><img src="/role/' + l[2] + '.png" alt="" onerror="this.remove()"><span>' + l[1] + '</span></button>').join('') + '</div><div class="grid" id="grid"></div>' +
+        '<div class="actions"><button class="lock" id="lock"></button><button class="mini" id="none"></button></div>';
+      const si = document.getElementById('search');
+      si.value = search;
+      si.oninput = () => { search = si.value; drawGrid(true); };
+      si.onkeydown = (e) => { if (e.key === 'Enter') { const first = filtered().find((c) => !used().has(c.id)); if (first && S.turn && S.turn.team === S.you) { if (S.hover === first.id) act('lock', { lane: laneArg(), champ: S.hover }); else hover(first.id); } } };
+      mid.querySelectorAll('[data-lane]').forEach((el) => el.onclick = () => ((el) => { lane = el.dataset.lane === lane ? 'all' : el.dataset.lane; mid.querySelectorAll('[data-lane]').forEach((x) => x.classList.toggle('on', x.dataset.lane === lane)); drawGrid(true); })(el)); // clicking the lane you're on goes back to All
+      document.getElementById('lock').onclick = () => act('lock', { lane: laneArg(), champ: S.hover });
+      document.getElementById('none').onclick = () => act('none', { lane: laneArg() });
+      gridKey = '';
+    }
+    const yt = document.getElementById('yt');
+    const ytH = mine ? '<span class="pill ' + side(S.you) + '">Your turn — ' + (cur.kind === 'ban' ? 'ban' : 'pick') + ' a champion</span>'
+      : '<span class="muted">You\'re ' + Side(S.you) + ' captain · ' + (cur ? Side(cur.team) + ' is ' + (cur.kind === 'ban' ? 'banning' : 'picking') + '…' : '') + '</span><div class="fact">' + esc(fact()) + '</div>';
+    if (yt._k !== (mine ? 'm' : 'w') + (cur ? cur.team + cur.kind : '') + S.step) { yt._k = (mine ? 'm' : 'w') + (cur ? cur.team + cur.kind : '') + S.step; yt.innerHTML = ytH; }
+    const lock = document.getElementById('lock');
+    lock.className = 'lock ' + side(S.you);
+    lock.disabled = !mine || !S.hover;
+    lock.textContent = S.hover && mine ? (cur.kind === 'ban' ? 'Ban ' : 'Lock in ') + nameOf(S.hover) : (cur && cur.kind === 'ban' ? 'Ban' : 'Lock in');
+    const none = document.getElementById('none');
+    none.disabled = !mine;
+    none.innerHTML = cur && cur.kind === 'ban' ? ICON.skip + ' Skip this ban' : ICON.dice + ' Random pick';
+    mid.querySelectorAll('[data-lane]').forEach((el) => el.classList.toggle('on', el.dataset.lane === lane));
+    drawGrid(false);
+  }
+  function toolsHtml() {
+    return '<div class="tools"><input id="search" placeholder="Search champions" autocomplete="off">' +
+      LANES.map((l) => '<button class="lane" data-lane="' + l[0] + '" title="' + l[1] + '" aria-label="' + l[1] + '"><img src="/role/' + l[2] + '.png" alt="" onerror="this.remove()"><span>' + l[1] + '</span></button>').join('') + '</div>';
+  }
+  function renderBrowser(mid, cur) {
+    if (mid.dataset.mode !== 'spec' || !document.getElementById('grid')) {
+      mid.dataset.mode = 'spec';
+      mid.innerHTML = '<div class="livestrip" id="ls"></div>' + toolsHtml() + '<div class="ideas big" id="ideas"></div><div class="grid" id="grid"></div>';
+      const si = document.getElementById('search');
+      si.value = search;
+      si.oninput = () => { search = si.value; drawGrid(true); };
+      si.onkeydown = (e) => { if (e.key === 'Enter') { const first = filtered().find((c) => !used().has(c.id)); if (first) toggleIdea(first.id); } };
+      mid.querySelectorAll('[data-lane]').forEach((el) => el.onclick = () => ((el) => { lane = el.dataset.lane === lane ? 'all' : el.dataset.lane; mid.querySelectorAll('[data-lane]').forEach((x) => x.classList.toggle('on', x.dataset.lane === lane)); drawGrid(true); })(el));
+      gridKey = '';
+    }
+    const ls = document.getElementById('ls');
+    const lk = (cur ? cur.team + cur.kind : '') + '|' + (S.hover || '');
+    if (ls.dataset.k !== lk) {
+      ls.dataset.k = lk;
+      ls.className = 'livestrip' + (cur ? ' ' + side(cur.team) : '');
+      ls.innerHTML = (cur && S.hover ? '<div class="bg" data-sp="' + esc(S.hover) + '"></div>' : '') +
+        '<div><div class="k">' + (cur ? Side(cur.team) + (S.hover ? (cur.kind === 'ban' ? ' wants to ban' : ' is hovering') : (cur.kind === 'ban' ? ' is banning…' : ' is picking…')) : 'Live draft') + '</div>' +
+        (cur && S.hover ? '<div class="n">' + esc(nameOf(S.hover)) + '</div>' : '<div class="small muted">Tap champions to add them to your ideas — only you can see them.</div>') + '</div>' +
+        '<button class="browse sm" id="back">' + ICON.back + ' Live view</button>';
+      document.getElementById('back').onclick = () => { browsing = false; mid.dataset.mode = ''; mid.dataset.k = ''; renderBoard(); };
+    }
+    mid.querySelectorAll('[data-lane]').forEach((el) => el.classList.toggle('on', el.dataset.lane === lane));
+    paintSplashes();
+    renderIdeas(true);
+    drawGrid(false);
+  }
+  const canFix = (t) => !!S.you && S.you === t && (S.phase === 'live' || S.phase === 'done') && !S.fix;
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest && e.target.closest('[data-fix]'); if (!el || !S || !canFix(S.you)) return;
+    const [kind, idx] = el.dataset.fix.split(':'); openFix(kind, +idx);
+  });
+  let fixQ = '';
+  function openFix(kind, idx) { // pick the champion you meant
+    closeFix();
+    const cur = kind === 'ban' ? S.bans[S.you][idx] : (S.picks[S.you][idx] || {}).id;
+    const ov = document.createElement('div'); ov.className = 'fixov'; ov.id = 'fixov';
+    ov.innerHTML = '<div class="fixbox ' + side(S.you) + '"><div class="fk">Fix a mistake</div><div class="fh">Change ' + (kind === 'ban' ? 'ban ' : 'pick ') + (idx + 1) + (cur ? ' · ' + esc(nameOf(cur)) : ' · no ban') + '</div>' +
+      '<div class="muted small">Pick the champion you meant. ' + Side(S.you === 1 ? 2 : 1) + '\'s captain has to allow it.</div>' +
+      '<input id="fixs" placeholder="Search champions" autocomplete="off"><div class="fixgrid" id="fixg"></div><button class="link" id="fixx">Cancel</button></div>';
+    document.body.appendChild(ov);
+    const draw = () => {
+      const u = used(); const q = fixQ.trim().toLowerCase();
+      document.getElementById('fixg').innerHTML = champs.filter((c) => !u.has(c.id) && (!q || c.name.toLowerCase().indexOf(q) >= 0)).slice(0, 60)
+        .map((c) => '<button class="ch" data-to="' + esc(c.id) + '"><div class="pic"><img loading="lazy" src="' + esc(c.img) + '" alt=""></div><div class="n">' + esc(c.name) + '</div></button>').join('') || '<div class="muted small">No champions match.</div>';
+    };
+    const si = document.getElementById('fixs'); si.value = fixQ = ''; si.oninput = () => { fixQ = si.value; draw(); }; draw(); setTimeout(() => si.focus(), 30);
+    document.getElementById('fixg').onclick = (e) => { const b = e.target.closest('[data-to]'); if (!b) return; closeFix(); act('fixask', { kind: kind, index: idx, champ: b.dataset.to }); };
+    document.getElementById('fixx').onclick = closeFix;
+    ov.onclick = (e) => { if (e.target === ov) closeFix(); };
+  }
+  function closeFix() { const o = document.getElementById('fixov'); if (o) o.remove(); }
+  function renderFixBar() { // the request, for everyone: asker can cancel, the other captain allows/denies
+    let bar = document.getElementById('fixbar');
+    const f = S.fix;
+    if (!f) { if (bar) bar.remove(); return; }
+    if (!bar) { bar = document.createElement('div'); bar.id = 'fixbar'; document.body.appendChild(bar); }
+    const k = JSON.stringify(f) + '|' + S.you;
+    if (bar.dataset.k === k.replace(/"left":\d+,?/, '')) return;
+    bar.dataset.k = k.replace(/"left":\d+,?/, '');
+    bar.className = 'fixbar ' + side(f.team);
+    const what = (f.kind === 'ban' ? 'ban ' : 'pick ') + (f.index + 1) + ': <s>' + (f.from ? esc(nameOf(f.from)) : 'no ban') + '</s> → <b>' + esc(nameOf(f.to)) + '</b>';
+    const art = '<div class="fa" data-sp="' + esc(f.to) + '"></div>';
+    if (S.you && S.you !== f.team) {
+      bar.innerHTML = art + '<div class="ft"><div class="fk">' + Side(f.team) + ' made a mistake?</div><div>They want to change ' + what + '</div></div><div class="fb"><button class="readybtn" id="fyes">Allow</button><button class="link" id="fno">Deny</button></div>';
+      document.getElementById('fyes').onclick = () => act('fixanswer', { yes: true });
+      document.getElementById('fno').onclick = () => act('fixanswer', { yes: false });
+    } else if (S.you === f.team) {
+      bar.innerHTML = art + '<div class="ft"><div class="fk">Waiting for ' + Side(f.team === 1 ? 2 : 1) + '…</div><div>You asked to change ' + what + '</div></div><div class="fb"><button class="link" id="fcan">Cancel</button></div>';
+      document.getElementById('fcan').onclick = () => act('fixcancel');
+    } else bar.innerHTML = art + '<div class="ft"><div class="fk">' + Side(f.team) + ' asked for a change</div><div>' + what + '</div></div>';
+  }
+  function playerLine(t, p) { // the teammate who plays this champion (by role), shown above the champion name
+    const pl = ((S.players || {})[t] || []).find((x) => x.role && x.role === p.role);
+    return pl && pl.name ? '<div class="pl">' + esc(pl.name) + '</div>' : '';
+  }
+  function paintHover() { // the champion being hovered fades into the open slot
+    const bn = document.querySelector('.ban.act');
+    if (bn) { const bid = (S.turn && S.turn.kind === 'ban' && S.hover && byId[S.hover]) ? S.hover : ''; if (bn.dataset.h !== bid) { bn.dataset.h = bid; bn.innerHTML = bid ? '<img src="' + esc(byId[bid].img) + '" alt="">' : ''; } }
+    const el = document.querySelector('.pick[data-act]'); if (!el) return;
+    const id = (S.turn && S.turn.kind === 'pick' && S.hover) || '';
+    if (el.dataset.h === id) return;
+    el.dataset.h = id;
+    el.querySelector('.nm').textContent = id ? nameOf(id) : '';
+    if (!id) { el.classList.remove('hov'); return; }
+    preload(id).then(() => { if (el.dataset.h !== id) return; preload(id).then((x) => { if (x && el.dataset.h === id) el.querySelector('.img').style.backgroundImage = 'url(\'' + x.src + '\')'; }); el.classList.add('hov'); });
+  }
+  function paintBig(mid) { // spectators: swap the big splash with a quick cross-fade instead of rebuilding
+    const hb = mid.querySelector('.hovbig'); if (!hb || !S.hover || hb.dataset.h === S.hover) return;
+    const img = hb.querySelector('.img'); const n = hb.querySelector('.n'); const id = S.hover;
+    const swap = () => { preload(id).then((x) => { if (x) img.style.backgroundImage = 'url(\'' + x.src + '\')'; }); n.textContent = nameOf(id); img.style.opacity = '1'; };
+    hb.dataset.h = id;
+    preload(id).then(() => {
+      if (hb.dataset.h !== id) return;
+      if (img.style.backgroundImage) { img.style.opacity = '0'; clearTimeout(hb._t); hb._t = setTimeout(swap, 140); } else swap();
+    });
+  }
+  function rolesPanel(mid) { // ✅ after the draft: the captain confirms who plays which role
+    const picks = S.picks[S.you] || [];
+    if (!roleDraft || roleDraft.length !== picks.length) {
+      roleDraft = picks.map((p) => p.role);
+      ROLE_LIST.forEach(([r]) => { const at = roleDraft.map((x, k) => (x === r ? k : -1)).filter((k) => k >= 0); at.slice(1).forEach((k) => { roleDraft[k] = null; }); });
+      roleDraft = roleDraft.map((x) => x || ROLE_LIST.map((y) => y[0]).find((r) => roleDraft.indexOf(r) < 0));
+    }
+    const other = S.you === 1 ? 2 : 1;
+    mid.innerHTML = '<div class="rolesc"><div class="k">Last step</div><div class="h">Confirm your roles</div>' +
+      '<div class="muted small">We guessed them from the draft. Tap a role to change it — swapping two champions is fine.</div><div class="rrows">' +
+      picks.map((p, k) => '<div class="rrow"><img class="ci" src="' + esc(byId[p.id] ? byId[p.id].img : '') + '" alt=""><div class="rn">' + esc(nameOf(p.id)) + '</div><div class="rbtns">' +
+        ROLE_LIST.map(([r, l]) => '<button class="rb' + (roleDraft[k] === r ? ' on' : '') + '" data-k="' + k + '" data-r="' + r + '" title="' + l + '"><img src="/role/' + r + '.png" alt=""><span>' + l + '</span></button>').join('') + '</div></div>').join('') +
+      '</div><button class="readybtn again" id="rok">Confirm roles</button><div class="muted small" style="margin-top:10px">' + Side(other) + ': ' + (S.confirm[other] ? '✓ roles confirmed' : 'still confirming…') + '</div></div>';
+    mid.querySelectorAll('.rb').forEach((b) => b.onclick = () => {
+      const k = +b.dataset.k; const r = b.dataset.r; const j = roleDraft.indexOf(r);
+      if (j >= 0 && j !== k) roleDraft[j] = roleDraft[k];
+      roleDraft[k] = r; mid.dataset.k = ''; rolesPanel(mid);
+    });
+    document.getElementById('rok').onclick = () => act('roles', { roles: roleDraft });
+  }
+  function toggleIdea(id) {
+    const k = ideas.indexOf(id);
+    if (k >= 0) ideas.splice(k, 1); else { ideas.push(id); if (ideas.length > 12) ideas.shift(); }
+    saveIdeas(); renderIdeas(true); paintGrid();
+  }
+  function renderIdeas(removable) {
+    const el = document.getElementById('ideas'); if (!el) return;
+    const u = used();
+    el.innerHTML = ideas.length
+      ? '<span class="lbl">Your ideas</span>' + ideas.map((id) => '<button class="idea-chip' + (u.has(id) ? ' gone' : '') + '" data-i="' + esc(id) + '" title="' + (u.has(id) ? 'Already taken' : removable ? 'Remove' : esc(nameOf(id))) + '"><img src="' + esc(byId[id] ? byId[id].img : '') + '" alt="">' + esc(nameOf(id)) + '</button>').join('')
+      : (removable ? '<span class="lbl">Your ideas</span><span class="small muted">Nothing yet</span>' : '');
+    if (removable) el.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => toggleIdea(b.dataset.i));
+  }
+  const laneArg = () => (lane === 'all' ? null : lane);
+  function filtered() {
+    const q = search.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    return champs.filter((c) => (lane === 'all' || c.roles.indexOf(lane) >= 0) && (!q || c.name.toLowerCase().replace(/[^a-z0-9]/g, '').indexOf(q) >= 0 || c.id.toLowerCase().indexOf(q) >= 0));
+  }
+  function drawGrid(force) {
+    const g = document.getElementById('grid'); if (!g) return;
+    const mine = S.turn && S.you && S.turn.team === S.you;
+    const u = used();
+    const spec = !S.you;
+    const k = [search, lane, champs.length, spec].join('|'); // the hovered champion is NOT part of this: it's painted in place
+    if (force || k !== gridKey) {
+      gridKey = k;
+      g.innerHTML = filtered().map((c) => '<div class="ch" data-c="' + esc(c.id) + '" title="' + esc(c.name) + '"><div class="pic"><img loading="lazy" decoding="async" src="' + esc(c.img) + '" alt=""></div><div class="n">' + esc(c.name) + '</div></div>').join('') ||
+        '<div class="muted small" style="grid-column:1/-1;padding:20px;text-align:center">No champions match.</div>';
+      g.onpointerover = (e) => { const el = e.target.closest('[data-c]'); if (!el || el.classList.contains('used') || !(S.you && S.turn && S.turn.team === S.you)) return; clearTimeout(g._pt); g._pt = setTimeout(() => preload(el.dataset.c), 70); };
+      g.onclick = (e) => { const el = e.target.closest('[data-c]'); if (!el || el.classList.contains('used')) return; if (!S.you) toggleIdea(el.dataset.c); else hover(el.dataset.c); };
+      g.ondblclick = (e) => { const el = e.target.closest('[data-c]'); if (el && !el.classList.contains('used') && S.turn && S.turn.team === S.you) act('lock', { lane: laneArg(), champ: S.hover }); };
+    }
+    paintGrid();
+  }
+  function paintGrid() { // selection + ideas, without rebuilding the grid
+    const g = document.getElementById('grid'); if (!g) return;
+    const mine = S.turn && S.you && S.turn.team === S.you;
+    const off = !(mine || !S.you); if (g.classList.contains('off') !== off) g.classList.toggle('off', off);
+    const u = used();
+    for (const el of g.children) { // only touch tiles whose state actually changed
+      const c = el.dataset.c; if (!c) continue;
+      const w = (u.has(c) ? 'u' : '') + (mine && S.hover === c ? 's' : '') + (!S.you && ideas.indexOf(c) >= 0 ? 'i' : '');
+      if (el._w === w) continue; el._w = w;
+      el.classList.toggle('used', w.includes('u')); el.classList.toggle('sel', w.includes('s')); el.classList.toggle('idea', w.includes('i'));
+    }
+  }
+  function hover(id) {
+    if (!(S.turn && S.you && S.turn.team === S.you)) return;
+    if (S.hover === id) return;
+    S.hover = id; localHover = { id, at: Date.now() }; lastJson = '';
+    preload(id); renderBoard();
+    sendHover(id);
+  }
+  async function sendHover(id) { // one request at a time; fast clicking only sends the latest champion
+    if (hoverBusy) { hoverNext = id; return; }
+    hoverBusy = true;
+    try { await act('hover', { champ: id }); } finally { hoverBusy = false; }
+    if (hoverNext && hoverNext !== id) { const n = hoverNext; hoverNext = null; if (S.hover === n) sendHover(n); } else hoverNext = null;
+  }
+  function paintSplashes() { // every splash on the page goes through preload(), which falls back to Data Dragon if the newer art can't load
+    document.querySelectorAll('[data-sp]').forEach((el) => {
+      const id = el.dataset.sp; if (el._sp === id) return; el._sp = id;
+      const pr = preload(id); if (pr) pr.then((im) => { if (im && el.dataset.sp === id) el.style.backgroundImage = 'url(\'' + im.src + '\')'; });
+    });
+  }
+  // big splash art is ~300 KB: fetch + decode it while the mouse is still over the tile, so the click is instant
+  const ready = new Map();
+  function preload(id) {
+    if (!id || ready.has(id)) return ready.get(id);
+    const load = (src) => new Promise((res, rej) => { const im = new Image(); im.decoding = 'async'; im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(() => res(im)); im.onerror = rej; im.src = src; });
+    const first = splash(id);
+    const isNew = first !== ddSplash(id);
+    const pr = load(first).then((im) => { if (isNew) cdOk++; return im; }).catch(() => { if (!isNew) return null; cdBad++; oldSplash.add(id); return load(ddSplash(id)).catch(() => null); }); // fall back to Data Dragon
+    ready.set(id, pr); if (ready.size > 30) ready.delete(ready.keys().next().value); // don't keep dozens of big decoded pictures in memory
+    return pr;
+  }
+
+  const wide = window.matchMedia('(min-width: 901px)');
+  // ⚡ Lite mode: when the browser draws without the graphics card (hardware acceleration off), glows are what makes it lag.
+  // Detected automatically (software renderer, or a slow first few seconds); can be switched by hand at the bottom.
+  const LITE = 'ntnui-lite';
+  function softwareGpu() {
+    try { const gl = document.createElement('canvas').getContext('webgl'); if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info'); const r = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+      return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(r); } catch (e) { return false; }
+  }
+  let lite = null; try { lite = localStorage.getItem(LITE); } catch (e) { /* private mode */ }
+  const setLite = (on, why) => { document.body.classList.toggle('lite', on); document.body.dataset.liteWhy = why || ''; };
+  if (lite === '1') setLite(true, 'you'); else if (lite !== '0' && softwareGpu()) setLite(true, 'gpu');
+  if (lite === null && !document.body.classList.contains('lite')) { // watch the first seconds: consistently slow frames → lite
+    let n = 0; let slow = 0; let last = performance.now();
+    const f = (t) => { const dt = t - last; last = t; if (n++ > 5 && dt > 34) slow++; if (n < 150) requestAnimationFrame(f); else if (slow > 45) setLite(true, 'slow'); };
+    setTimeout(() => requestAnimationFrame(f), 1500);
+  }
+  window.toggleLite = () => { const on = !document.body.classList.contains('lite'); setLite(on, 'you'); try { localStorage.setItem(LITE, on ? '1' : '0'); } catch (e) { /* ignore */ } renderLiteNote(); };
+  function renderLiteNote() {
+    let el = document.getElementById('litenote');
+    if (!el) { el = document.createElement('button'); el.id = 'litenote'; el.className = 'litenote'; el.onclick = window.toggleLite; document.body.appendChild(el); }
+    const on = document.body.classList.contains('lite');
+    el.textContent = on ? (document.body.dataset.liteWhy === 'gpu' ? '⚡ Lite mode (graphics acceleration is off in this browser) · turn off' : '⚡ Lite mode · turn off') : '⚡ Lite mode';
+    el.title = on ? 'Glows are off so the page stays fast. Click to turn them back on.' : 'Turn glows off if the page feels slow';
+  }
+  renderLiteNote();
+  new MutationObserver(() => renderLiteNote()).observe(document.body, { attributes: true, attributeFilter: ['data-lite-why'] });
+  let cdNum = 0; let cdT = 0;
+  function countdown(left) { // 3-2-1 between "both ready" and the first ban
+    const n = left > 0 ? Math.min(3, Math.ceil(left / 1000)) : 0;
+    clearTimeout(cdT); if (left > 0) cdT = setTimeout(tickClock, (left % 1000) + 8);
+    if (n === cdNum) return;
+    const was = cdNum; cdNum = n;
+    document.body.classList.toggle('counting', n > 0);
+    let el = document.getElementById('cd');
+    if (n > 0) {
+      if (!el) { el = document.createElement('div'); el.id = 'cd'; el.className = 'cd'; el.setAttribute('aria-hidden', 'true'); el.innerHTML = '<small>Draft starts in</small><span class="cdn"></span>'; document.body.appendChild(el); }
+      const d = document.createElement('b'); d.textContent = n; // a fresh digit restarts its pop animation
+      el.querySelector('.cdn').replaceChildren(d);
+    } else if (el) el.remove();
+    if (n > 0) { /* counting */ } else if (was > 0 && S.phase === 'live') flash(S.phaseName || 'Ban Phase 1', 'Go!', S.turn ? side(S.turn.team) : 'you');
+  }
+  function tickClock() {
+    const el = document.getElementById('clock'); if (!el || !S) return;
+    if (S.phase === 'done') { if (el.innerHTML) el.innerHTML = ''; return; }
+    if (!el.querySelector('.bar')) el.innerHTML = '<div class="ph"></div><div class="sec"></div><div class="bar"><i></i></div>';
+    if (S.phase === 'ready') {
+      const n = [1, 2].filter((t) => S.ready[t]).length;
+      const ph0 = el.querySelector('.ph'); ph0.className = 'ph'; ph0.textContent = 'Ready check';
+      const s0 = el.querySelector('.sec'); s0.className = 'sec'; s0.textContent = n + '/2';
+      const b0 = el.querySelector('.bar i'); b0.style.transform = 'scaleX(' + n / 2 + ')'; b0.style.background = 'var(--you)'; b0.classList.remove('urgent');
+      return;
+    }
+    const cur = S.turn;
+    const now = Date.now() + offset;
+    const cd = S.startsAt ? S.startsAt - now : 0;
+    countdown(cd);
+    const ms = S.endsAt ? Math.max(0, Math.min(S.endsAt - now, S.turnMs || 40000)) : 0;
+    const left = Math.ceil(ms / 1000);
+    const frac = Math.max(0, Math.min(1, ms / (S.turnMs || 40000)));
+    const col = left <= 10 ? 'var(--red)' : cur ? (cur.team === 1 ? 'var(--blue)' : 'var(--red)') : 'var(--brand)';
+    const set = (n, k, v) => { if (n[k] !== v) n[k] = v; };
+    const ph = el.querySelector('.ph');
+    set(ph, 'className', 'ph ' + (cur ? side(cur.team) : ''));
+    set(ph, 'textContent', cur ? (cur.kind === 'ban' ? 'Ban' : 'Pick') + ' phase · ' + Side(cur.team) : '');
+    const sec = el.querySelector('.sec');
+    set(sec, 'className', 'sec' + (left <= 10 ? ' low' : ''));
+    set(sec, 'textContent', String(left));
+    const bar = el.querySelector('.bar i');
+    const tf = 'scaleX(' + frac.toFixed(3) + ')'; if (bar._tf !== tf) { bar._tf = tf; bar.style.transform = tf; }
+    if (bar._c !== col) { bar._c = col; bar.style.background = col; }
+    if (bar.classList.contains('urgent') !== (left <= 10)) bar.classList.toggle('urgent', left <= 10);
+  }
+  setInterval(() => { if (S && S.phase === 'live') tickClock(); }, 250);
+
+  loadChamps().then(poll);
+})();
+</script>
+</body>
+</html>

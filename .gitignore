@@ -1,0 +1,17 @@
+# Secrets: never commit these
+bot.env
+.env
+*.env
+!bot.env.example
+
+# Installed packages and the bot's saved data
+node_modules/
+data/
+*.log
+
+# Club members' old inhouse records (Riot IDs, names, match history).
+# Kept out of this public repo for privacy; the real files are in the bot's zip.
+src/content/legacy-lol.js
+src/content/legacy-ow.js
+src/content/legacy-val.js
+src/content/legacy-matches.js

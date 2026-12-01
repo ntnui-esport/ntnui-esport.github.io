@@ -1,0 +1,1112 @@
+// ═══ Simulated night: runs every feature of the bot against a fake Discord and counts errors ═══
+// Run with:  node tests/simulate.js        (uses a temporary data folder — never touches data/)
+// Prints a short report and "ERRORS: none" when everything works.
+const os = require('os');
+const fs = require('fs');
+const { DateTime } = require('luxon');
+const path = require('path');
+const ROOT = path.join(__dirname, '..');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ntnui-sim-'));
+process.env.BOT_DATA_DIR = TMP;
+process.env.RIOT_API_KEY = 'RGAPI-test';
+
+const errors = []; const warns = []; const report = []; const headings = new Set();
+console.error = (...a) => errors.push(a.map((x) => x?.stack ?? String(x)).join(' ').slice(0, 500));
+console.warn = (...a) => warns.push(a.join(' ').slice(0, 200));
+const out = (...a) => process.stdout.write(a.join(' ') + '\n');
+process.on('unhandledRejection', (e) => errors.push('UNHANDLED ' + (e?.stack ?? e)));
+process.on('uncaughtException', (e) => errors.push('UNCAUGHT ' + (e?.stack ?? e)));
+
+// ── Fake internet (Riot, map pictures, avatars) ──
+const { PNG } = require(path.join(ROOT, 'node_modules/pngjs'));
+const avatar = (() => { const p = new PNG({ width: 128, height: 128 }); p.data.fill(200); return PNG.sync.write(p); })();
+let net = 'ok';
+let ntnuiDown = false; let ntnuiMembers = [];
+const CHAMPS = [['Aatrox', 'Aatrox', ['Fighter'], ['TOP']], ['Ahri', 'Ahri', ['Mage'], ['MIDDLE']], ['Caitlyn', 'Caitlyn', ['Marksman'], ['BOTTOM']], ['JarvanIV', 'Jarvan IV', ['Tank'], ['JUNGLE']],
+  ['Kaisa', "Kai'Sa", ['Marksman'], ['BOTTOM']], ['MonkeyKing', 'Wukong', ['Fighter'], ['TOP', 'JUNGLE']], ['Nautilus', 'Nautilus', ['Tank'], ['SUPPORT']], ['Leona', 'Leona', ['Tank', 'Support'], ['SUPPORT']],
+  ['Graves', 'Graves', ['Marksman'], ['JUNGLE']], ['Orianna', 'Orianna', ['Mage'], ['MIDDLE']], ['Garen', 'Garen', ['Fighter'], ['TOP']], ['Lux', 'Lux', ['Mage', 'Support'], ['SUPPORT', 'MIDDLE']],
+  ['Jinx', 'Jinx', ['Marksman'], ['BOTTOM']], ['LeeSin', 'Lee Sin', ['Fighter'], ['JUNGLE']], ['Syndra', 'Syndra', ['Mage'], ['MIDDLE']], ['Darius', 'Darius', ['Fighter'], ['TOP']],
+  ['Thresh', 'Thresh', ['Support'], ['SUPPORT']], ['Ezreal', 'Ezreal', ['Marksman'], ['BOTTOM']], ['Viego', 'Viego', ['Assassin'], ['JUNGLE']], ['Zed', 'Zed', ['Assassin'], ['MIDDLE']],
+  ['Ornn', 'Ornn', ['Tank'], ['TOP']], ['Rell', 'Rell', ['Tank'], ['SUPPORT']], ['Ashe', 'Ashe', ['Marksman'], ['BOTTOM']], ['Sejuani', 'Sejuani', ['Tank'], ['JUNGLE']], ['Viktor', 'Viktor', ['Mage'], ['MIDDLE']],
+  ['Teemo', 'Teemo', ['Marksman'], null], ['Shen', 'Shen', ['Tank'], ['TOP']], ['Braum', 'Braum', ['Support'], ['SUPPORT']], ['Xayah', 'Xayah', ['Marksman'], ['BOTTOM']], ['Kayn', 'Kayn', ['Fighter'], ['JUNGLE']]];
+const realFetch = global.fetch;
+global.fetch = async (url, opts) => {
+  if (String(url).startsWith('http://127.0.0.1:')) return realFetch(url, opts); // the bot's own draft website
+  const j = (s, b) => ({ status: s, json: async () => b, text: async () => JSON.stringify(b), arrayBuffer: async () => avatar });
+  if (net === 'down') return j(503, null);
+  if (url.includes('avatars')) return j(200, null);
+  if (net === '429' && url.includes('riotgames')) return j(429, null);
+  if (url.includes('by-riot-id')) { const m = url.match(/by-riot-id\/([^/]+)\/([^/?]+)/); return j(200, { puuid: 'PU' + m[1], gameName: decodeURIComponent(m[1]), tagLine: decodeURIComponent(m[2]) }); }
+  if (url.includes('entries/by-puuid')) return j(200, [{ queueType: 'RANKED_SOLO_5x5', tier: 'EMERALD', rank: 'I', leaguePoints: 30, wins: 30, losses: 25 }]);
+  if (url.includes('ddragon') && url.endsWith('versions.json')) return j(200, ['99.1.1']);
+  if (url.includes('ddragon') && url.endsWith('champion.json')) return j(200, { data: Object.fromEntries(CHAMPS.map(([id, name, tags]) => [id, { id, name, tags, image: { full: id + '.png' } }])) });
+  if (url.includes('merakianalytics')) return j(200, Object.fromEntries(CHAMPS.filter((c) => c[3]).map(([id, name, , pos]) => [id, { name, positions: pos }])));
+  if (url.includes('ddragon') && url.includes('/img/champion/')) { const k = CHAMPS.findIndex((c) => url.includes('/' + c[0] + '.png')); const p = new PNG({ width: 120, height: 120 }); for (let q = 0; q < p.data.length; q += 4) { p.data[q] = (k * 47) % 255; p.data[q + 1] = (k * 91) % 255; p.data[q + 2] = 160; p.data[q + 3] = 255; } return { status: 200, arrayBuffer: async () => PNG.sync.write(p) }; }
+  if (url.includes('valorant-api.com')) return j(200, { data: ['Abyss', 'Ascent', 'Bind', 'Breeze', 'Corrode', 'Fracture', 'Haven', 'Icebox', 'Lotus', 'Pearl', 'Split', 'Summit', 'Sunset'].map((n) => ({ displayName: n, splash: `https://m/${n}.png`, tacticalDescription: 'x' })) });
+  if (url.includes('overfast') && url.endsWith('/maps')) return j(200, [{ name: 'Nepal', screenshot: 'https://o/nepal.jpg', location: 'Nepal' }]);
+  if (url.includes('overfast')) return j(200, { privacy: 'public', competitive: { pc: { tank: { division: 'gold', tier: 2 } } } });
+  if (url.includes('ntnui.test')) { // NTNUI member list (automatic membership checks)
+    if (ntnuiDown) return j(503, null);
+    if (opts?.headers?.['API-KEY'] !== 'TESTKEY') return j(403, null);
+    const all = ntnuiMembers; const p2 = url.includes('page=2');
+    return j(200, { results: p2 ? all.slice(2) : all.slice(0, 2), next: p2 ? null : 'https://ntnui.test/members/?page=2' });
+  }
+  return j(404, null);
+};
+
+const S = path.join(ROOT, 'src') + '/';
+const store = require(S + 'store'); store.load(); require(S + 'util/brand').install();
+const { MessagePayload } = require(path.join(ROOT, 'node_modules/discord.js'));
+const modules = require(S + 'modules');
+const MAPS = require(S + 'modules/inhouse/maps');
+const mod = (n) => modules.find((m) => m.name === n);
+const ih = require(S + 'modules/inhouse'); const fb = mod('feedback'); const vb = mod('volleyball'); const shop = mod('shop'); const board = mod('board');
+const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(`[${name}] ` + (e.stack ?? e).toString().split('\n').slice(0, 4).join(' | ')); } };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── Render exactly like Discord would receive it, and check Discord's limits ──
+const render = (p) => { const mp = new MessagePayload({ client: { options: { jsonTransformer: (x) => x } } }, p); mp.resolveBody(); return mp.body; };
+const count = (cs) => (cs ?? []).reduce((n, c) => n + 1 + count(c.components) + (c.accessory ? 1 : 0), 0);
+const collectHeadings = (b) => {
+  for (const e of b.embeds ?? []) if (e.title) headings.add(e.title);
+  const walk = (c) => { if (c?.content) for (const l of c.content.split('\n')) if (/^#{1,3} /.test(l)) headings.add(l); for (const k of ['components']) (c?.[k] ?? []).forEach(walk); if (c?.accessory) walk(c.accessory); };
+  (b.components ?? []).forEach(walk);
+};
+const checkLimits = (where, body) => {
+  collectHeadings(body);
+  if (body.flags & 32768) { const c = count(body.components); if (c > 40) errors.push(`${where}: ${c} components (Discord max 40)`); if (body.embeds?.length || body.content) errors.push(`${where}: V2 message also has embeds/content`); }
+  for (const e of body.embeds ?? []) {
+    if ((e.description ?? '').length > 4096) errors.push(`${where}: embed description too long`);
+    if ((e.title ?? '').length > 256) errors.push(`${where}: embed title too long`);
+    for (const f of e.fields ?? []) if (f.value.length > 1024) errors.push(`${where}: field "${f.name}" too long`);
+  }
+  if ((body.content ?? '').length > 2000) errors.push(`${where}: content > 2000`);
+  const rows = (cs) => (cs ?? []).forEach((r) => { if (r.type === 1 && r.components.length > 5) errors.push(`${where}: >5 buttons in a row`); if (r.type === 17) rows(r.components); });
+  rows(body.components);
+  if (JSON.stringify(body).includes('⁠')) errors.push(`${where}: invisible title marker left in the message`);
+};
+
+// ── Fake Discord ──
+class Coll extends Map { first() { return this.values().next().value; } }
+const coll = (arr) => new Coll(arr.map((x) => [x.id, x]));
+let n = 0; const sent = {}; const dms = {}; const roles = new Map();
+const mkCh = (id) => ({ id, toString: () => `<#${id}>`, members: new Map(), parentId: 'CAT', type: 0, guild: null,
+  threads: { create: async (o) => { const th = getCh('TH' + (++n)); Object.assign(th, { name: o.name, threadType: o.type, archived: false, setArchived: async () => {}, members: { add: async (u) => { (th.added ??= []).push(u); } } }); return th; } },
+  send: async (p) => { const b = render(p); checkLimits('send→' + id, b); (sent[id] ??= []).push(b); return { id: 'm' + (++n), channelId: id, url: `https://discord.com/channels/G/${id}/m${n}`, delete: async () => {}, edit: async () => {}, pin: async () => {} }; },
+  messages: { edit: async (mid, p) => { checkLimits('edit→' + id, render(p)); return {}; }, fetch: async () => null, delete: async () => {} },
+  permissionOverwrites: { edit: async () => {}, delete: async () => {}, set: async () => {}, cache: new Map() }, delete: async () => {}, setName: async () => {} });
+const chans = {}; const getCh = (id) => (chans[id] ??= mkCh(id));
+const gone = new Set();
+const mkRole = (o) => { const r = { id: 'R' + (++n), name: o?.name ?? 'role', position: 1, setPosition: async () => r, delete: async () => roles.delete(r.id) }; roles.set(r.id, r); return r; };
+const memberRoles = {};
+const mem = (u) => ({ id: u, displayName: u, user: { id: u, username: u }, roles: { cache: new Map((memberRoles[u] ?? []).map((r) => [r, 1])), add: async (r) => { (memberRoles[u] ??= []).push(r.id ?? r); }, remove: async () => {} }, voice: { channelId: null, setChannel: async () => {} }, permissions: { has: () => false } });
+const guild = { id: 'G', name: 'NTNUI E-Sport',
+  roles: { everyone: { id: 'E' }, cache: { find: (f) => [...roles.values()].find(f), get: (id) => roles.get(id), has: (id) => roles.has(id) }, create: async (o) => mkRole(o), delete: async (id) => roles.delete(id), fetch: async (id) => roles.get(id) ?? { id } },
+  channels: { create: async () => getCh('c' + (++n)) },
+  members: { me: { roles: { highest: { position: 50 } } }, addRole: async ({ user, role }) => { if (gone.has(user)) { const e = new Error('Unknown Member'); e.code = 10007; throw e; } (memberRoles[user] ??= []).push(role.id ?? role); }, fetch: async (u) => { if (gone.has(u)) { const e = new Error('Unknown Member'); e.code = 10007; throw e; } return mem(u); } } };
+const users = {};
+const client = { on: () => {}, user: { id: 'BOT' }, guildsCache: null, channels: { fetch: async (id) => getCh(id) }, guilds: { fetch: async () => guild },
+  users: { fetch: async (id) => (users[id] ??= { id, username: id, displayName: id, displayAvatarURL: () => `https://cdn.discordapp.com/avatars/${id}/a.png`,
+    send: async (p) => { const b = render(p); checkLimits('DM→' + id, b); (dms[id] ??= []).push(b); return { id: 'dm' + (++n), channelId: 'DM' + id }; } }) } };
+const last = {};
+const I = (u, extra = {}) => ({ guildId: 'G', guild, client, user: { id: u, username: u, displayName: u, displayAvatarURL: () => null }, inGuild: () => true,
+  member: { displayName: u, roles: { cache: new Map(u === 'S' ? [['STAFF', 1]] : []) }, permissions: { has: () => u === 'S' } },
+  channel: getCh('CHAN'), channelId: 'CHAN', message: { id: 'MSG', delete: async () => {}, flags: { has: () => true }, embeds: [] },
+  deferred: false, replied: false,
+  reply: async function (p) { const b = render(p); checkLimits('reply', b); this.replied = true; last[u] = JSON.stringify(b); return { id: 'r' }; },
+  editReply: async function (p) { const b = render(p); checkLimits('editReply', b); last[u] = JSON.stringify(b); },
+  update: async function (p) { const b = render(p); checkLimits('update', b); this.replied = true; last[u] = JSON.stringify(b); },
+  followUp: async (p) => { last[u] = JSON.stringify(render(p)); }, deferUpdate: async function () { this.deferred = true; }, deferReply: async function () { this.deferred = true; },
+  showModal: async (m) => { last[u + ':modal'] = m.toJSON(); }, ...extra });
+const fields = (map, selects = {}) => ({ getTextInputValue: (k) => { if (!(k in map)) throw new Error('no field ' + k); return map[k]; }, getStringSelectValues: (k) => selects[k] ?? [] });
+const msgText = (u) => (last[u] ?? '').replace(/\\n/g, ' ');
+const ID = (k) => '2000000000000000' + String(k).padStart(2, '0'); const P = [...Array(24).keys()].map(ID);
+const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
+
+(async () => {
+  // ── 0. Commands are valid for Discord ──
+  await step('commands', () => {
+    const all = modules.flatMap((m) => m.commands.map((c) => c.toJSON()));
+    const bad = (o, p) => {
+      if (!/^[\w-]{1,32}$/.test(o.name) || o.name !== o.name.toLowerCase()) errors.push(`command name invalid: ${p}`);
+      if (!o.description || o.description.length > 100) errors.push(`description length ${o.description?.length}: ${p}`);
+      if ((o.options ?? []).length > 25) errors.push(`>25 options: ${p}`);
+      let opt = false;
+      for (const c of o.options ?? []) { if (c.type > 2) { if (!c.required) opt = true; else if (opt) errors.push(`required after optional: ${p}/${c.name}`); } bad(c, `${p}/${c.name}`); }
+    };
+    for (const c of all) bad(c, '/' + c.name);
+    if (new Set(all.map((c) => c.name)).size !== all.length) errors.push('duplicate command names');
+    const reg = all.filter((c) => board.MEMBER_COMMANDS.has(c.name));
+    report.push(`commands: ${all.length} valid · ${reg.length} in the / menu (${reg.map((c) => '/' + c.name).join(' ')})`);
+  });
+
+  // ── 1. Setup ──
+  const d = store.guild('G').inhouse; d.staffRoleId = 'STAFF'; d.logChannelId = 'LOG'; d.predBoard = { channelId: 'PRED' }; d.inhouseChatChannelId = 'IHCHAT';
+  for (const g of ['lol', 'val', 'ow']) d.games[g] = { open: true, queueChannelId: 'Q' + g, panelMessageId: 'P' + g, categoryId: 'CAT', historyChannelId: 'H', leaderboardChannelId: 'LB', pingRoleId: 'PING', announceChannelId: 'GEN', mapMode: g === 'val' ? 'veto' : 'random' };
+  await step('legacy', () => ih.importLegacy('G'));
+  await step('init', () => ih.init(client));
+
+  // ── 2. Board panel ──
+  await step('panel-post', () => board.onCommand(I('S', { commandName: 'panel', channel: getCh('BOARD'), channelId: 'BOARD' })));
+  await step('panel-sections', async () => { for (const s of board.SECTIONS) { await board.onButton(I('S', { customId: `bd:open:${s.id}` })); if (!last.S.includes(s.label.split(' ')[0])) errors.push(`section ${s.id} did not open`); } });
+  await step('panel-layout', async () => {
+    // every admin command action is reachable from exactly one section, and every section menu fits in 25
+    const admin = [];
+    for (const m of modules) for (const c of m.commands ?? []) { const j = c.toJSON(); if (!board.MEMBER_COMMANDS.has(j.name)) admin.push(...board.actionsFor(j.name).map((x) => x.key)); }
+    const placed = board.SECTIONS.flatMap((sec) => sec.commands.flatMap((sp) => board.actionsFor(sp).map((x) => x.key)));
+    for (const k of admin) { const n = placed.filter((x) => x === k).length; if (n !== 1) errors.push(`panel: "${k}" is in ${n} sections (should be 1)`); }
+    for (const sec of board.SECTIONS) { const n = sec.commands.flatMap((sp) => board.actionsFor(sp)).length; if (n > 25) errors.push(`panel section ${sec.id} has ${n} actions (max 25)`); }
+    const pj = JSON.stringify(board.panelMessage('G'));
+    for (const id of ['inbox', 'dm', 'warn', 'lookup', 'vbcancel', 'announce']) if (!pj.includes(`"bd:${id}"`)) errors.push(`panel: quick action ${id} missing`);
+    if (!/Inhouse General Settings/.test(pj) || !/Inhouse Advanced Settings/.test(pj)) errors.push('panel: inhouse sections not split');
+    // quick actions
+    await board.onButton(I('S', { customId: 'bd:inbox' })); if (!/Board Inbox/.test(msgText('S'))) errors.push('board inbox did not open: ' + msgText('S').slice(0, 100));
+    await board.onButton(I('S', { customId: 'bd:lookuppick', users: coll([{ id: P[0], username: 'p0', createdTimestamp: Date.now() - 1e10, displayAvatarURL: () => null }]) }));
+    if (!/Inhouses/.test(msgText('S'))) errors.push('member lookup did not show inhouse info: ' + msgText('S').slice(0, 150));
+    last['S:modal'] = null;
+    await board.onButton(I('S', { customId: 'bd:warnpick', users: coll([{ id: P[1], username: 'p1', bot: false }]) }));
+    if (!/bd:dmform:[^"]*:warning/.test(JSON.stringify(last['S:modal'] ?? {}))) errors.push('Warn Someone did not open the warning form');
+    await board.onButton(I('S', { customId: 'bd:announce' })); if (!/bd:w:/.test(last.S ?? '')) errors.push('Post an Announcement did not start the embed steps: ' + msgText('S').slice(0, 100));
+    await board.onButton(I(P[5], { customId: 'bd:inbox' })); if (!/Only the board/.test(last[P[5]] ?? '')) errors.push('a normal member could open the board inbox');
+  });
+  await step('panel-nonboard', async () => { await board.onButton(I(P[5], { customId: 'bd:open:members' })); if (!/Only the board/.test(last[P[5]])) errors.push('a normal member could open the board panel'); });
+  // Generic step-by-step action: Set Up Anonymous Feedback (channel → channel → role → run)
+  const wizard = async (key, picks, form) => {
+    const a = board.findAction(key); if (!a) { errors.push('panel action missing: ' + key); return; }
+    const sec = board.SECTIONS.find((x) => x.commands.some((c) => c.split(':')[0] === a.cmd));
+    await board.onButton(I('S', { customId: `bd:act:${sec.id}:all`, values: [key] }));
+    for (const pk of picks) {
+      const tok = (last.S.match(/bd:w:(\w+)/) ?? [])[1];
+      if (!tok) { errors.push(`${key}: no step shown (${msgText('S').slice(0, 120)})`); return; }
+      if (pk === 'skip') await board.onButton(I('S', { customId: `bd:ws:${tok}` }));
+      else await board.onButton(I('S', { customId: `bd:w:${tok}`, ...pk }));
+    }
+    if (form) {
+      const tok = last['S:modal']?.custom_id?.split(':')[2];
+      if (!tok) { errors.push(`${key}: no form shown`); return; }
+      await board.onModal(I('S', { customId: `bd:wm:${tok}`, fields: fields(form) }));
+    }
+  };
+  await step('panel-feedback-setup', () => wizard('feedback-setup', [{ channels: coll([{ id: 'FBSTAFF' }]) }, 'skip', 'skip']));
+  if (!store.guild('G').feedback?.channelId) errors.push('feedback setup through the panel did not save');
+  await step('panel-sp-give', () => wizard('studiepoeng give', [{ users: coll([{ id: P[7], username: P[7], bot: false, toString: () => `<@${P[7]}>` }]), members: coll([mem(P[7])]) }], { amount: '250', reason: 'event prize' }));
+  await step('panel-inhouse-close', () => wizard('inhouse close', [{ values: ['val'] }]));
+  if (d.games.val.open !== false) errors.push('closing the Valorant queue through the panel did not work'); else report.push('board panel: step-by-step actions work (feedback setup, give Studiepoeng, close queue)');
+  d.games.val.open = true;
+  // EVOLLEY through the panel: Post At is in the first form, the rest on a second form ("More Options")
+  await step('panel-evolley-post-at', async () => {
+    await wizard('volleyball create', [{ channels: coll([{ id: 'VB' }]) }, { values: ['true'] }, 'skip'],
+      { when: '2030-11-23 20:00', location: 'Øya treningssenter (Hall 1, basement)', post_at: '2030-11-20 20:00', title: 'Open Volleyball Training!' });
+    const tok = (last.S.match(/bd:wmore:(\w+)/) ?? [])[1];
+    if (!tok) { errors.push('panel EVOLLEY: no "More Options" step for the extra boxes'); return; }
+    await board.onButton(I('S', { customId: `bd:wmore:${tok}` }));
+    if (!/notes/.test(JSON.stringify(last['S:modal'] ?? {}))) errors.push('panel EVOLLEY: second form does not have Notes');
+    await board.onModal(I('S', { customId: `bd:wm:${tok}`, fields: fields({ notes: 'Open practice for all levels!' }) }));
+    const vb = Object.values(store.guild('G').volleyball ?? {}).find((g) => g.location?.startsWith('Øya')); if (vb) report.push('EVOLLEY saved: ' + JSON.stringify({ title: vb.title, notes: vb.notes, start: vb.start, postAt: vb.postAt, repeat: vb.repeat }));
+    if (!vb) errors.push('panel EVOLLEY board was not created: ' + msgText('S').slice(0, 300) + ' | ' + JSON.stringify(Object.keys(store.guild('G').volleyball ?? {})));
+    else if (!vb.scheduled || !vb.postAt) errors.push('panel EVOLLEY: Post At was ignored — the board was posted right away');
+    else if (vb.notes !== 'Open practice for all levels!') errors.push('panel EVOLLEY: notes from the second form were lost');
+    else report.push('board panel: EVOLLEY board with Post At + second form ✓');
+    if (!vb) return;
+    const vid = Object.entries(store.guild('G').volleyball).find(([, g]) => g === vb)[0];
+    // ✏️ Edit: pick the board from a list (no typing IDs)
+    await wizard('volleyball edit', [{ values: [vid] }, 'skip', 'skip'], { title: 'Saturday Volleyball' });
+    if (!/Saturday|SATURDAY/.test(store.guild('G').volleyball[vid]?.title ?? '')) {
+      const tok = (last.S.match(/bd:wdone:(\w+)/) ?? [])[1];
+      if (tok) await board.onButton(I('S', { customId: `bd:wdone:${tok}` }));
+    }
+    if (!/saturday/i.test(store.guild('G').volleyball[vid]?.title ?? '')) errors.push('editing an EVOLLEY board picked from the list did not work: ' + msgText('S').slice(0, 200));
+    // 🗑️ Delete a posted board: confirm → message gone, people told
+    const posted = { title: 'TEST VB', location: 'Hall', start: Date.now() + 86_400_000, spots: 12, in: [P[0], P[1]], maybe: [P[2]], out: [], waitlist: [], channelId: 'VB', repeat: true, hostId: 'S' };
+    store.guild('G').volleyball.VBMSG = posted;
+    await wizard('volleyball delete', [{ values: ['VBMSG'] }, 'skip']);
+    if (!/Delete TEST VB\?/i.test(msgText('S'))) errors.push('delete did not ask to confirm: ' + msgText('S').slice(0, 200));
+    await mod('volleyball').onButton(I('S', { customId: 'vb:del:VBMSG:1' }));
+    if (store.guild('G').volleyball.VBMSG) errors.push('EVOLLEY board was not deleted');
+    if (!/won't happen/i.test(JSON.stringify(sent.VB ?? []))) errors.push('people who signed up were not told the deleted session won\'t happen');
+    await wizard('volleyball delete', [{ values: [vid] }, { values: ['false'] }]);
+    await mod('volleyball').onButton(I('S', { customId: `vb:del:${vid}:0` }));
+    if (store.guild('G').volleyball[vid]) errors.push('scheduled EVOLLEY board was not deleted');
+    else report.push('board panel: EVOLLEY edit (picked from a list) ✓ · delete with confirm ✓');
+  });
+
+  // ── 3. Registrations ──
+  for (const [k, u] of P.entries()) {
+    await step('reg-lol', () => ih.onModal(I(u, { customId: 'ih:reg:lol', fields: fields({ link: `https://op.gg/lol/summoners/euw/Player${k}-EUW`, rank: k % 9 === 0 ? 'Unranked' : `Diamond ${1 + (k % 4)} 20 LP` }, { main: [lolRoles[k % 5]], second: [lolRoles[(k + 1) % 5]] }) })));
+    await step('reg-val', () => ih.onModal(I(u, { customId: 'ih:reg:val', fields: fields({ link: `https://tracker.gg/valorant/profile/riot/Player${k}%23EUW/overview`, rank: 'Platinum 2' }) })));
+    await step('reg-ow', () => ih.onModal(I(u, { customId: 'ih:reg:ow', fields: fields({ link: `Player${k}#1234`, tank: 'Master 2', dps: 'Diamond 3', support: 'Grandmaster 4' }, { main: ['tank'] }) })));
+  }
+  report.push(`registered ${Object.values(d.players).filter((p) => p.lol).length} players, each with ⭐${d.players[P[0]].sp}`);
+
+  // ── 4. Studiepoeng market ──
+  await step('market-post', () => shop.postShop(client, 'G', getCh('SHOP')));
+  const buy = (u, item) => shop.onButton(I(u, { customId: `sp:buy:${item}` }));
+  await step('buy-color', async () => { d.players[P[1]].sp = 1000; await buy(P[1], 'color'); await shop.onButton(I(P[1], { customId: 'sp:color', values: ['Gold'] })); if (process.argv.includes('--debug')) out('DEBUG color reply:', msgText(P[1]).slice(0, 300)); });
+  await step('buy-flair', async () => { await buy(P[2], 'flair'); await shop.onButton(I(P[2], { customId: 'sp:flair', values: ['🐐'] })); });
+  await step('buy-title', async () => { await buy(P[3], 'title'); await shop.onModal(I(P[3], { customId: 'sp:title', fields: fields({ text: 'the jungle diff' }) })); });
+  await step('buy-hype', () => buy(P[0], 'hype'));
+  await step('buy-bounty', async () => { await buy(P[4], 'bounty'); await shop.onButton(I(P[4], { customId: 'sp:pick:bounty', values: [P[10]], users: coll([{ id: P[10], bot: false }]) })); await shop.onModal(I(P[4], { customId: `sp:amount:bounty:${P[10]}`, fields: fields({ amount: '150' }) })); const ann = JSON.stringify(sent.IHCHAT ?? []); if (!ann.includes('A Price on Their Head') || ann.includes(P[4])) errors.push('bounty not announced in inhouse chat (or buyer revealed)'); });
+  await step('buy-gift', async () => { await shop.onModal(I(P[5], { customId: `sp:amount:gift:${P[6]}`, fields: fields({ amount: '150' }) })); await shop.onModal(I(P[5], { customId: `sp:amount:gift:${P[6]}`, fields: fields({ amount: '100' }) })); if (!/more today/.test(last[P[5]])) errors.push('gift daily limit not enforced'); });
+  await step('shoutout', async () => {
+    await shop.onModal(I(P[8], { customId: 'sp:shoutout', fields: fields({ text: 'GG everyone, see you friday!' }) }));
+    const id = Object.keys(d.shop.shoutouts ?? {})[0];
+    await shop.onButton(I('S', { customId: `sp:approve:${id}` }));
+    const card = (sent.GEN ?? []).find((b) => JSON.stringify(b).includes('see you friday'));
+    if (!card) errors.push('approved shoutout was not posted in general'); else if (!JSON.stringify(card).includes('avatars')) errors.push('shoutout card has no profile picture');
+  });
+  await step('broke', async () => { d.players[P[9]].sp = 50; await buy(P[9], 'hype'); if (!/costs/.test(last[P[9]])) errors.push('buying without enough Studiepoeng was not blocked'); d.players[P[9]].sp = 500; });
+  await step('bounty-remove', async () => {
+    const place = (u, t, amt) => shop.onModal(I(u, { customId: `sp:amount:bounty:${t}`, fields: fields({ amount: String(amt) }) }));
+    const b5 = d.players[P[5]].sp, b6 = d.players[P[6]].sp;
+    await place(P[5], P[21], 120); await place(P[6], P[21], 100);
+    d.placedBounties[P[20]] = { amount: 200, by: [P[7], P[8]] }; // an older bounty (no per-buyer amounts)
+    const b7 = d.players[P[7]].sp;
+    await board.onButton(I('S', { customId: 'bd:bounties' }));
+    if (!/Remove a Bounty/.test(last.S)) errors.push('Remove a Bounty list did not open');
+    await board.onButton(I('S', { customId: 'bd:bountyrm', values: [P[21]] }));
+    await board.onButton(I('S', { customId: 'bd:bountyrm', values: [P[20]] }));
+    if (d.placedBounties[P[21]] || d.placedBounties[P[20]]) errors.push('bounty was not removed');
+    if (d.players[P[5]].sp !== b5 || d.players[P[6]].sp !== b6) errors.push(`bounty refund wrong (${b5}→${d.players[P[5]].sp}, ${b6}→${d.players[P[6]].sp})`);
+    if (d.players[P[7]].sp !== b7 + 100) errors.push('older bounty not refunded evenly');
+    report.push('remove a bounty: removed, every buyer refunded exactly ✓');
+  });
+  const s = (u) => d.players[u].shop ?? {};
+  report.push(`market: color ${s(P[1]).colorName ? 'yes' : 'NO'} · flair ${s(P[2]).flair ?? 'NO'} · title "${s(P[3]).title ?? 'NO'}" · hype ${s(P[0]).hype ? 'ready' : 'NO'} · bounty on P10 ⭐${d.placedBounties?.[P[10]]?.amount ?? 0} · gift ⭐${d.players[P[6]].sp - 500}`);
+
+  // ── 5. A full night per game ──
+  for (const g of ['lol', 'val', 'ow']) {
+    const ids = g === 'val' ? P.slice(10, 20) : P.slice(0, 10);
+    const role = (k) => (g === 'lol' ? lolRoles[k % 5] : g === 'ow' ? (k < 2 ? 'tank' : k < 6 ? 'dps' : 'support') : 'any');
+    if (g === 'lol') d.stats.lol[ids[0]] = { ...(d.stats.lol[ids[0]] ?? {}), w: 6, l: 0, streak: 6 };
+    if (g === 'lol') { // 🎛️ My Preferences: one wants to captain, one never
+      const cpm = mod('captains');
+      await step('prefs', async () => {
+        await cpm.onButton(I(ids[0], { customId: 'cp:prefs' })); if (!/My Preferences/.test(last[ids[0]] ?? '')) errors.push('My Preferences did not open');
+        await cpm.onButton(I(ids[0], { customId: 'cp:cap:want' })); await cpm.onButton(I(ids[1], { customId: 'cp:cap:never' }));
+        await cpm.onButton(I(ids[2], { customId: 'cp:dm:off' })); if (!d.players[ids[2]].dmOff) errors.push('DMs Off button did not work'); await cpm.onButton(I(ids[2], { customId: 'cp:dm:on' }));
+        if (d.players[ids[0]].captainPref !== 'want' || d.players[ids[1]].captainPref !== 'never') errors.push('captain preference not saved');
+        checkLimits('prefs', render(cpm.prefsPayload('G', ids[0])));
+      });
+    }
+    for (const [k, u] of ids.entries()) {
+      if (k === 9) await step('panel-' + g, () => { const b = render(ih.panelMessage('G', g)); checkLimits('panel ' + g, b); const t = JSON.stringify(b); const texts = []; const walk = (c) => { if (c?.content) texts.push(...c.content.split('\n')); (c?.components ?? []).forEach(walk); }; b.components.forEach(walk); const lines = texts.filter((l) => l.includes('<@')); if (lines.some((l) => /Peak|Diamond|Platinum|Master|op\.gg/.test(l))) errors.push(`${g} queue still shows ranks: ${lines.find((l) => /Peak|Diamond|Platinum|Master|op\.gg/.test(l))}`); if (g === 'lol' && !t.includes('🐐')) errors.push('queue flair not shown'); });
+      await step('join-' + g, () => ih.onButton(I(u, { customId: `ih:join:${g}:${role(k)}`, channel: getCh('Q' + g) })));
+    }
+    if (g === 'lol') { if (!(sent.Qlol ?? []).some((b) => JSON.stringify(b).includes('just joined'))) errors.push('hype horn did not fire'); }
+    await step('tick', () => ih.tick(client));
+    const rc = Object.entries(d.ready).find(([, r]) => r.game === g);
+    if (!rc) { errors.push(`no ready check for ${g}`); continue; }
+    await step('force', () => ih.onButton(I('S', { customId: 'ih:forcestart:' + rc[0], message: { id: rc[1].messageId } })));
+    const m = Object.values(d.matches).filter((x) => x.game === g && x.status === 'live').pop();
+    if (!m) { errors.push('no match for ' + g); continue; }
+    await step('captains-' + g, async () => {
+      const cpm = mod('captains');
+      const teamOf = (u) => m.teams.findIndex((t) => t.some((p) => p.userId === u));
+      { const posts = (sent[m.channels.lobby] ?? []).map((b) => JSON.stringify(b)); const w = posts.findIndex((t) => t.includes('WANTED')); const c = posts.findIndex((t) => /Who.s Captain|TOURNAMENT DRAFT|Captains Picked/.test(t));
+        if (w >= 0 && c >= 0 && w > c) errors.push('WANTED poster came after the captain card / draft'); }
+      if (g === 'lol') {
+        const wt = teamOf(ids[0]);
+        if (m.captains[wt] !== ids[0] || !m.captainPick?.settled[wt]) errors.push('a player who wants to captain did not get it straight away');
+      }
+      if (d.players[ids[1]]?.captainPref === 'never' && m.captains.includes(ids[1]) && m.teams[teamOf(ids[1])].some((p) => p.userId !== ids[1] && d.players[p.userId]?.captainPref !== 'never')) errors.push(`${g}: a "never captain" player was made captain (pick ${JSON.stringify(m.captainPick)})`);
+      if (m.captainPick) {
+        if (m.veto?.messageId || m.draft) errors.push(`${g}: veto/draft started before captains were picked`);
+        checkLimits('captain card', render(cpm.cardPayload(m)));
+        const open = [0, 1].find((t) => !m.captainPick.settled[t]);
+        if (open !== undefined) {
+          const outsider = m.teams[1 - open][0].userId; const vol = m.teams[open].find((p) => d.players[p.userId]?.captainPref !== 'never').userId;
+          await cpm.onButton(I(outsider, { customId: `cp:vol:${m.id}:${open}` })); if (m.captains[open] === outsider) errors.push('a player volunteered for the other team');
+          await cpm.onButton(I(vol, { customId: `cp:vol:${m.id}:${open}` })); if (m.captains[open] !== vol) errors.push('volunteering as captain did not work');
+        }
+        if (m.captainPick) { m.captainPick.until = Date.now() - 2000; await ih.tick(client); await wait(100); }
+        if (m.captainPick) errors.push(`${g}: captain pick never finished`);
+      }
+      if (!m.captainsSet) errors.push(`${g}: captains not marked as set`);
+      if (m.veto && !m.veto.messageId) errors.push(`${g}: veto did not start after captains`);
+      if (g === 'lol' && !m.draft) errors.push('draft did not start after captains');
+      if (m.captains.some((u) => !d.players[u]?.lastCaptain)) errors.push('lastCaptain not recorded');
+      // staff override
+      await cpm.onButton(I(m.teams[0][0].userId, { customId: `cp:chg:${m.id}` })); if (!/Only staff/.test(last[m.teams[0][0].userId] ?? '')) errors.push('a non-staff member could change captains');
+      await cpm.onButton(I('S', { customId: `cp:chg:${m.id}` })); if (!/New captain/.test(last.S ?? '')) errors.push('staff captain menu did not open');
+      const newCap = m.teams[1].find((p) => p.userId !== m.captains[1]).userId;
+      await cpm.onButton(I('S', { customId: `cp:set:${m.id}`, values: [`1:${newCap}`] })); if (m.captains[1] !== newCap) errors.push('staff could not change the captain');
+    });
+    if (m.veto) for (let k = 0; k < 12 && !m.map; k++) await step('vetoban', () => ih.onButton(I(m.captains[m.veto.turn % 2], { customId: `ih:vetoban:${m.id}:${m.veto.pool.indexOf(m.veto.pool.find((x) => !m.veto.banned.includes(x)))}` })));
+    if (m.veto && !m.map) errors.push('veto never finished');
+    if (g === 'lol') await step('draft', async () => {
+      const dr = mod('draft'); const dd = m.draft;
+      if (!dd?.boardId) { errors.push('League match did not start the Discord draft'); return; }
+      if (JSON.stringify(render(ih.lobbyPayload('G', m))).includes('drafter.lol')) errors.push('lobby still shows the drafter.lol card');
+      const B = (u, id) => dr.onButton(I(u, { customId: id }));
+      const other = m.teams.flat().map((p) => p.userId).find((u) => !m.captains.includes(u));
+      // ready check
+      if (dd.phase !== 'ready') errors.push('draft did not wait for the ready check');
+      checkLimits('draft board (ready)', render(await dr.boardPayload('G', m)));
+      await B(other, `dr:ready:${m.id}:1`); if (dd.ready[1]) errors.push('a non-captain could ready up');
+      await B(other, `dr:force:${m.id}`); if (dd.phase !== 'ready') errors.push('a non-staff member could force-start the draft');
+      await B(m.captains[0], `dr:c:${m.id}:Ahri`); if (dd.hover) errors.push('could hover before the draft started');
+      await B(m.captains[0], `dr:ready:${m.id}:1`); if (!dd.ready[1] || dd.phase !== 'ready') errors.push('Blue ready did not work');
+      if (!/Captain Picker/.test(last[m.captains[0]] ?? '')) errors.push('Ready did not open the private captain picker');
+      await B(m.captains[1], `dr:ready:${m.id}:2`);
+      if (dd.phase !== 'live') { errors.push(`draft did not start after both readied (${dd.phase})`); return; }
+      if (dd.pickerId) errors.push('a public picker message was still posted');
+      await wait(30); if (!/Your Ban/i.test(last[m.captains[0]] ?? '')) errors.push('Blue captain picker did not update itself when the draft began');
+      if (!/is banning/i.test(last[m.captains[1]] ?? '')) errors.push('Red captain picker does not say Blue is banning');
+      await B(m.captains[1], `dr:c:${m.id}:Ahri`); if (dd.hover) errors.push('the captain whose turn it is NOT could hover');
+      await B(m.captains[1], `dr:tab:${m.id}:support`); if (dd.view[2].tab !== 'support' || dd.view[1].tab === 'support') errors.push('captains do not have their own private tabs');
+      const capOf = () => m.captains[dr.ORDER[dd.step][0] - 1];
+      // browser: anyone, private
+      await B(other, `dr:browse:${m.id}`);
+      if (!/Champion Browser/.test(last[other] ?? '') || !/champions-/.test(last[other] ?? '')) errors.push('champion browser did not open as a private message');
+      await B(other, `dr:bt:${m.id}:support`); if (!/Support/.test(last[other] ?? '')) errors.push('browser lane switch failed');
+      // picker: captain only
+      await B(other, `dr:c:${m.id}:Ahri`);
+      if (dd.hover || !/Only the two captains|watch/.test(last[other] ?? '')) errors.push('a non-captain could act in the draft');
+      await B(capOf(), `dr:tab:${m.id}:mid`); await B(capOf(), `dr:pg:${m.id}:1`);
+      await B(capOf(), `dr:c:${m.id}:Ahri`);
+      if (dd.hover?.id !== 'Ahri') errors.push('draft hover did not work');
+      { const hp = await dr.boardImage(dd); if (hp) fs.writeFileSync(path.join(os.tmpdir(), 'draft-hover.png'), hp); if (!JSON.stringify(render(await dr.boardPayload('G', m))).includes('Hovering')) errors.push('board does not show the hover'); }
+      last[other] = '';
+      checkLimits('draft board', render(await dr.boardPayload('G', m))); checkLimits('draft picker', render(dr.pickerPayload('G', m, 1)));
+      const pk = render(dr.pickerPayload('G', m, 1)); const cnt = (o) => (Array.isArray(o) ? o.reduce((a, x) => a + cnt(x), 0) : o && typeof o === 'object' ? (o.type ? 1 : 0) + cnt(o.components ?? []) + (o.accessory ? 1 : 0) : 0);
+      if (cnt(pk.components) > 40) errors.push(`picker has ${cnt(pk.components)} components (max 40)`);
+      await B(capOf(), `dr:lock:${m.id}`);
+      if (dd.bans[1][0] !== 'Ahri') errors.push('draft lock-in did not ban');
+      await wait(50); if (!/champions-/.test(last[other] ?? '')) errors.push('open champion browser did not update itself after a ban');
+      if (!/Your Ban/i.test(last[m.captains[1]] ?? '')) errors.push('Red captain picker did not update itself when it became their turn');
+      await B(capOf(), `dr:c:${m.id}:Ahri`); if (dd.hover) errors.push('an already-banned champion could be hovered');
+      await B(capOf(), `dr:none:${m.id}`); if (dd.bans[2][0] !== null) errors.push('No Ban did not work');
+      await dr.onModal(I(capOf(), { customId: `dr:typed:${m.id}`, fields: fields({ name: 'j4' }) }));
+      if (dd.hover?.id !== 'JarvanIV') errors.push(`typing "j4" did not find Jarvan IV (${dd.hover?.id})`);
+      await dr.onModal(I(other, { customId: `dr:typed:${m.id}`, fields: fields({ name: 'zed' }) })); if (dd.hover?.id !== 'JarvanIV') errors.push('a non-captain could type a champion');
+      await B(capOf(), `dr:lock:${m.id}`);
+      if (dr.findChampion('kaisa')?.id !== 'Kaisa' || dr.findChampion('cait')?.id !== 'Caitlyn' || dr.findChampion('wukong')?.id !== 'MonkeyKing' || dr.findChampion('syndar')?.id !== 'Syndra') errors.push('champion name search is off');
+      await B(capOf(), `dr:c:${m.id}:Zed`); await dr._timeout(client, 'G', m);
+      if (dd.bans[2][1] !== 'Zed') errors.push('timeout did not lock the hovered champion');
+      // a double click on Lock In must not lock twice
+      await B(capOf(), `dr:c:${m.id}:Garen`); await Promise.all([B(capOf(), `dr:lock:${m.id}`), B(capOf(), `dr:lock:${m.id}`)]);
+      if (dd.step !== 5 || dd.bans[1].length !== 3) errors.push(`double Lock In counted twice (step ${dd.step})`);
+      let midPng = null;
+      while (dd.step < dr.ORDER.length) {
+        const [team, kind] = dr.ORDER[dd.step];
+        if (dd.step === 8) { await dr._timeout(client, 'G', m); continue; } // pick timeout, no hover → random for the needed lane
+        if (dd.step === 17 && !dd.hover) { dd.hover = { id: dr._data().list.find((c) => !new Set([...dd.bans[1], ...dd.bans[2], ...dd.picks[1].map((x) => x.id), ...dd.picks[2].map((x) => x.id)]).has(c.id)).id }; const hp = await dr.boardImage(dd); if (hp) fs.writeFileSync(path.join(os.tmpdir(), 'draft-hover-pick.png'), hp); dd.hover = null; }
+        if (dd.step === 13 && !midPng) { midPng = await dr.boardImage(dd); await B(other, `dr:bt:${m.id}:top`); const grid = await dr.gridImage(dd, 'top'); if (grid) fs.writeFileSync(path.join(os.tmpdir(), 'draft-grid.png'), grid); }
+        const u = new Set([...dd.bans[1], ...dd.bans[2], ...dd.picks[1].map((x) => x.id), ...dd.picks[2].map((x) => x.id)]);
+        const want = kind === 'pick' ? lolRoles.find((r) => !dd.picks[team].some((x) => x.role === r)) : null;
+        const ch = dr._data().list.find((c) => !u.has(c.id) && (!want || c.roles.includes(want))) ?? dr._data().list.find((c) => !u.has(c.id));
+        await B(capOf(), `dr:tab:${m.id}:${want ?? 'top'}`); await B(capOf(), `dr:c:${m.id}:${ch.id}`); await B(capOf(), `dr:lock:${m.id}`);
+      }
+      if (midPng) fs.writeFileSync(path.join(os.tmpdir(), 'draft-board-mid.png'), midPng);
+      const all = [...dd.picks[1], ...dd.picks[2]].map((x) => x.id);
+      if (dd.phase !== 'done' || all.length !== 10 || new Set(all).size !== 10 || all.includes(null)) errors.push(`draft did not finish cleanly (${all.join(',')})`);
+      if (dd.pickerId) errors.push('picker message not removed after the draft');
+      for (const t of [1, 2]) if (new Set(dd.picks[t].map((x) => x.role)).size !== 5) errors.push(`team ${t} draft roles are not one per lane: ${dd.picks[t].map((x) => x.role)}`);
+      if (!m.draftResult?.picks[1]?.length) errors.push('draft result not saved');
+      await B(m.captains[0], `dr:lock:${m.id}`); if (!/over/.test(last[m.captains[0]] ?? '')) errors.push('clicking a finished draft did not say it is over');
+      const png = await dr.boardImage(dd); if (!png) errors.push('draft board image failed'); else fs.writeFileSync(path.join(os.tmpdir(), 'draft-board.png'), png);
+      fs.writeFileSync(path.join(os.tmpdir(), 'draft-ready.png'), await dr.boardImage({ ...dd, phase: 'ready', bans: { 1: [], 2: [] }, picks: { 1: [], 2: [] } }));
+      report.push(`lol draft: ready check ✓ · 20 turns · browser ✓ · 🔵 ${m.draftResult.picks[1].map((x) => x.name).join(', ')} · 🔴 ${m.draftResult.picks[2].map((x) => x.name).join(', ')}`);
+    });
+    await step('lobby-ranks', () => { const t = JSON.stringify(render(ih.lobbyPayload('G', m))); if (!/Diamond|Platinum|Master|Peak/.test(t)) errors.push(`${g} lobby lost the ranks`); });
+    await step('bet', async () => { await ih.onModal(I(P[23], { customId: `ih:bet:${m.id}:1`, fields: fields({ amount: '100' }) })); await ih.onModal(I(P[22], { customId: `ih:bet:${m.id}:2`, fields: fields({ amount: '50' }) })); });
+    const before = Object.fromEntries(m.teams.flat().map((p) => [p.userId, d.players[p.userId]?.sp]));
+    const winner = m.teams.findIndex((t) => !t.some((p) => p.userId === ids[0])) + 1 || 1;
+    await step('vote-delay', async () => {
+      const u0 = m.teams[0][0].userId;
+      if (m.vote?.messageId) errors.push('winner vote panel posted before 10 minutes');
+      await ih.onButton(I(u0, { customId: 'ih:startvote:' + m.id })); if (!/opens/.test(last[u0] ?? '')) errors.push('vote could start before 10 minutes');
+      if (g === 'lol' && (!/TEAM OP\.GG/.test(JSON.stringify(sent[m.channels.lobby] ?? [])) || /Scout the Teams/.test(JSON.stringify(sent[m.channels.lobby] ?? [])))) errors.push('League lobby should have the op.gg buttons on it (and no separate Scout panel)');
+      { const txt = (sent[m.channels.lobby] ?? []).map((x) => JSON.stringify(x)); const w = txt.findIndex((x) => /WANTED/.test(x)); const dr = txt.findIndex((x) => /Draft on the Website|dr:/.test(x)); if (w >= 0 && dr >= 0 && w < dr) errors.push('WANTED was posted before the draft'); }
+      if (/Captain \(staff\)|Cancel \(staff\)/.test(JSON.stringify(render(ih.lobbyPayload('G', m))))) errors.push('old Cancel/Captain staff buttons still on the lobby');
+      if (g === 'lol' && /Open drafter\.lol|🎯 Draft"/.test(JSON.stringify(render(ih.lobbyPayload('G', m))))) errors.push('draft card still in the lobby');
+      m.createdAt -= 11 * 60_000; await ih.tick(client);
+      await wait(50);
+      if (!m.voteShown || !m.vote?.messageId) errors.push('winner vote panel did not appear after 10 minutes');
+      if (g === 'lol') fs.writeFileSync(path.join(os.tmpdir(), 'lobby.json'), JSON.stringify(render(ih.lobbyPayload('G', m)), null, 1));
+    });
+    await step('vote', async () => { await ih.onButton(I(m.teams[0][0].userId, { customId: 'ih:startvote:' + m.id })); for (const p of m.teams.flat()) await ih.onButton(I(p.userId, { customId: `ih:vote:${m.id}:${winner}`, message: { id: 'V' } })); });
+    if (m.status !== 'done') { errors.push(`${g} match not finished (status ${m.status})`); continue; }
+    await wait(150);
+    const got20 = m.teams.flat().every((p) => d.players[p.userId].sp >= (before[p.userId] ?? 0) + 20 - 1000 && d.players[p.userId].sp - (before[p.userId] ?? 0) >= 20 || (m.bountyClaims ?? []).length);
+    // MVP by DM: self-vote blocked, one vote is enough
+    const voter = m.teams[0][1].userId; const target = m.teams[1][0].userId;
+    const dmI = (u, v) => I(u, { guildId: null, guild: null, inGuild: () => false, customId: `ih:dmmvp:G:${m.id}`, values: [v] });
+    const dmCount = m.teams.flat().filter((p) => (dms[p.userId] ?? []).some((b) => JSON.stringify(b).includes('MVP'))).length;
+    await step('mvp-self', () => ih.onButton(dmI(voter, voter)));
+    if (!/yourself/.test(last[voter])) errors.push('self MVP vote was not blocked');
+    await step('mvp-dm', () => ih.onButton(dmI(voter, target)));
+    m.mvp.closesAt = Date.now() - 1000;
+    await step('mvp-close', () => ih.tick(client));
+    const mvpOk = m.mvp?.decided && m.mvp.winners?.[0] === target;
+    if (!mvpOk) errors.push(`${g}: a single MVP vote did not decide the MVP (${JSON.stringify(m.mvp?.winners)})`);
+    report.push(`${g}: match #${m.id} done · map ${m.map ?? '—'} · MVP DMs ${dmCount}/10 · 1-vote MVP ${mvpOk ? '✓' : '✗'} · +20 each ${got20 ? '✓' : '✗'}${m.bountyClaims?.length ? ` · bounties claimed: ${m.bountyClaims.map((b) => '⭐' + b.worth).join(', ')}` : ''}`);
+  }
+  await step('draft-mode-switch', async () => {
+    const bd = mod('board'); const dr = mod('draft');
+    await bd.onButton(I('S', { customId: 'bd:draftmode' })); if (!/Website/.test(last.S ?? '') || !/drafter\.lol/.test(last.S ?? '')) errors.push('draft switch does not offer Website / In Discord / drafter.lol');
+    await bd.onButton(I('S', { customId: 'bd:draftset:link' })); if (dr.draftMode('G') !== 'link') errors.push('board could not switch the draft to drafter.lol');
+    await bd.onButton(I('S', { customId: 'bd:draftset:web' })); if (dr.draftMode('G') !== 'web') errors.push('board could not switch the draft to the website');
+    await bd.onButton(I('S', { customId: 'bd:draftset:discord' })); if (dr.draftMode('G') !== 'discord') errors.push('board could not switch the draft back to Discord');
+  });
+  // Test match: 2 real people + 8 dummies → both teams get a real captain
+  await step('dummy-captains', () => {
+    const X = ih._; const dum = (k) => '9000000000000000' + String(k).padStart(2, '0');
+    for (let run = 0; run < 20; run++) {
+      const teams = [[P[0], P[1], dum(1), dum(2), dum(3)], [dum(4), dum(5), dum(6), dum(7), dum(8)]].map((t, ti) => t.map((u, k) => ({ userId: u, role: lolRoles[k], rating: 1000 + k })));
+      if (!X.isDummy(dum(1))) { errors.push('dummy id format changed — update the test'); return; }
+      X.splitRealPlayers(teams);
+      const caps = mod('captains').plan('G', 'lol', teams).captains;
+      if (caps.some((u) => X.isDummy(u))) { errors.push(`a dummy became captain with 2 real players present (${caps})`); return; }
+    }
+  });
+  // MVP tie → shared
+  await step('mvp-tie', async () => {
+    const m = Object.values(d.matches).find((x) => x.game === 'ow' && x.status === 'done');
+    m.mvp = { votes: { [m.teams[0][0].userId]: m.teams[1][0].userId, [m.teams[0][1].userId]: m.teams[1][1].userId }, closesAt: 0 };
+    await ih.tick(client);
+    if (m.mvp.winners?.length !== 2) errors.push('MVP tie was not shared');
+  });
+  if (!(sent.H ?? []).some((b) => JSON.stringify(b).includes('BOUNTY CLAIMED'))) errors.push('no bounty-claimed poster');
+
+  // ── 6. Session close → recap goes to general ──
+  await step('close', () => ih.onCommand(I('S', { commandName: 'inhouse', options: { getSubcommand: () => 'close', getSubcommandGroup: () => null, getString: (k) => ({ game: 'lol' })[k] ?? null, getBoolean: () => null, getInteger: () => null, getUser: () => null, getChannel: () => null, getRole: () => null } })));
+  d.games.lol.autoOpened = true;
+  await step('recap', () => ih.postRecap(client, 'G', 'lol', 0));
+  const recap = (sent.GEN ?? []).find((b) => JSON.stringify(b).includes('Inhouse Recap'));
+  if (!recap) errors.push('recap was not posted in general'); else report.push(`recap in general: "${recap.embeds?.[0]?.title ?? '(V2)'}"`);
+
+  // ── 7. Message as the board + reply from a DM ──
+  await step('board-dm', async () => {
+    await board.onButton(I('S', { customId: 'bd:dmtpl:' + P[12], values: ['warning'] }));
+    await board.onModal(I('S', { customId: `bd:dmform:${P[12]}:warning`, fields: fields({ title: 'please stop flaming', text: 'Keep it friendly in voice, thanks!' }) }));
+    const dm = (dms[P[12]] ?? []).at(-1); const t = JSON.stringify(dm ?? {});
+    if (!t.includes('Keep it friendly') || t.includes('"S"')) errors.push('board DM missing or reveals the sender');
+    await board.onButton(I(P[12], { guildId: null, guild: null, customId: 'bd:dmreply:G' }));
+    await board.onModal(I(P[12], { guildId: null, guild: null, customId: 'bd:dmreplyform:G', fields: fields({ text: 'Sorry, will do' }) }));
+    if (!(sent.BOARD ?? []).some((b) => JSON.stringify(b).includes('Sorry, will do'))) errors.push('DM reply did not reach the board');
+    await board.onButton(I('S', { customId: 'bd:warnuser', users: coll([{ id: P[12], username: 'p12' }]) }));
+    if (!/Please Stop Flaming|please stop flaming/i.test(last.S)) errors.push('warning not listed');
+  });
+  report.push(`board DM: sent as the board, reply arrived, warnings logged (${store.guild('G').board.warnings[P[12]]?.length ?? 0})`);
+
+  // ── 8. Feedback, EVOLLEY, members leaving ──
+  await step('fb-send', () => fb.onModal(I(P[3], { customId: 'fb:send', fields: fields({ text: 'More OW nights please' }, { topic: ['idea'] }) })));
+  if (JSON.stringify(sent.FBSTAFF ?? []).includes(P[3])) errors.push('feedback revealed the sender!');
+  await step('vb-create', () => vb.onCommand(I('S', { commandName: 'volleyball', options: { getSubcommand: () => 'create', getString: (k) => ({ when: '2030-11-19 18:30', location: 'Gløshaugen', post_at: '2030-11-16 12:00' })[k] ?? null, getChannel: () => getCh('VB'), getInteger: () => null, getBoolean: (k) => (k === 'weekly' ? true : null), getRole: () => null } })));
+  gone.add(P[4]); d.leftSweepAt = 0; await step('left', () => ih.leftSweep(client, 'G')); await wait(150);
+  if (!ih.hasLeft('G', P[4])) errors.push('member who left was not detected');
+  gone.delete(P[4]); d.leftSweepAt = 0; await step('rejoin', () => ih.leftSweep(client, 'G')); await wait(150);
+
+  // ── 9. End Season → undo → end again → items cleared after 24h ──
+  for (const u of P.slice(0, 5)) d.stats.lol[u] = { w: 8 + P.indexOf(u), l: 4, streak: 0, mvps: 1 }; // some ranked players → champion roles
+  const spBefore = d.players[P[1]].sp;
+  const endSeason = async () => { await board.onButton(I('S', { customId: 'bd:season' })); await board.onModal(I('S', { customId: 'bd:seasonform', fields: fields({ confirm: 'end' }) })); };
+  await step('season-wrongword', () => board.onModal(I('S', { customId: 'bd:seasonform', fields: fields({ confirm: 'nope' }) })));
+  if (d.lastSeasonEnd) errors.push('season ended without typing END');
+  await step('season-end', endSeason); await wait(300);
+  const ended = !!d.lastSeasonEnd && Object.keys(d.stats.lol ?? {}).length === 0;
+  const spAfter = d.players[P[1]].sp;
+  if (!ended) errors.push('season did not end');
+  if (spAfter !== Math.round(spBefore * 0.2) + 500) errors.push(`Studiepoeng not 20%+500 (${spBefore} → ${spAfter})`);
+  const recapPosted = (sent.GEN ?? []).some((b) => JSON.stringify(b).includes('Season 1 Recap'));
+  const champRoles = [...roles.values()].filter((r) => r.name.startsWith('🏆')).length;
+  if (!recapPosted) errors.push('season recap not posted in general');
+  report.push(`End Season: recap ${recapPosted ? '✓' : '✗'} · ${champRoles} champion roles · ⭐ ${spBefore} → ${spAfter} · Wrapped DMs going out`);
+  await step('season-undo', async () => { await board.onButton(I('S', { customId: 'bd:undo2' })); });
+  if (d.players[P[1]].sp !== spBefore || d.lastSeasonEnd) errors.push('undo did not restore Studiepoeng / season');
+  if ([...roles.values()].some((r) => r.name.startsWith('🏆'))) errors.push('undo did not remove champion roles');
+  await step('season-end-again', endSeason); await wait(300);
+  d.lastSeasonEnd.undoUntil = Date.now() - 1;
+  await step('season-tick', () => ih.tick(client)); await wait(200);
+  if (d.players[P[1]].shop?.colorName || d.players[P[2]].shop?.flair || d.players[P[3]].shop?.title) errors.push('market items were not removed after the season');
+  report.push(`undo ${errors.some((e) => /undo/.test(e)) ? '✗' : '✓'} · items removed after 24h ${d.players[P[2]].shop?.flair ? '✗' : '✓'} · now ${d.seasonNumber ? `Season ${d.seasonNumber}` : '?'}`);
+
+  // ── 10. Outside services failing + every card ──
+  for (const mode of ['429', 'down', 'ok']) { net = mode; for (const p of Object.values(d.players)) if (p.lol?.live) p.lol.live.at = 0; await step('riot-' + mode, () => ih.tick(client)); }
+  await step('renders', async () => {
+    const user = (u) => ({ id: u, username: u, displayName: u, displayAvatarURL: () => null });
+    for (const g of ['lol', 'val', 'ow']) {
+      checkLimits('leaderboard ' + g, render(await ih.leaderboardMessage(client, 'G', g)));
+      checkLimits('stats ' + g, render(ih.statsMessage('G', user(P[1]), g)));
+    }
+    checkLimits('profile', render(ih.profileMessage('G', user(P[3]), P[3])));
+    checkLimits('wrapped', render(ih.wrappedMessage('G', user(P[1]), P[1])));
+    checkLimits('prediction board', render(await ih.predictionBoard(client, 'G')));
+    checkLimits('market', render(await shop.shopMessage(client, 'G')));
+    checkLimits('board panel', render(board.panelMessage('G')));
+  });
+  // 🧪 Test Match from Manage Queue · ⚙️ Staff Settings · 🏅 rank emblems · 👯 new duo rules
+  await step('test-match-staff-duo', async () => {
+    const X = ih._; const d0 = X.ih('G');
+    d0.players.S = { ...(d0.players.S ?? {}), lol: { ...d0.players[P[0]].lol, tier: 'GOLD', div: 2, lp: 10, unranked: false } };
+    require(path.join(__dirname, '..', 'src', 'modules', 'inhouse', 'rankicons.js'))._set(`lol:${String(d0.players.S.lol.tier).toLowerCase()}`, '<:rk_test:1>');
+    await ih.onButton(I(P[6], { customId: 'ih:mtest:lol' })); if (!/Only \*\*inhouse staff/.test(last[P[6]] ?? '')) errors.push('a non-staff member could start a test match');
+    const before = Object.keys(d0.matches).length;
+    await ih.onButton(I('S', { customId: 'ih:mtest:lol' }));
+    const tm = Object.values(d0.matches).find((x) => x.status === 'live' && x.test && x.teams.flat().some((p) => p.userId === 'S'));
+    if (!tm || Object.keys(d0.matches).length !== before + 1) { errors.push('Test Match did not start: ' + (last.S ?? '').slice(0, 200)); return; }
+    if (tm.teams.flat().length !== 10 || tm.teams.flat().filter((p) => X.isDummy(p.userId)).length !== 9) errors.push('test match is not you + 9 bots');
+    const lob = JSON.stringify(render(ih.lobbyPayload('G', tm)));
+    if (!lob.includes('<:rk_test:1>')) errors.push('rank emblem not shown next to the player: tier ' + d0.players.S.lol.tier + ' · ' + (lob.match(/<@S>[^"]{0,120}/) ?? [''])[0]);
+    if (!lob.includes('ih:staffset')) errors.push('Staff Settings button missing');
+    if (!lob.includes('ih:ids:')) errors.push('Riot IDs button missing');
+    if (!(ih.lobbyPayload('G', tm).flags & 32768)) errors.push('lobby message is not the new tidy layout');
+    if (/Captains\*\* ·/.test(lob)) errors.push('lobby still repeats the captains line');
+    await ih.onButton(I(P[6], { customId: `ih:ids:${tm.id}` })); if (!/Riot IDs/.test(last[P[6]] ?? '')) errors.push('Riot IDs button did not show the list: ' + (last[P[6]] ?? '').slice(0, 120));
+    await ih.onButton(I(P[6], { customId: `ih:staffset:${tm.id}` })); if (!/Staff Settings are for inhouse staff/.test(last[P[6]] ?? '')) errors.push('a non-staff member opened Staff Settings');
+    await ih.onButton(I('S', { customId: `ih:staffset:${tm.id}` })); if (!/Change Captain/.test(last.S ?? '') || !/Cancel Match/.test(last.S ?? '')) errors.push('Staff Settings menu is missing buttons');
+    delete tm.vote; await ih.onButton(I('S', { customId: `ih:votenow:${tm.id}` })); if (!tm.vote?.messageId) errors.push('Open Winner Vote Now did not post the vote panel');
+    if (!/TEAM OP\.GG/.test(lob)) errors.push('op.gg buttons missing from the lobby');
+    if (tm.vote?.messageId && Date.now() - tm.createdAt < 600_000 && !tm.vote.startedBy) errors.push('test match opened the winner vote before 10 minutes');
+    { const png = await require(path.join(__dirname, '..', 'src', 'modules', 'inhouse', 'teamcard.js')).render(client, 'G', tm); if (!png) errors.push('team card picture failed'); else fs.writeFileSync(path.join(os.tmpdir(), 'teamcard.png'), png); }
+    await ih.onButton(I('S', { customId: 'ih:mtestclean:lol' })); if (tm.status === 'live') errors.push('Remove Test Bots did not cancel the test match');
+    // duo rules: Master needs approval, Grandmaster+ can't
+    const pr = (u) => d0.players[u].lol;
+    Object.assign(pr(P[0]), { tier: 'MASTER', lp: 100 }); Object.assign(pr(P[1]), { tier: 'GOLD', div: 2 }); Object.assign(pr(P[2]), { tier: 'GRANDMASTER', lp: 500 });
+    for (const u of [P[0], P[1], P[2]]) { const ds = d0.duos?.lol ?? []; d0.duos.lol = ds.filter((x) => x.a !== u && x.b !== u); }
+    const inv = async (a, b) => { last[a] = ''; await ih.onButton(I(a, { customId: 'ih:duopick:lol', users: coll([{ id: b, bot: false }]), values: [b] })); };
+const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL'), options: { getSubcommand: () => 'invite', getSubcommandGroup: () => null, getUser: (k) => (k === 'partner' ? { id: partner, bot: false } : null), getString: (k) => ({ game: 'lol', mode: 'same' })[k] ?? null, getBoolean: () => null, getInteger: () => null, getChannel: () => null, getRole: () => null, getMember: () => null } });
+        await ih.onCommand(duoCmd(P[2], P[3]));
+    if (!/can't duo/i.test(last[P[2]] ?? '')) errors.push('a Grandmaster player could send a duo invite: ' + (last[P[2]] ?? '').slice(0, 150));
+    await ih.onCommand(duoCmd(P[0], P[1]));
+    const tok = Object.entries(d0.duoInvites ?? {}).find(([, v]) => v.a === P[0] && v.b === P[1])?.[0];
+    if (!tok) { errors.push('Master player could not send a duo invite: ' + (last[P[0]] ?? '').slice(0, 150)); return; }
+    await ih.onButton(I(P[1], { customId: `ih:duoyes:${tok}` }));
+    if (!d0.duoPending?.[tok]) errors.push('Master duo was not sent to staff for approval');
+    if ((d0.duos.lol ?? []).some((x) => x.a === P[0])) errors.push('Master duo was locked in without staff approval');
+    const th = Object.values(chans).find((c) => c.name === '🔒 Staff · Duo Approvals');
+    if (!th || !/Duo Request/.test(JSON.stringify(sent[th.id] ?? []))) errors.push('duo request did not land in the private staff thread');
+    if (th && th.threadType !== 12) errors.push('staff thread is not private');
+    await ih.onButton(I(P[1], { customId: `ih:duook:${tok}` })); if (!d0.duoPending?.[tok]) errors.push('a player could approve their own duo');
+    // staff can find it in ⚙️ Manage Queue → 👯 Duo Requests and approve it from there
+    await ih.onButton(I('S', { customId: 'ih:manage:lol' }));
+    if (!/Duo Requests \(1\)/.test(JSON.stringify(last.S ?? ''))) errors.push('Manage Queue does not show the waiting duo request');
+    await ih.onButton(I('S', { customId: 'ih:mduos:lol' }));
+    if (!JSON.stringify(last.S ?? '').includes(`ih:duook:${tok}`)) errors.push('Duo Requests list has no Approve button');
+    await ih.onButton(I('S', { customId: `ih:duook:${tok}` }));
+    if (!(d0.duos.lol ?? []).some((x) => x.a === P[0] && x.b === P[1] && x.approvedBy === 'S')) errors.push('staff approval did not create the duo');
+    // ✂️ staff can split a duo from Manage Queue
+    await ih.onButton(I('S', { customId: 'ih:msplit:lol' }));
+    if (!/msplitdo/.test(last.S ?? '')) errors.push('Split a Duo did not list the duos: ' + (last.S ?? '').slice(0, 120));
+    await ih.onButton(I('S', { customId: 'ih:msplitdo:lol', values: [`${P[0]}|${P[1]}`] }));
+    if ((d0.duos.lol ?? []).some((x) => x.a === P[0] && x.b === P[1])) errors.push('staff Split a Duo did not end the duo');
+    // 👯 a duo lasts one match: playing together uses it up
+    d0.duos.lol = [...(d0.duos.lol ?? []), { a: P[3], b: P[4], since: Date.now() }];
+    const ihx = require(path.join(__dirname, '..', 'src', 'modules', 'inhouse'));
+    const dm = await ihx.createMatch(client, 'G', 'lol', P.slice(0, 10).map((u, k) => ({ userId: u, role: ['top', 'jungle', 'mid', 'adc', 'support'][k % 5], at: Date.now() })), null).catch((err) => { errors.push('duo match: ' + err.message); return null; });
+    if (dm && !(dm.duos ?? []).some((x) => x.a === P[3])) errors.push('the duo was not put together in the match');
+    if ((d0.duos.lol ?? []).some((x) => x.a === P[3] && x.b === P[4])) errors.push('the duo did not end after their match (should last one match)');
+    if (dm) { dm.status = 'cancelled'; }
+    report.push('test match (you + 9 bots) ✓ · staff settings ✓ · rank emblems ✓ · duo approval in staff thread ✓ · split a duo ✓ · duo lasts one match ✓');
+  });
+  // 🌐 Website draft: one link, pick a side, full draft over HTTP
+  await step('web-draft', async () => {
+    const port = 18000 + Math.floor(Math.random() * 2000);
+    process.env.DRAFT_PORT = String(port); process.env.DRAFT_PUBLIC_URL = `http://127.0.0.1:${port}`; process.env.DRAFT_TUNNEL = 'off';
+    const web = require(path.join(__dirname, '..', 'src', 'modules', 'inhouse', 'draftweb.js'));
+    const dr = mod('draft');
+    web.start(client); await wait(200);
+    if (!web.running()) { errors.push('draft website did not start'); return; }
+    const base = `http://127.0.0.1:${port}`;
+    const g = store.guild('G'); g.inhouse.draftMode = 'web';
+    const teams = [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]].map((t) => t.map((k, r) => ({ userId: P[k], role: lolRoles[r], rating: 1500 })));
+    const m = { id: 'W1', game: 'lol', status: 'live', createdAt: Date.now(), captains: [P[0], P[5]], teams, totals: [7500, 7500], lobby: { hostId: P[0] }, channels: { lobby: 'LOBW', voice: [] }, lobbyMessageId: 'LOBMSG' };
+    g.inhouse.matches.W1 = m;
+    const ok = await dr.start(client, 'G', m, await client.channels.fetch('LOBW'));
+    if (!ok || m.draft?.mode !== 'web' || !m.draft.key) { errors.push('League match did not start a website draft'); return; }
+    const posted = JSON.stringify(sent.LOBW ?? []);
+    if (!posted.includes(`/d/${m.draft.key}`)) errors.push('Discord lobby message has no link to the draft website');
+    const get = async (u) => { const r = await fetch(base + u); return { status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text() }; };
+    const post = async (b) => (await fetch(`${base}/api/d/${m.draft.key}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json();
+    const page = await get(`/d/${m.draft.key}`); if (page.status !== 200 || !String(page.body).includes('Choose your side')) errors.push('draft page did not load');
+    const ch = await get('/api/champions'); if (!(ch.body.list?.length > 10)) errors.push('champion list endpoint is empty');
+    if ((await get('/api/d/nope/state')).status !== 404) errors.push('unknown draft link did not give 404');
+    let st = (await get(`/api/d/${m.draft.key}/state?v=-1&c=spec1`)).body;
+    if (st.phase !== 'ready' || st.you !== 0) errors.push('new website draft is not in the "choose your side" state');
+    const blue = await post({ action: 'join', team: 1 }); const tB = blue.token;
+    if (!tB || blue.state.you !== 1) errors.push('joining as Blue captain failed');
+    const steal = await post({ action: 'join', team: 1 }); if (!steal.error) errors.push('a second person could take a taken Blue spot');
+    const red = await post({ action: 'join', team: 2 }); const tR = red.token;
+    if (!tR || red.state.you !== 2) errors.push('joining as Red captain failed');
+    await post({ action: 'ready', token: tB }); if (m.draft.phase !== 'ready') errors.push('draft started with only one captain ready');
+    await post({ action: 'unready', token: tB }); if (m.draft.ready[1]) errors.push('Not ready anymore did not work');
+    await post({ action: 'ready', token: tB });
+    await post({ action: 'ready', token: tR }); if (m.draft.phase !== 'live') { errors.push('draft did not start when both captains were ready'); return; }
+    if (!(m.draft.startsAt > Date.now())) errors.push('no 3-2-1 countdown before the first ban');
+    const st0 = (await (await fetch(`${base}/api/d/${m.draft.key}/state`)).json());
+    if (!st0.startsAt) errors.push('page is not told about the countdown');
+    if (!(await post({ action: 'none', token: tB })).error) errors.push('a captain could act during the countdown');
+    m.draft.startsAt = Date.now() - 1; // skip the countdown
+    // live updates: a waiting spectator gets the hover immediately
+    const v0 = m.draft.v;
+    const t0 = Date.now(); const waiting = get(`/api/d/${m.draft.key}/state?v=${v0}&c=spec1`);
+    await wait(150);
+    if ((await post({ action: 'hover', token: tR, champ: 'Ahri' })).error === undefined) errors.push('Red could hover on Blue\'s turn');
+    await post({ action: 'hover', token: tB, champ: 'Ahri' });
+    const live = (await waiting).body; if (live.hover !== 'Ahri' || Date.now() - t0 > 3000) errors.push('spectator did not get the hover live');
+    if (live.watching < 1) errors.push('spectator count is 0');
+    await post({ action: 'lock', token: tB }); if (m.draft.bans[1][0] !== 'Ahri') errors.push('website lock-in did not ban');
+    await post({ action: 'none', token: tR }); if (m.draft.bans[2][0] !== null) errors.push('website No Ban did not work');
+    const dbl = await Promise.all([post({ action: 'hover', token: tB, champ: 'Zed' }).then(() => post({ action: 'lock', token: tB })), post({ action: 'lock', token: tB })]);
+    if (m.draft.bans[1].length !== 2) errors.push(`double lock on the website counted wrong (${m.draft.bans[1].length})`);
+    // takeover (captain's phone died): only someone on that team (proved by their personal link)
+    const meOf = (u) => new URL(web.personalUrl(m.draft.key, u)).searchParams.get('me');
+    if (!(await post({ action: 'takeover', team: 2 })).error) errors.push('an anonymous visitor could take over Red');
+    if (!(await post({ action: 'takeover', team: 2, me: meOf(P[1]) })).error) errors.push('a Blue player could take over Red');
+    if (!(await post({ action: 'takeover', team: 2, me: meOf(P[1]).replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) })).error) errors.push('a forged personal link was accepted');
+    const stMe = (await get(`/api/d/${m.draft.key}/state?v=-1&me=${encodeURIComponent(meOf(P[5]))}`)).body;
+    if (stMe.me?.team !== 2 || !stMe.me?.captain) errors.push('personal link: the Red captain is not recognised');
+    await dr.onButton(I(P[6], { customId: 'dr:mylink:W1' }));
+    if (!String(last[P[6]] ?? '').includes(`/d/${m.draft.key}?me=${P[6]}.`)) errors.push('🔑 My Draft Link did not give a Red player their personal link');
+    await dr.onButton(I(P[12] ?? 'outsider1', { customId: 'dr:mylink:W1' }));
+    if (String(last[P[12] ?? 'outsider1'] ?? '').includes('?me=')) errors.push('🔑 My Draft Link gave a non-player a personal link');
+    const take = await post({ action: 'takeover', team: 2, me: meOf(P[6]) }); const tR2 = take.token;
+    if (!tR2 || take.state.you !== 2) errors.push('taking over the Red spot failed');
+    if (!(await post({ action: 'hover', token: tR, champ: 'Garen' })).error) errors.push('the old Red token still works after a takeover');
+    let guard = 0;
+    while (m.draft.phase === 'live' && guard++ < 40) {
+      const turn = m.draft.step < 20 ? dr.ORDER[m.draft.step] : null; if (!turn) break;
+      if (m.draft.step === 9) { await dr._timeout(client, 'G', m); continue; }
+      const tok = turn[0] === 1 ? tB : tR2;
+      const u = new Set([...m.draft.bans[1], ...m.draft.bans[2], ...m.draft.picks[1].map((x) => x.id), ...m.draft.picks[2].map((x) => x.id)]);
+      const want = turn[1] === 'pick' ? lolRoles.find((r) => !m.draft.picks[turn[0]].some((x) => x.role === r)) : null;
+      const c = dr._data().list.find((x) => !u.has(x.id) && (!want || x.roles.includes(want))) ?? dr._data().list.find((x) => !u.has(x.id));
+      await post({ action: 'hover', token: tok, champ: c.id }); await post({ action: 'lock', token: tok, lane: want });
+    }
+    if (m.draft.phase !== 'done' || !m.draftResult?.picks[2]?.length) errors.push(`website draft did not finish (${m.draft.phase}, step ${m.draft.step})`);
+    st = (await get(`/api/d/${m.draft.key}/state?v=-1`)).body; if (st.phase !== 'done') errors.push('page does not show the draft as done');
+    // ✅ roles: each captain confirms who plays what (must be 5 different roles)
+    if (!m.draft.confirm || m.draft.confirm[1] || m.draft.confirm[2]) errors.push('roles: captains were not asked to confirm roles');
+    if (!(await post({ action: 'roles', token: tB, roles: ['top', 'top', 'mid', 'adc', 'support'] })).error) errors.push('roles: duplicate roles were accepted');
+    if (!(await post({ action: 'roles', roles: ['top', 'jungle', 'mid', 'adc', 'support'] })).error) errors.push('roles: a spectator could confirm roles');
+    const swapped = m.draft.picks[1].map((x) => x.role); [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+    await post({ action: 'roles', token: tB, roles: swapped });
+    if (!m.draft.confirm[1] || m.draftResult.picks[1][0].role !== swapped[0]) errors.push('roles: confirming roles did not update the result');
+    if (!(await post({ action: 'roles', token: tB, roles: swapped })).error) errors.push('roles: could confirm twice');
+    // ✏️ fix a mistake: Blue asks to change pick 1, Red answers
+    const usedNow = dr._web.used(m.draft);
+    const spare = dr._data().list.find((c) => !usedNow.has(c.id)).id;
+    const before = m.draft.picks[1][0].id;
+    if (!(await post({ action: 'fixask', kind: 'pick', index: 0, champ: spare })).error) errors.push('fix: a spectator could ask for a change');
+    if (!(await post({ action: 'fixask', token: tB, kind: 'pick', index: 0, champ: m.draft.picks[2][0].id })).error) errors.push('fix: could change to a champion that is already taken');
+    await post({ action: 'fixask', token: tB, kind: 'pick', index: 0, champ: spare });
+    if (!m.draft.fix || m.draft.fix.to !== spare) errors.push('fix: request was not stored');
+    if (!(await post({ action: 'fixanswer', token: tB, yes: true })).error) errors.push('fix: the asking captain could approve their own change');
+    await post({ action: 'fixanswer', token: tR2, yes: false });
+    if (m.draft.fix || m.draft.picks[1][0].id !== before) errors.push('fix: deny did not cancel the change');
+    await post({ action: 'fixask', token: tB, kind: 'pick', index: 0, champ: spare });
+    await post({ action: 'fixanswer', token: tR2, yes: true });
+    if (m.draft.picks[1][0].id !== spare || m.draft.fix) errors.push('fix: allowed change was not applied');
+    if (m.draftResult.picks[1][0].name !== dr._data().byId[spare].name) errors.push('fix: saved result not updated after the change');
+    // restart → back to choosing sides, same link (only a captain may do it on a real match)
+    if (!(await post({ action: 'restart' })).error || m.draft.phase !== 'done') errors.push('a spectator could restart a real match draft');
+    await post({ action: 'restart', token: tB });
+    if (m.draft.phase !== 'ready' || m.draft.seats[1] || m.draftResult) errors.push('Restart draft did not reset it');
+    // test matches: a bot can play a side
+    m.test = true; await post({ action: 'bot', team: 2 }); if (m.draft.seats[2] !== 'bot' || !m.draft.ready[2]) errors.push('bot could not take a side in a test match');
+    checkLimits('web draft board', render(await dr.boardPayload('G', m)));
+    // the panel switch has 3 options
+    await board.onButton(I('S', { customId: 'bd:draftset:discord' })); if (dr.draftMode('G') !== 'discord') errors.push('board could not switch the draft back to Discord');
+    web.stop(); delete g.inhouse.matches.W1; delete process.env.DRAFT_PORT; delete process.env.DRAFT_PUBLIC_URL;
+    report.push('website draft: join Blue/Red ✓ · ready ✓ · live updates ✓ · takeover ✓ · 20 turns ✓ · restart ✓');
+  });
+  await step('queue-card', async () => {
+    const lc = store.guild('G').inhouse.games.lol; const wasOpen = lc.open; lc.open = true;
+    const t = JSON.stringify(render(ih.panelMessage('G', 'lol'))); if (process.argv.includes('--debug')) out('QC', t.slice(0, 1500));
+    if (!/[🟪🟨🟩⬛]{10}/u.test(t)) errors.push('lol queue card: no progress bar');
+    if (!/Top \d\/2/.test(t)) errors.push('lol queue card: role buttons have no counts');
+    const cfg = store.guild('G').inhouse.games.lol; const was = cfg.open; cfg.open = false;
+    const closed = JSON.stringify(render(ih.panelMessage('G', 'lol')));
+    if (!/Closed/.test(closed) || /[🟪🟨🟩⬛]{10}/u.test(closed)) errors.push('closed queue card is wrong');
+    cfg.open = was; lc.open = wasOpen;
+  });
+  await step('queue-gif', async () => {
+    const qg = require(path.join(__dirname, '..', 'src', 'modules', 'inhouse', 'queuegif.js'));
+    const art = fs.readFileSync(path.join(__dirname, '..', 'assets', 'ntnui-banner.jpg')).toString('base64');
+    qg._setSource(async () => art);
+    const lc = store.guild('G').inhouse.games.lol; delete lc.gifKey; delete lc.gifAttachId;
+    await ih.panelPayload(client, 'G', 'lol'); // starts making the GIF
+    for (let k = 0; k < 60 && !qg.get(); k++) await wait(250);
+    if (!qg.get()) { errors.push('queue gif: was not made'); return; }
+    const first = await ih.panelPayload(client, 'G', 'lol');
+    if (!first.files?.some((f) => f.name === 'queue-lol.png') || !JSON.stringify(render({ ...first, _gifKey: undefined })).includes('attachment://queue-lol.png')) errors.push('queue banner: first send does not upload the picture');
+    lc.gifKey = qg.get().key; lc.gifAttachId = '123456789012345678';
+    const later = await ih.panelPayload(client, 'G', 'lol');
+    if (later.files?.length || !later.attachments?.some((x) => x.id === '123456789012345678')) errors.push('queue gif: later edits re-upload instead of keeping it');
+    const val = await ih.panelPayload(client, 'G', 'val');
+    if (val.files?.length || !JSON.stringify(render(val)).includes('ntnui-banner')) errors.push('queue gif: other games should keep the normal banner');
+    // once a minute the tick swaps to the next champion
+    const wasOpen = lc.open; lc.open = true; lc.gifKey = 'an-old-one';
+    const logs = []; const ol = console.log; console.log = (...x) => logs.push(x.join(' '));
+    try { await ih.tick(client); await wait(300); } finally { console.log = ol; }
+    if (!logs.some((l) => l.includes('League queue banner →'))) errors.push('queue banner: the minute tick did not swap to the next champion');
+    lc.open = wasOpen;
+    delete lc.gifKey; delete lc.gifAttachId; qg._setSource(null);
+  });
+  // 🎯 Test Draft (Manage queue): a practice draft on the website, no match
+  await step('test-draft', async () => {
+    const web = require(path.join(__dirname, '..', 'src', 'modules', 'inhouse', 'draftweb.js'));
+    const dr = mod('draft');
+    if (!web.running()) {
+      const port = 18000 + Math.floor(Math.random() * 2000);
+      process.env.DRAFT_PORT = String(port); process.env.DRAFT_PUBLIC_URL = `http://127.0.0.1:${port}`; process.env.DRAFT_TUNNEL = 'off';
+      web.start(client); await wait(200);
+    }
+    if (!web.running()) { errors.push('test draft: website not running'); return; }
+    const g = store.guild('G');
+    const before = Object.keys(g.inhouse.matches).length;
+    await ih.onButton(I('S', { customId: 'ih:mdraft:lol' }));
+    const sb = Object.values(g.inhouse.sandbox ?? {})[0];
+    if (!sb) { errors.push('test draft: no practice draft made'); return; }
+    if (Object.keys(g.inhouse.matches).length !== before) errors.push('test draft: it created a real match');
+    if (!JSON.stringify(last.S ?? '').includes(`/d/${sb.draft.key}`)) errors.push('test draft: reply has no link');
+    await ih.onButton(I('S', { customId: 'ih:mdraft:lol' }));
+    if (Object.keys(g.inhouse.sandbox).length !== 1) errors.push('test draft: pressing again made a second one instead of reusing');
+    const post = async (b) => (await fetch(`${web.publicBase()}/api/d/${sb.draft.key}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json();
+    const st = await (await fetch(`${web.publicBase()}/api/d/${sb.draft.key}/state`)).json();
+    if (st.title !== 'Practice draft') errors.push('test draft: page is not labelled as a practice draft');
+    const tB = (await post({ action: 'join', team: 1 })).token;
+    await post({ action: 'bot', team: 2 });
+    await post({ action: 'ready', token: tB });
+    if (sb.draft.phase !== 'live') { errors.push('test draft: did not start with you + a bot'); return; }
+    sb.draft.startsAt = Date.now() - 1;
+    for (let k = 0; k < 25 && sb.draft.phase === 'live'; k++) await dr._web.serial(sb.id, () => dr._timeout(client, 'G', sb));
+    if (sb.draft.phase !== 'done' || sb.draft.picks[1].length !== 5 || sb.draft.picks[2].length !== 5) errors.push('test draft: did not finish 5 v 5');
+    if (JSON.stringify(sent).includes(`#${sb.id}`)) errors.push('test draft: something was posted about it in Discord');
+    await post({ action: 'restart' });
+    if (sb.draft.phase !== 'ready' || sb.draft.picks[1].length) errors.push('test draft: could not restart after it finished');
+    for (let k = 0; k < 2; k++) await dr._web.serial(sb.id, async () => { sb.draft.phase = 'done'; });
+    await ih.onButton(I('S', { customId: 'ih:mdraft:lol' }));
+    if (sb.draft.phase !== 'ready') errors.push('test draft: pressing the button after a finished draft did not give a fresh one');
+    const junk = await fetch(`${web.publicBase()}/card/NOPE123/__proto__.png`);
+    if (junk.status !== 404 || store.guildIds().includes('NOPE123')) errors.push('website: a made-up card link created data or did not 404');
+    sb.createdAt = Date.now() - 4 * 3600_000; dr.tick(client, 'G');
+    if (Object.keys(g.inhouse.sandbox).length) errors.push('test draft: old practice draft was not cleaned up');
+  });
+  // 📊 Weekly board digest
+  await step('web-veto', async () => {
+    const web = require(path.join(__dirname, '..', 'src', 'modules', 'inhouse', 'draftweb.js'));
+    const MV = require(path.join(__dirname, '..', 'src', 'modules', 'inhouse', 'mapveto.js'));
+    if (!web.running()) {
+      const port = 18000 + Math.floor(Math.random() * 2000);
+      process.env.DRAFT_PORT = String(port); process.env.DRAFT_PUBLIC_URL = `http://127.0.0.1:${port}`; process.env.DRAFT_TUNNEL = 'off';
+      web.start(client); await wait(200);
+    }
+    if (!web.running()) { errors.push('veto: website not running'); return; }
+    const base = web.publicBase();
+    const g = store.guild('G'); g.inhouse.valVeto = 'web';
+    if (!MV.useWeb('G')) errors.push('veto: website mode not active');
+    const teams = [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]].map((t) => t.map((k) => ({ userId: P[k], rating: 1500 })));
+    const mk = (id, extra = {}) => ({ id, gid: 'G', game: 'val', status: 'live', createdAt: Date.now(), captains: [P[0], P[5]], teams, totals: [7500, 7500], lobby: { hostId: P[0] }, channels: { lobby: 'LOBV', voice: [] }, lobbyMessageId: 'LOBVMSG', veto: MV.pool('G'), ...extra });
+    const m = mk('V1'); g.inhouse.matches.V1 = m;
+    if (m.veto.pool.length < 2) { errors.push('veto: no maps to veto'); return; }
+    await MV.start(client, 'G', m, await client.channels.fetch('LOBV'));
+    const key = m.veto.web?.key;
+    if (!key || !JSON.stringify(sent.LOBV ?? []).includes(`/v/${key}`)) { errors.push('veto: Discord card has no link to the veto website'); return; }
+    const get = async (u) => { const r = await fetch(base + u); return { status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text() }; };
+    const post = async (b, k = key) => (await fetch(`${base}/api/v/${k}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json();
+    const page = await get(`/v/${key}`); if (page.status !== 200 || !String(page.body).includes('Coin flip')) errors.push('veto page did not load');
+    if ((await get('/api/v/nope/state')).status !== 404) errors.push('veto: unknown link did not give 404');
+    const tB = (await post({ action: 'join', team: 1 })).token; const tR = (await post({ action: 'join', team: 2 })).token;
+    if (!tB || !tR) { errors.push('veto: joining seats failed'); return; }
+    await post({ action: 'ready', token: tB }); if (m.veto.web.phase !== 'ready') errors.push('veto started with one captain ready');
+    await post({ action: 'ready', token: tR }); if (m.veto.web.phase !== 'coin' || ![1, 2].includes(m.veto.web.coin)) { errors.push('veto: no coin flip after both ready'); return; }
+    await MV._.serial(m.id, () => MV._.timeout('G', m)); // the coin lands
+    if (m.veto.web.phase !== 'side') { errors.push('veto: no side pick after the coin flip'); return; }
+    const win = m.veto.web.coin; const tok = (t) => (t === 1 ? tB : tR);
+    if (!(await post({ action: 'side', token: tok(3 - win), side: 'attack' })).error) errors.push('veto: the coin-flip loser could pick the side');
+    await post({ action: 'side', token: tok(win), side: 'defense' });
+    if (m.veto.web.sides?.[win] !== 'defense' || m.veto.web.sides?.[3 - win] !== 'attack') errors.push('veto: sides not set from the winner\'s choice');
+    if (m.veto.web.firstBan !== 3 - win) errors.push('veto: the coin-flip loser should ban first');
+    if (!(await post({ action: 'ban', token: tok(win), map: m.veto.pool[0] })).error) errors.push('veto: the winner could ban out of turn');
+    // a timeout bans a random map, then captains ban the rest
+    await MV._.serial(m.id, () => MV._.timeout('G', m));
+    if (m.veto.banned.length !== 1 || m.veto.web.banBy[0] !== 3 - win) errors.push('veto: timeout did not ban for the right team');
+    let guard = 0;
+    while (m.veto.web.phase === 'ban' && guard++ < 20) {
+      const t = MV._.turnOf(m); const free = m.veto.pool.filter((x) => !m.veto.banned.includes(x));
+      await post({ action: 'hover', token: tok(t), map: free[0] });
+      const r = await post({ action: 'ban', token: tok(t), map: free[0] }); if (r.error) { errors.push('veto ban: ' + r.error); break; }
+    }
+    if (m.veto.web.phase !== 'done' || !m.map || m.veto.banned.length !== m.veto.pool.length - 1) errors.push('veto: did not finish with one map left');
+    if (!m.mapSides) errors.push('veto: sides not saved on the match');
+    const st = (await get(`/api/v/${key}/state?v=-1`)).body;
+    if (st.phase !== 'done' || st.map !== m.map) errors.push('veto: finished state not shown on the page');
+    const card = JSON.stringify(MV.cardPayload('G', m)); if (!card.includes(MAPS.mapParts(m.map).name.toUpperCase()) || !/starts on/.test(card)) errors.push('veto: Discord card does not show the map and sides');
+    const lob = JSON.stringify(require(path.join(__dirname, '..', 'src', 'modules', 'inhouse')).lobbyPayload('G', m)); if (!/attacks first|defends first/.test(lob)) errors.push('veto: lobby does not show the starting sides');
+    // restart
+    if (!(await post({ action: 'restart' })).error) errors.push('veto: a spectator could restart a real match veto');
+    await post({ action: 'restart', token: tB }); if (m.veto.web.phase !== 'ready' || m.veto.web.epoch !== 1 || m.veto.banned.length || m.map) errors.push('veto: restart did not start over');
+    // bots in a test match
+    const m2 = mk('V2', { test: true }); g.inhouse.matches.V2 = m2;
+    await MV.start(client, 'G', m2, await client.channels.fetch('LOBV'));
+    await post({ action: 'bot', team: 1 }, m2.veto.web.key); await post({ action: 'bot', team: 2 }, m2.veto.web.key);
+    let gg = 0; while (m2.veto.web.phase !== 'done' && gg++ < 20) await MV._.serial(m2.id, () => MV._.timeout('G', m2));
+    if (!m2.map) errors.push('veto: bots did not finish a test veto');
+    // switch off → random map
+    g.inhouse.valVeto = 'off'; if (MV.mode('G') !== 'off' || MV.useWeb('G')) errors.push('veto: turning it off did not stick');
+    g.inhouse.valVeto = 'web';
+    for (const x of [m, m2]) x.status = 'cancelled';
+    web.stop();
+    report.push(`map veto: coin flip → side pick → ${m.veto.pool.length - 1 || 6} bans → ${m2.map ?? '?'} · bots · restart ✓`);
+  });
+  await step('digest', async () => {
+    const dgm = mod('digest'); const g = store.guild('G'); const now = Date.now();
+    client.guilds.cache = new Map([['G', { id: 'G', memberCount: 2146 }]]);
+    const iso = (ms) => DateTime.fromMillis(ms, { zone: 'Europe/Oslo' }).toISODate();
+    g.aktiv ??= { shifts: {}, settings: {} }; g.aktiv.shifts ??= {};
+    g.aktiv.shifts.T1 = { id: 'T1', roleId: 'VALTEAM', channelId: 'AKCH', messageId: 'AKMSG', date: iso(now + 3 * 86_400_000), time: null, joining: [P[0]], notJoining: [], finished: false };
+    g.aktiv.shifts.T2 = { id: 'T2', roleId: 'LOLTEAM', channelId: 'AKCH', date: iso(now + 5 * 86_400_000), time: null, joining: [P[1], P[2]], notJoining: [], finished: false };
+    g.tickets ??= {}; g.tickets.open ??= {}; g.tickets.open.TCH = { ownerId: P[3], typeId: 'help', number: 7, openedAt: now - 4 * 86_400_000, claimedBy: null };
+    g.inhouse.shop ??= {}; (g.inhouse.shop.shoutouts ??= {}).SO1 = { userId: P[4], text: 'hi' };
+    g.inhouse.matches.STUCK = { id: 'STUCK', game: 'lol', status: 'live', createdAt: now - 5 * 3_600_000, teams: [[], []] };
+    g.volleyball ??= {}; g.volleyball.VBSOON = { title: 'OPEN VOLLEYBALL TRAINING!', location: 'Øya', start: now + 2 * 86_400_000, spots: 12, in: [P[0], P[1]], maybe: [], out: [], waitlist: [], channelId: 'VB' };
+    const x = dgm.gather(client, 'G');
+    const att = x.attention.join('\n');
+    for (const [want, what] of [[/VALTEAM.*short/, 'short aktivHverdag team'], [/ticket/, 'waiting ticket'], [/shoutout/, 'shoutout to approve'], [/#STUCK/, 'stuck inhouse match'], [/only 2\/12/, 'EVOLLEY with few sign-ups']]) if (!want.test(att)) errors.push(`digest: "needs attention" is missing the ${what}`);
+    if (/LOLTEAM/.test(att)) errors.push('digest: a covered aktivHverdag shift was flagged as short');
+    if (!x.last.some((l) => /inhouse match/.test(l))) errors.push('digest: last week\'s inhouses are missing');
+    if (!x.last.some((l) => /2,146 members/.test(l))) errors.push('digest: member count missing');
+    if (!x.next.some((l) => /LOLTEAM/.test(l))) errors.push('digest: this week\'s aktivHverdag missing');
+    const msg = render(dgm.digestMessage(client, 'G')); checkLimits('digest', msg);
+    fs.writeFileSync(path.join(os.tmpdir(), 'digest.txt'), [...x.attention.map((l) => '! ' + l), '', ...x.last, '', ...x.next, '', ...x.health].join('\n'));
+    // panel: board only, pick channel, preview
+    await dgm.onButton(I(P[5], { customId: 'dg:menu' })); if (!/Only the board/.test(last[P[5]] ?? '')) errors.push('digest: a normal member could open the digest settings');
+    await dgm.onButton(I('S', { customId: 'dg:menu' })); if (!/Weekly Board Digest/.test(last.S ?? '')) errors.push('digest: settings did not open');
+    await dgm.onButton(I('S', { customId: 'dg:ch', channels: coll([{ id: 'BOARDCH' }]) })); if (g.digest.channelId !== 'BOARDCH') errors.push('digest: channel was not saved');
+    await dgm.onButton(I('S', { customId: 'dg:now' })); if (!(sent.BOARDCH ?? []).length) errors.push('digest: Preview Now did not post');
+    // schedule: posts once on the right day, not twice
+    const before = (sent.BOARDCH ?? []).length; g.digest.lastWeek = null;
+    const realNow = DateTime.now; DateTime.now = () => realNow().setZone('Europe/Oslo').set({ weekday: 1, hour: 9, minute: 5 });
+    try { await dgm.tick(client); await dgm.tick(client); } finally { DateTime.now = realNow; }
+    if ((sent.BOARDCH ?? []).length !== before + 1) errors.push(`digest: Monday schedule posted ${(sent.BOARDCH ?? []).length - before} times (should be 1)`);
+    delete g.inhouse.matches.STUCK; delete g.tickets.open.TCH; delete g.inhouse.shop.shoutouts.SO1; delete g.volleyball.VBSOON; delete g.aktiv.shifts.T1; delete g.aktiv.shifts.T2;
+    report.push(`digest: ${x.attention.length} attention items · ${x.last.length} last-week lines · ${x.next.length} this-week lines ✓`);
+  });
+  await step('aktivhverdag-semester', async () => {
+    const ahm = modules.find((m) => m.name === 'aktivhverdag');
+    const evs = []; const evLog = []; let evMode = 'ok';
+    guild.scheduledEvents = {
+      create: async (o) => { if (evMode === 'noperm') { const e = new Error('Missing Permissions'); e.code = 50013; throw e; } const ev = { id: 'EV' + (++n), ...o }; evs.push(ev); evLog.push(['create', o]); return ev; },
+      edit: async (id, o) => { const ev = evs.find((x) => x.id === id); if (!ev) { const e = new Error('Unknown Guild Scheduled Event'); e.code = 10070; throw e; } Object.assign(ev, o); evLog.push(['edit', o]); return ev; },
+      fetch: async (id) => { const ev = evs.find((x) => x.id === id); if (!ev) { const e = new Error('Unknown Guild Scheduled Event'); e.code = 10070; throw e; } return ev; },
+      delete: async (id) => { const k = evs.findIndex((x) => x.id === id); if (k >= 0) evs.splice(k, 1); evLog.push(['delete', id]); },
+    };
+    client.guilds.cache = new Map([['G', guild]]);
+    roles.set('VALTEAM', { id: 'VALTEAM', name: 'NTNUI Valorant Blue', toString: () => '<@&VALTEAM>' });
+    const role = (id) => ({ id, toString: () => `<@&${id}>` });
+    const akCmd = (sub, map = {}) => ahm.onCommand(I('S', { commandName: 'aktivhverdag', options: { getSubcommand: () => sub, getSubcommandGroup: () => null,
+      getString: (k) => map[k] ?? null, getInteger: (k) => map[k] ?? null, getRole: (k) => map[k] ?? null, getChannel: (k) => map[k] ?? null, getBoolean: () => null } }));
+    const teamMember = (u, extra = {}) => I(u, { member: { displayName: u, roles: { cache: new Map([['VALTEAM', 1]]) }, permissions: { has: () => false } }, ...extra });
+    const tokenFrom = (u, kind) => (msgText(u).match(new RegExp(`ah:${kind}:([a-z0-9]+)`)) ?? [])[1];
+
+    await akCmd('settings', { captain_role: role('CAPR'), approval_channel: getCh('APPR'), alert_channel: getCh('ALRT') });
+    await akCmd('semester', { name: 'Spring 2027', start: 'week 4 2027', weeks: 14, skip: '31.03.2027' });
+    const a = store.guild('G').aktiv;
+    if (a.semester?.start !== '2027-01-27') errors.push(`aktivHverdag: "week 4 2027" should start Wed 27.01.2027, got ${a.semester?.start}`);
+    if (ahm._.semesterDates(a.semester).length !== 13) errors.push('aktivHverdag: skipped date not removed from the semester');
+    await akCmd('team', { action: 'add', team_role: role('VALTEAM'), channel: getCh('VALCH') });
+    await akCmd('signup', { channel: getCh('AKPANEL') });
+    if (!/Sign up my team/.test(JSON.stringify(sent.AKPANEL ?? []))) errors.push('aktivHverdag: sign-up panel not posted');
+
+    // a member signs the team up
+    await ahm.onButton(teamMember(P[5], { customId: 'ah:su' }));
+    const tok = tokenFrom(P[5], 'sud');
+    if (!tok) { errors.push('aktivHverdag: sign-up did not show the date picker: ' + msgText(P[5]).slice(0, 150)); return; }
+    await ahm.onButton(teamMember(P[5], { customId: `ah:sud:${tok}`, values: ['2027-01-27', '2027-02-03'] }));
+    if (!last[P[5] + ':modal']) errors.push('aktivHverdag: no game form after picking dates');
+    await ahm.onModal(teamMember(P[5], { customId: `ah:sum:${tok}`, fields: fields({ game: 'Valorant', why: 'Two Immortal players' }) }));
+    const t = a.teams.VALTEAM;
+    if (t?.captainId !== P[5] || t.dates.length !== 2) errors.push('aktivHverdag: team sign-up not saved: ' + msgText(P[5]).slice(0, 200));
+    if (!(memberRoles[P[5]] ?? []).includes('CAPR')) errors.push('aktivHverdag: captain role not given');
+    if (!/ah:gok:VALTEAM/.test(JSON.stringify(sent.APPR ?? []))) errors.push('aktivHverdag: game not sent to the board for approval');
+    if (Object.values(a.shifts).filter((x) => x.roleId === 'VALTEAM').length !== 2) errors.push('aktivHverdag: shifts not created for the chosen dates');
+
+    // a teammate can't sign the team up again
+    await ahm.onButton(teamMember(P[6], { customId: 'ah:su' }));
+    if (!/already signed up/.test(msgText(P[6]))) errors.push('aktivHverdag: a second sign-up for the same team was not blocked');
+
+    // board approves the game
+    await ahm.onButton(I('S', { customId: `ah:gok:VALTEAM:${t.gameVer}`, message: { id: 'AP', embeds: [{ title: 'x', description: 'y' }] } }));
+    if (t.gameStatus !== 'approved') errors.push('aktivHverdag: game approval did not stick');
+
+    // a session coming up soon gets its Discord event in the website format
+    const sh = Object.values(a.shifts).find((x) => x.roleId === 'VALTEAM');
+    sh.date = DateTime.now().setZone('Europe/Oslo').plus({ days: 5 }).toISODate();
+    await ahm.tick(client);
+    const ev = evs.find((x) => x.id === sh.eventId);
+    if (!ev) errors.push('aktivHverdag: no Discord event created for a session 5 days away');
+    else {
+      if (ev.name !== 'aktivHverdag – Valorant') errors.push(`aktivHverdag: event name wrong: ${ev.name}`);
+      if (!/^Game: Valorant\nTeam: NTNUI Valorant Blue\nHosts: 1\/2 joining\n\n/.test(ev.description)) errors.push(`aktivHverdag: event description not in the website format: ${JSON.stringify(ev.description.slice(0, 90))}`);
+      if (ev.entityType !== 3 || !/Loholt/.test(ev.entityMetadata?.location)) errors.push('aktivHverdag: event is not External at the default place');
+      if (+ev.scheduledEndTime - +ev.scheduledStartTime !== 90 * 60_000) errors.push('aktivHverdag: event should last 1.5 hours');
+    }
+    if (ev && !Buffer.isBuffer(ev.image)) errors.push('aktivHverdag: event created without a cover picture');
+    // board uploads a picture for the game → the event cover is replaced
+    await akCmd('picture', { game: 'Valorant' });
+    const ptok = (msgText('S').match(/ah:picg:([a-z0-9]+)/) ?? [])[1];
+    if (!ptok) errors.push('aktivHverdag: picture action has no upload button');
+    else {
+      await ahm.onButton(I('S', { customId: `ah:picg:${ptok}` }));
+      const mtok = (JSON.stringify(last['S:modal'] ?? {}).match(/ah:picm:([a-z0-9]+)/) ?? [])[1];
+      if (!mtok) errors.push('aktivHverdag: picture button did not open an upload form');
+      else {
+        const realFetch2 = global.fetch;
+        global.fetch = async (u, o) => (String(u).includes('cdn.test/pic') ? { status: 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => fs.readFileSync(path.join(__dirname, '..', 'assets', 'ntnui-logo.png')) } : realFetch2(u, o));
+        const before = evLog.length;
+        try { await ahm.onModal(I('S', { customId: `ah:picm:${mtok}`, fields: { getUploadedFiles: () => ({ first: () => ({ url: 'https://cdn.test/pic.png' }) }) } })); } finally { global.fetch = realFetch2; }
+        if (!/Event Picture Saved/.test(msgText('S'))) errors.push('aktivHverdag: picture upload failed: ' + msgText('S').slice(0, 160));
+        if (!evLog.slice(before).some((x) => x[0] === 'edit' && Buffer.isBuffer(x[1].image))) errors.push('aktivHverdag: new picture did not update the event cover');
+      }
+    }
+    const far = Object.values(a.shifts).find((x) => x.roleId === 'VALTEAM' && x !== sh);
+    if (far.eventId) errors.push('aktivHverdag: event created more than two weeks early');
+
+    // joining updates "Hosts:"
+    sh.messageId = 'AKSHIFT';
+    await ahm.onButton(teamMember(P[6], { customId: 'ah:join', message: { id: 'AKSHIFT' } }));
+    if (!/Hosts: 2\/2 joining/.test(evs.find((x) => x.id === sh.eventId)?.description ?? '')) errors.push('aktivHverdag: joining did not update the event\'s Hosts line');
+
+    // deleted by hand → recreated
+    evs.length = 0;
+    await akCmd('syncevents');
+    if (!evs.some((x) => x.id === sh.eventId)) errors.push('aktivHverdag: a hand-deleted event was not recreated');
+
+    // missing permission → warning, no crash
+    evs.length = 0; sh.eventId = null; evMode = 'noperm'; a.eventWarnAt = 0;
+    await ahm.tick(client);
+    if (!/Create aktivHverdag Events/.test(JSON.stringify(sent.ALRT ?? []))) errors.push('aktivHverdag: no warning when the bot lacks Manage Events');
+    evMode = 'ok';
+
+    // new semester resets everything (after confirming)
+    await akCmd('semester', { name: 'Autumn 2027', start: '18.08.2027', weeks: 12 });
+    const stok = tokenFrom('S', 'semok');
+    if (!stok) errors.push('aktivHverdag: new semester did not ask for confirmation');
+    else await ahm.onButton(I('S', { customId: `ah:semok:${stok}` }));
+    if (Object.keys(a.teams).length || Object.values(a.shifts).some((x) => !x.finished) || a.semester?.name !== 'Autumn 2027' || a.archive.at(-1)?.name !== 'Spring 2027')
+      errors.push('aktivHverdag: new semester did not reset teams/shifts or archive the old one');
+    report.push(`aktivHverdag: semester · sign-up · captain · approval · events (${evLog.filter((x) => x[0] === 'create').length} created) · reset ✓`);
+  });
+
+  await step('membership', async () => {
+    const msm = mod('membership'); const tk = mod('tickets'); const g = store.guild('G');
+    const X = msm._;
+    for (const [inp, want] of [['912 34 567', '+4791234567'], ['+47 912-34-567', '+4791234567'], ['0046701234567', '+46701234567'], ['hei', null], ['123', null]])
+      if (X.normPhone(inp) !== want) errors.push(`membership: phone "${inp}" became ${X.normPhone(inp)}, wanted ${want}`);
+    if (!X.nameMatches('ola nordmann', { first_name: 'Ola', last_name: 'Nordmann' }) || !X.nameMatches('Orjan Asheim Bo', { first_name: 'Ørjan', last_name: 'Åsheim-Bø' }) || X.nameMatches('Ola Hansen', { first_name: 'Ola', last_name: 'Nordmann' }))
+      errors.push('membership: name matching is wrong');
+
+    const role = mkRole({ name: 'Member' });
+    g.tickets.memberRoleId = role.id; g.tickets.categoryId = 'CAT'; g.tickets.logChannelId = 'TLOG';
+    const future = DateTime.now().plus({ months: 6 }).toISODate(); const past = DateTime.now().minus({ days: 3 }).toISODate();
+    ntnuiMembers = [
+      { ntnui_no: 1001, phone_number: '+4791234567', first_name: 'Ola', last_name: 'Nordmann', has_valid_group_membership: true, ntnui_contract_expiry_date: future },
+      { ntnui_no: 1002, phone_number: '+4790000002', first_name: 'Kari', last_name: 'Nordmann', has_valid_group_membership: false, ntnui_contract_expiry_date: future },
+      { ntnui_no: 1003, phone_number: '+46701234567', first_name: 'Sven', last_name: 'Svensson', has_valid_group_membership: true, ntnui_contract_expiry_date: past },
+      { ntnui_no: 1004, phone_number: '+4790000004', first_name: 'Per', last_name: 'Hansen', has_valid_group_membership: true, ntnui_contract_expiry_date: future },
+    ];
+    const asMember = (u) => ({ displayName: u, roles: { cache: new Map((memberRoles[u] ?? []).map((r) => [r, 1])), add: async (r) => { (memberRoles[u] ??= []).push(r.id ?? r); } }, permissions: { has: () => false } });
+    const submit = async (u, phone, name) => { await msm.onModal(I(u, { customId: 'nm:modal', member: asMember(u), fields: fields({ phone, name }) })); return msgText(u); };
+
+    // switched off → the button opens a normal ticket like before
+    delete process.env.NTNUI_API_KEY; delete process.env.NTNUI_API_URL;
+    await tk.onButton(I('V1', { customId: 'ticket:open:verify' }));
+    if (last['V1:modal']?.custom_id !== 'ticket:modal:verify') errors.push('membership: with checks off, Verify did not open the normal ticket form');
+    const tkPanel = () => JSON.stringify(require(S + 'modules/tickets').panelMessage ? render(require(S + 'modules/tickets').panelMessage({ ...guild, iconURL: () => null })) : '');
+
+    process.env.NTNUI_API_KEY = 'TESTKEY'; process.env.NTNUI_API_URL = 'https://ntnui.test/members/';
+    msm._.reset();
+    await tk.onButton(I('V1', { customId: 'ticket:open:verify', member: asMember('V1') }));
+    if (last['V1:modal']?.custom_id !== 'nm:modal') errors.push('membership: with checks on, Verify did not open the phone-number form');
+    await tk.onButton(I('V1', { customId: 'ticket:manual:verify', member: asMember('V1') }));
+    if (last['V1:modal']?.custom_id !== 'ticket:modal:verify') errors.push('membership: "Open a ticket instead" did not open the ticket form');
+
+    // the happy path (member list comes in 2 pages)
+    if (!/Verified|verified/i.test(await submit('V1', '912 34 567', 'Ola Nordmann')) || !(memberRoles.V1 ?? []).includes(role.id)) errors.push('membership: an active member did not get the role: ' + msgText('V1').slice(0, 200));
+    const link = g.membership?.links?.V1;
+    if (link?.ntnuiNo !== '1001' || !link.valid) errors.push('membership: link not saved');
+    if (/91234567|Nordmann/.test(JSON.stringify(g.membership))) errors.push('membership: phone number or name was saved');
+    if (!/verified automatically/.test(JSON.stringify(sent.TLOG ?? []))) errors.push('membership: nothing in the log channel');
+    if (/91234567/.test(JSON.stringify(sent.TLOG ?? []))) errors.push('membership: phone number in the log channel');
+    await msm.onCommand(I('V1', { commandName: 'verify', member: asMember('V1') }));
+    if (!/Already verified/i.test(msgText('V1'))) errors.push('membership: verifying twice did not say "already verified"');
+
+    // second page member, wrong name, not in group, expired, already linked
+    if (!/Verified|verified/i.test(await submit('V4', '90000004', 'Per Hansen'))) errors.push('membership: member on page 2 of the NTNUI list not found');
+    if (!/No match/i.test(await submit('V2', '90000004', 'Someone Else'))) errors.push('membership: wrong name was accepted');
+    if (!/not an active member of NTNUI E-Sport/i.test(await submit('V2', '90000002', 'Kari Nordmann'))) errors.push('membership: not-in-group message missing');
+    if (!/has expired/i.test(await submit('V3', '+46 70 123 45 67', 'Sven Svensson'))) errors.push('membership: expired NTNUI message missing');
+    if (!/Already linked/i.test(await submit('V5', '91234567', 'Ola Nordmann'))) errors.push('membership: one NTNUI account was linked to two Discord accounts');
+    if ((memberRoles.V2 ?? []).length || (memberRoles.V3 ?? []).length || (memberRoles.V5 ?? []).length) errors.push('membership: someone got the role who should not have');
+
+    // NTNUI down → offer a ticket
+    msm._.reset(); ntnuiDown = true;
+    if (!/not answering/i.test(await submit('V6', '91234567', 'Ola Nordmann')) || !/ticket:manual:verify/.test(last.V6)) errors.push('membership: NTNUI down did not offer a ticket');
+    ntnuiDown = false;
+
+    // guessing is limited
+    for (let k = 0; k < 5; k++) await submit('V7', '9000000' + k, 'Guess');
+    if (!/Slow down/i.test(await submit('V7', '91234567', 'Ola Nordmann'))) errors.push('membership: no limit on guesses');
+
+    // every 6 hours: expired → role removed; NTNUI empty → nothing changes
+    ntnuiMembers[3].has_valid_group_membership = false; msm._.reset();
+    const before = (sent.TLOG ?? []).length;
+    const r = await X.sync(client, 'G');
+    if (r.removed !== 1 || g.membership.links.V4.valid !== false) errors.push(`membership: expired member's role not removed (${JSON.stringify(r)})`);
+    if (!/lost/i.test(JSON.stringify((sent.TLOG ?? []).slice(before)))) errors.push('membership: removal not logged');
+    ntnuiMembers[3].has_valid_group_membership = true; memberRoles.V4 = [];
+    const r2 = await X.sync(client, 'G');
+    if (r2.added !== 1 || !(memberRoles.V4 ?? []).includes(role.id)) errors.push('membership: renewed member did not get the role back');
+    const saveList = ntnuiMembers; ntnuiMembers = []; msm._.reset();
+    let threw = false; try { await X.sync(client, 'G'); } catch { threw = true; }
+    if (!threw) errors.push('membership: an empty NTNUI list was not stopped');
+    ntnuiMembers = saveList;
+    // safety net: many at once
+    for (let k = 0; k < 8; k++) g.membership.links['Z' + k] = { ntnuiNo: '9' + k, valid: true, byBot: true };
+    msm._.reset(); threw = false; try { await X.sync(client, 'G'); } catch (e) { threw = /at once/.test(e.message); }
+    if (!threw) errors.push('membership: safety net for mass removal did not trigger');
+    for (let k = 0; k < 8; k++) delete g.membership.links['Z' + k];
+
+    // left the server → link forgotten
+    gone.add('V4'); g.membership.lastSync = 0; await msm.tick(client); gone.delete('V4');
+    if (g.membership.links.V4) errors.push('membership: someone who left still has a link');
+
+    // board commands
+    const opt = (o) => ({ getSubcommand: () => o.sub, getSubcommandGroup: () => null, getUser: (k) => (k === 'member' ? { id: o.user, toString: () => `<@${o.user}>` } : null), getBoolean: (k) => o[k] ?? null });
+    await msm.onCommand(I('S', { commandName: 'membership', options: opt({ sub: 'status' }) }));
+    if (!/yes/i.test(msgText('S')) || !/Verified by the bot/.test(msgText('S'))) errors.push('membership: status command wrong');
+    await msm.onCommand(I('S', { commandName: 'membership', options: opt({ sub: 'check', user: 'V1' }) }));
+    if (!/active/i.test(msgText('S'))) errors.push('membership: check command wrong');
+    await msm.onCommand(I('S', { commandName: 'membership', options: opt({ sub: 'sync' }) }));
+    if (!/Everyone checked/i.test(msgText('S'))) errors.push('membership: sync command wrong: ' + msgText('S').slice(0, 200));
+    await msm.onCommand(I('S', { commandName: 'membership', options: opt({ sub: 'unlink', user: 'V1' }) }));
+    if (g.membership.links.V1) errors.push('membership: unlink did not work');
+    if (!board.findAction('membership sync')) errors.push('membership: not in the board panel');
+
+    if (!/instantly/i.test(tkPanel())) errors.push('membership: ticket panel still asks for screenshots while checks are on');
+    delete process.env.NTNUI_API_KEY; delete process.env.NTNUI_API_URL;
+    if (!/upload proof/i.test(tkPanel())) errors.push('membership: ticket panel text wrong with checks off');
+    delete process.env.NTNUI_API_KEY; delete process.env.NTNUI_API_URL;
+    report.push('membership: auto-verify ✓ · wrong name / not in group / expired / double link refused ✓ · NTNUI down → ticket ✓ · guess limit ✓ · 6-hourly re-check ✓');
+  });
+  await wait(1500);
+  await step('db', () => { store.flush(); return JSON.parse(fs.readFileSync(path.join(TMP, 'db.json'), 'utf8')); });
+  await step('db-restore', () => {
+    fs.copyFileSync(path.join(TMP, 'db.json'), path.join(TMP, 'db.backup.json'));
+    fs.writeFileSync(path.join(TMP, 'db.json'), '{ broken');
+    const before = store.guildIds().length; const n0 = errors.length; store.load();
+    errors.splice(n0, errors.filter((e, k) => k >= n0 && /db\.json was unreadable/.test(e)).length); // that message is expected here
+    if (store.guildIds().length !== before || !store.guildIds().length) errors.push('a broken db.json was not restored from the backup');
+    store.flush();
+  });
+
+  out(report.join('\n'));
+  if (process.argv.includes('--titles')) out('\nTITLES & HEADINGS:\n' + [...headings].sort().join('\n'));
+  const realWarns = warns.filter((w) => !/map pictures|role icons|Overwatch .* icon|custom emojis|Manage Events permission|restored data from the backup/.test(w));
+  out('\nWARNINGS:', realWarns.length ? '\n' + realWarns.join('\n') : 'none');
+  out('ERRORS:', errors.length ? '\n' + [...new Set(errors)].join('\n') : 'none');
+  fs.rmSync(TMP, { recursive: true, force: true });
+  process.exit(errors.length ? 1 : 0);
+})().catch((e) => { out('CRASH', e.stack); process.exit(1); });
