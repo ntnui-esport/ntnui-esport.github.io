@@ -17,10 +17,11 @@ const FALLBACK = {
   support: 'https://blz-contentstack-images.akamaized.net/v3/assets/blt2477dcaf4ebd440c/blt3ccd5df488163b33/6504cff7fc2ae4d7c50445c4/Support.svg',
 };
 
+const http = require('../../util/http');
 async function get(url, type = 'text') {
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': 'NTNUI-Esport-Inhouse-Bot' } });
-  if (res.status !== 200) throw new Error(`HTTP ${res.status} for ${url}`);
-  return type === 'json' ? res.json() : res.text();
+  const r = await http.request(url, { service: 'icons', timeoutMs: 10_000, parse: type === 'json' ? 'json' : 'text' });
+  if (!r.ok) throw new Error(`HTTP ${r.status || r.kind} for ${url}`);
+  return r.body;
 }
 
 /** SVG → white 128×128 PNG (transparent background). */

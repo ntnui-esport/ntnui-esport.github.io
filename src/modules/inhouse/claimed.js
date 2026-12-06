@@ -8,9 +8,9 @@ const SIZE = 128;
 async function crossedAvatar(url) {
   if (!PNG || !url) return null;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (res.status !== 200) return null;
-    const img = PNG.sync.read(Buffer.from(await res.arrayBuffer()));
+    const buf = await require('../../util/http').getBuffer(url, { service: 'avatars', timeoutMs: 8000 });
+    if (!buf) return null;
+    const img = PNG.sync.read(buf);
     const { width: w, height: h, data } = img;
     // Grey + darker, like a faded wanted poster
     for (let k = 0; k < data.length; k += 4) {

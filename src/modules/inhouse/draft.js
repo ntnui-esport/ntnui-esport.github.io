@@ -40,11 +40,8 @@ const icons = new Map(); // champion id → PNG buffer
 const emojis = new Map(); // normalised champion id → { id, name } (the bot's own emoji)
 const norm = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
 
-async function getJson(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': 'NTNUI-Esport-Inhouse-Bot' } });
-  if (res.status !== 200) throw new Error(`HTTP ${res.status} ${url}`);
-  return res.json();
-}
+const http = require('../../util/http');
+const getJson = (url) => http.getJson(url, { service: 'champions', timeoutMs: 10_000 });
 
 async function warm() {
   if (DATA && Date.now() - DATA.at < 24 * 3_600_000) return DATA;
@@ -87,13 +84,9 @@ async function icon(id) {
   if (icons.has(id)) return icons.get(id);
   const c = DATA?.byId[id];
   if (!c) return null;
-  try {
-    const res = await fetch(c.img, { signal: AbortSignal.timeout(8000) });
-    if (res.status !== 200) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    icons.set(id, buf);
-    return buf;
-  } catch { return null; }
+  const buf = await http.getBuffer(c.img, { service: 'champions', timeoutMs: 8000 });
+  if (buf) icons.set(id, buf);
+  return buf;
 }
 const b64cache = new Map();
 const iconB64 = (id) => { if (!b64cache.has(id) && icons.has(id)) b64cache.set(id, icons.get(id).toString('base64')); return b64cache.get(id); };

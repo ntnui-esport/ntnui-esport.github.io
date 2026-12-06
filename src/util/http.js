@@ -208,9 +208,21 @@ async function send(url, method, name, o) {
       return last;
     }
     record(name, kind, kind === 'auth' ? `${status} · ${safeUrl(url)}` : null);
-    return { ok: kind === 'ok', status, body, kind, retryAfterMs };
+    return { ok: kind === 'ok', status, body, kind, retryAfterMs, type: res.headers?.get?.('content-type') ?? null };
   }
   return last;
+}
+
+/** GET a JSON answer. Throws a short error (no secrets) when it fails — for callers that retry later. */
+async function getJson(url, o = {}) {
+  const r = await request(url, { ...o, parse: 'json' });
+  if (!r.ok) throw new Error(`HTTP ${r.status || r.kind} for ${safeUrl(url)}`);
+  return r.body;
+}
+/** GET a file (picture, …) as a Buffer, or null when it can't be fetched. */
+async function getBuffer(url, o = {}) {
+  const r = await request(url, { retries: 1, ...o, parse: 'buffer' });
+  return r.ok && r.body?.length ? r.body : null;
 }
 
 /** Health of every service used since start-up (for staff diagnostics). */
@@ -225,4 +237,4 @@ function health() {
 /** Tests only: forget limits, caches and health. */
 function _reset() { services.clear(); inflight.clear(); cache.clear(); lines.clear(); }
 
-module.exports = { request, configure, health, _reset, _kindOf: kindOf };
+module.exports = { request, getJson, getBuffer, configure, health, _reset, _kindOf: kindOf };

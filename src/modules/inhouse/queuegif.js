@@ -26,11 +26,8 @@ const logo = (() => { const f = path.join(ASSETS, 'ntnui-logo.png'); return fs.e
 
 async function splash(id) {
   if (source) return source(id);
-  try {
-    const res = await fetch(`https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${encodeURIComponent(id)}_0.jpg`, { signal: AbortSignal.timeout(8000) });
-    if (res.status !== 200) return null;
-    return Buffer.from(await res.arrayBuffer()).toString('base64');
-  } catch { return null; }
+  const buf = await require('../../util/http').getBuffer(`https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${encodeURIComponent(id)}_0.jpg`, { service: 'champions', timeoutMs: 8000 });
+  return buf ? buf.toString('base64') : null;
 }
 
 /** One frame: champion A, champion B fading in on top (t = 0…1), and the NTNUI overlay. */
