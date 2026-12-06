@@ -1353,6 +1353,97 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     for (const x of [id, id2, id3]) delete g.matches[x]; // keep the rest of the run as it was
     report.push(`result correction: same as the right result from the start ${same ? '✓' : '✗'} · void puts everything back ${voided ? '✓' : '✗'} · later games kept ✓ · old seasons locked ✓ · control centre ✓ · audit ✓`);
   });
+  // ── Season 2 readiness: earlier seasons, all-time stats, offseason, recovering old matches ──
+  await step('season-history', async () => {
+    const g = store.guild('G').inhouse;
+    const H = require(S + 'modules/inhouse/history');
+    const cc = require(S + 'modules/control');
+    const R = require(S + 'modules/inhouse/recover');
+    const zlib = require('zlib');
+    const u = Object.keys(g.players).find((x) => g.players[x].lol && /^\d+$/.test(x));
+    const now = g.stats.lol?.[u] ?? { w: 0, l: 0 };
+    const savedStats = g.seasonStats; const savedResets = g.statResets;
+    g.seasonStats = { ...(savedStats ?? {}), 90: { name: 'Season 90', endedAt: Date.now() - 86_400_000, stats: { lol: { [u]: { w: 12, l: 3, mvps: 2, best: 6 }, [P[22]]: { w: 1, l: 1 } } } } };
+    g.statResets = [...(savedResets ?? []), { game: 'lol', name: 'Old reset', at: Date.now() - 5 * 86_400_000, stats: { [u]: { w: 4, l: 6, best: 2 } } }];
+    const life = H.lifetime('G', 'lol', u);
+    const pastW = (savedStats ? Object.values(savedStats).reduce((t, x) => t + (x.stats?.lol?.[u]?.w ?? 0), 0) : 0) + (savedResets ?? []).filter((r) => r.game === 'lol').reduce((t, r) => t + (r.stats?.[u]?.w ?? 0), 0);
+    if (life.w !== (now.w ?? 0) + 12 + 4 + pastW) errors.push(`all-time wins ${life.w}, want ${(now.w ?? 0) + 16 + pastW}`);
+    if (life.best < 6) errors.push('all-time best streak ignores earlier seasons');
+    if (life.past.find((x) => x.name === 'Season 90')?.rank?.pos !== 1) errors.push('earlier season ranking is wrong');
+    const all = H.boardFor('G', 'lol', 'all');
+    const s90 = H.boardFor('G', 'lol', '90');
+    if (all.error || s90.error) errors.push('earlier-season leaderboard failed: ' + (all.error ?? s90.error));
+    else { checkLimits('lb all', render(all)); checkLimits('lb s90', render(s90)); if (!JSON.stringify(render(s90)).includes(u)) errors.push('Season 90 board is missing its winner'); }
+    if (!H.boardFor('G', 'lol', 'nope').error) errors.push('unknown season name did not give a helpful error');
+    await ih.onCommand(I(u, { commandName: 'leaderboard', options: { getString: (k) => ({ game: 'lol', season: 'all' })[k] ?? null } }));
+    if (!/All-Time Leaderboard/i.test(msgText(u))) errors.push('/leaderboard season:all did not show the all-time board');
+    const stats = JSON.stringify(render(ih.statsMessage('G', { id: u, username: u }, 'lol')));
+    if (!/All Time/i.test(stats) || !/Season 90/.test(stats)) errors.push('/stats does not show earlier seasons');
+    if (!/All time/i.test(JSON.stringify(render(ih.profileMessage('G', { id: u, username: u }))))) errors.push('/profile does not show the all-time record');
+
+    // 🌙 offseason: staff turn it on; games don't touch stats or rating, still pay +20
+    await cc.onButton(I('S', { customId: 'cc:season' }));
+    if (!/Season/.test(msgText('S'))) errors.push('control centre season screen did not open');
+    await cc.onButton(I('S', { customId: 'cc:offseasongo:on' }));
+    if (!g.offseason) errors.push('offseason did not turn on');
+    if (!/Offseason/.test(JSON.stringify(render(ih.panelMessage('G', 'lol'))))) errors.push('queue panel does not say it\'s the offseason');
+    const ten = Object.keys(g.players).filter((x) => g.players[x].lol && typeof g.players[x].sp === 'number' && /^\d+$/.test(x)).slice(0, 10);
+    const id = ++g.counter;
+    const roles = ['top', 'jungle', 'mid', 'adc', 'support'];
+    const m = (g.matches[id] = { id, game: 'lol', status: 'live', gid: 'G', casual: true, createdAt: Date.now() - 1_800_000, bounties: [],
+      teams: [ten.slice(0, 5).map((x, k) => ({ userId: x, role: roles[k], rating: 1500 })), ten.slice(5).map((x, k) => ({ userId: x, role: roles[k], rating: 1500 }))],
+      totals: [7500, 7500], captains: [ten[0], ten[5]], channels: { lobby: 'OFFL', voice: [] }, lobby: {}, reports: {} });
+    const st0 = JSON.stringify(ten.map((x) => g.stats.lol?.[x] ?? null)); const le0 = ten.map((x) => g.players[x].lol.learned ?? 0); const sp0 = g.players[ten[0]].sp;
+    await ih.finalizeMatch(client, 'G', m, 1, 'S');
+    if (JSON.stringify(ten.map((x) => g.stats.lol?.[x] ?? null)) !== st0) errors.push('an offseason game changed the leaderboard stats');
+    if (ten.some((x, k) => (g.players[x].lol.learned ?? 0) !== le0[k])) errors.push('an offseason game changed the hidden rating');
+    if (g.players[ten[0]].sp !== sp0 + 20) errors.push('an offseason game did not pay +20 for playing');
+    if (!require(S + 'modules/inhouse/correct').blockedReason('G', m)) errors.push('an offseason game could be "corrected"');
+    const started0 = g.seasonStartedAt;
+    await cc.onButton(I('S', { customId: 'cc:offseasongo:off' }));
+    if (g.offseason || !(g.seasonStartedAt > (started0 ?? 0))) errors.push('starting the season did not end the offseason / restart the season clock');
+    if (!(g.audit ?? []).some((a) => a.action === 'offseason started') || !g.audit.some((a) => a.action === 'season started')) errors.push('offseason changes are not in the audit history');
+    delete g.matches[id];
+
+    // ♻️ recover deleted matches from the Discord backups (only the missing ones, nothing else changes)
+    const old = (n, extra = {}) => ({ id: n, game: 'val', status: 'done', winner: 2, createdAt: Date.now() - 90 * 86_400_000, endedAt: Date.now() - 90 * 86_400_000 + 1_800_000, map: 'Bind',
+      teams: [[{ userId: P[1], role: null, rating: 1 }], [{ userId: P[2], role: null, rating: 1 }]], captains: [P[1], P[2]], ...extra });
+    const existing = Object.keys(g.matchArchive ?? {})[0] ?? Object.keys(g.matches)[0];
+    const backupA = { meta: {}, guilds: { G: { inhouse: { matches: { 9001: old(9001), 9002: old(9002, { test: true }), 9003: old(9003, { status: 'cancelled' }), [existing]: old(Number(existing), { map: 'CHANGED' }) } } } } };
+    const backupB = { G: { inhouse: { matches: { 9001: old(9001, { map: 'Older copy' }), 9004: old(9004) } } } }; // the pre-1.0 layout, gzipped
+    const files = { 'https://cdn.test/a.json': Buffer.from(JSON.stringify(backupA)), 'https://cdn.test/b.json.gz': zlib.gzipSync(JSON.stringify(backupB)) };
+    const msgs = new Map([
+      ['m3', { id: 'm3', author: { id: 'BOT' }, createdTimestamp: 3, attachments: new Map([['x', { name: 'ntnui-bot-backup_2026-11-30_0300.json', url: 'https://cdn.test/a.json' }]]) }],
+      ['m2', { id: 'm2', author: { id: 'SOMEONE' }, createdTimestamp: 2, attachments: new Map([['y', { name: 'ntnui-bot-backup_fake.json', url: 'https://cdn.test/evil.json' }]]) }],
+      ['m1', { id: 'm1', author: { id: 'BOT' }, createdTimestamp: 1, attachments: new Map([['z', { name: 'ntnui-bot-backup_2026-10-01_0300.json.gz', url: 'https://cdn.test/b.json.gz' }]]) }],
+    ]);
+    const bch = { id: 'BKCH', messages: { fetch: async (o) => (o?.before ? new Map() : msgs) } };
+    const fakeClient = { ...client, channels: { fetch: async (x) => (x === 'BKCH' ? bch : client.channels.fetch(x)) } };
+    const realFetch3 = global.fetch;
+    global.fetch = async (x, o) => (files[x] ? { status: 200, headers: { get: () => 'application/json' }, arrayBuffer: async () => files[x] } : String(x).startsWith('https://cdn.test/') ? { status: 404, arrayBuffer: async () => Buffer.alloc(0) } : realFetch3(x, o));
+    const oldBk = g.backupChannelId; g.backupChannelId = 'BKCH';
+    const statsBefore = JSON.stringify(g.stats); const spBefore = JSON.stringify(Object.values(g.players).map((p) => p.sp));
+    const existingBefore = JSON.stringify(g.matchArchive?.[existing] ?? g.matches[existing]);
+    let r1; let r2;
+    try { r1 = await R.recoverMatches(fakeClient, 'G', 'S'); r2 = await R.recoverMatches(fakeClient, 'G', 'S'); } finally { global.fetch = realFetch3; g.backupChannelId = oldBk; }
+    if (r1.error) errors.push('recovery: ' + r1.error);
+    else {
+      if (r1.added !== 2 || !g.matchArchive?.[9001]?.recovered || !g.matchArchive?.[9004]) errors.push(`recovery added ${r1.added} matches (want 9001 and 9004)`);
+      if (g.matchArchive?.[9002] || g.matchArchive?.[9003]) errors.push('recovery brought back a test or cancelled match');
+      if (g.matchArchive?.[9001]?.map !== 'Bind') errors.push('recovery did not prefer the newest backup\'s copy');
+      if (JSON.stringify(g.matchArchive?.[existing] ?? g.matches[existing]) !== existingBefore) errors.push('recovery changed a match the bot already had');
+      if (JSON.stringify(g.stats) !== statsBefore || JSON.stringify(Object.values(g.players).map((p) => p.sp)) !== spBefore) errors.push('recovery changed stats or Studiepoeng');
+      if (r2.added !== 0) errors.push('running recovery twice added matches twice');
+      if (!r1.safety) errors.push('recovery did not make a safety copy first');
+      if (!ih.playerHistory('G', P[2], 'val').some((x) => x.at === g.matchArchive[9001].endedAt)) errors.push('a recovered match does not show in the player\'s history');
+    }
+    checkLimits('control season', render(cc.seasonMessage(I('S'))));
+    for (const k of [9001, 9004]) delete g.matchArchive?.[k];
+    g.seasonStats = savedStats; g.statResets = savedResets;
+    if (g.seasonStats === undefined) delete g.seasonStats;
+    if (g.statResets === undefined) delete g.statResets;
+    report.push('seasons: all-time stats ✓ · earlier-season and all-time boards ✓ · /stats + /profile ✓ · offseason games unranked ✓ · start season ✓ · old matches recovered from Discord backups (missing only, newest copy, twice = no-op) ✓');
+  });
   await step('finalize-twice-archive', async () => {
     const g = store.guild('G').inhouse;
     const m = Object.values(g.matches).find((x) => x.status === 'done' && !x.test && x.game === 'lol');

@@ -60,7 +60,8 @@ async function createMatch(client, gid, game, entries, readyMsgId, opts = {}) {
     lobby: { hostId: captains[0] },
     reports: { 1: null, 2: null }, channels: {},
     duos: duo.active.length ? duo.active : undefined, // 👯 a duo lasts one match: it's used up here
-    bounties: Economy.bountiesFor(gid, game, entries),
+    casual: data.offseason ? true : undefined, // 🌙 offseason: played for fun, not ranked
+    bounties: data.offseason ? [] : Economy.bountiesFor(gid, game, entries),
     runbackOf: opts.runbackOf,
     mm,
     test: entries.some((e) => Core.isDummy(e.userId)) || undefined,

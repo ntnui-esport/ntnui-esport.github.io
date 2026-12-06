@@ -23,6 +23,7 @@ const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 function blockedReason(gid, m) {
   if (!m) return 'That match doesn\'t exist (or is older than 30 days and only kept as a short record).';
   if (m.test) return 'Test matches aren\'t recorded, so there\'s nothing to fix.';
+  if (m.casual) return 'Offseason games aren\'t ranked, so there are no stats or rating to fix.';
   if (m.status !== 'done') return m.status === 'live' ? 'This match is still live — set the result instead.' : 'This match was cancelled, so it has no result.';
   const d = Core.ih(gid);
   if (d.seasonStartedAt && (m.endedAt ?? 0) < d.seasonStartedAt) return 'This match is from an earlier season. Its stats were archived when the season ended, so it can\'t be changed any more.';

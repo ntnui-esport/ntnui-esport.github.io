@@ -73,6 +73,8 @@ The biggest feature. `index.js` is only the entry point (start-up, routing, publ
 | `leaderboard.js` | Leaderboards, Hall of Fame, weekly MVP. |
 | `profile.js` | /stats, /profile, history, Wrapped. |
 | `season.js` | End Season (and undo). |
+| `history.js` | Earlier seasons and all-time stats, read-only, from `seasonStats` + `statResets` + the live stats. |
+| `recover.js` | Puts back matches deleted before 1.1.0, from the bot's nightly Discord backups (adds only, never changes stats). |
 | `riot.js`, `rankcheck.js`, `rankicons.js`, `roleicons.js` | Riot/Overwatch data and icons. |
 | `teamcard.js`, `claimed.js`, `queuegif.js` | Generated pictures. |
 | `buttons.js` | Every `ih:*` click, routed to the files above. |
@@ -96,7 +98,7 @@ shared with shop, season, board, draft).
 ```
 { meta: { schemaVersion, createdAt, savedAt },
   guilds: { <server id>: {
-      inhouse: { players, stats, queues, ready, matches, matchArchive, counter, spLedger, audit, seasonStats, seasons, statResets, … },
+      inhouse: { players, stats, queues, ready, matches, matchArchive, counter, spLedger, audit, offseason, seasonStats, seasons, statResets, … },
       tickets, twitch, events, volleyball, aktiv, membership, board, … } } }
 ```
 

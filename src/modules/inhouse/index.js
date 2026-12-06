@@ -112,6 +112,12 @@ async function onCommand(i) {
     return Results.startVote(i, m);
   }
   if (i.commandName === 'leaderboard') {
+    const season = i.options.getString?.('season')?.trim();
+    if (season) { // 📚 an earlier season or all time
+      const r = require('./history').boardFor(i.guildId, i.options.getString('game', true), season);
+      if (r.error) return fail(i, r.error);
+      return i.reply({ ...r, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+    }
     const lb = await Leaderboard.leaderboardMessage(i.client, i.guildId, i.options.getString('game', true));
     return i.reply({ ...lb, flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
   }

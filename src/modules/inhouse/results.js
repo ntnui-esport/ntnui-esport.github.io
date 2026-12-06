@@ -111,7 +111,7 @@ async function decideMvp(client, gid, m) {
     const stats = Core.statsOf(gid, m.game);
     for (const u of winners) {
       if (Core.isDummy(u)) continue;
-      if (stats[u]) stats[u].mvps = (stats[u].mvps ?? 0) + 1;
+      if (stats[u] && !m.casual) stats[u].mvps = (stats[u].mvps ?? 0) + 1;
       Economy.addSP(gid, u, settings.mvpSP ?? 10, 'MVP', `match:${m.id}`); // ⭐ +10 for MVP
     }
   }
@@ -277,11 +277,13 @@ async function finalizeMatch(client, gid, m, winner, byUserId = null) {
   Economy.settleBets(gid, m); // ⭐ bets pay out
   Economy.payBounties(gid, m); // ⭐ bounty hunters get paid
   const stats = Core.statsOf(gid, m.game);
-  m.teams.forEach((team, idx) => {
-    for (const p of team) addResult((stats[p.userId] ??= { w: 0, l: 0, streak: 0 }), m, p, idx + 1 === winner);
-  });
+  if (!m.casual) { // 🌙 offseason games don't touch the leaderboard or the hidden rating
+    m.teams.forEach((team, idx) => {
+      for (const p of team) addResult((stats[p.userId] ??= { w: 0, l: 0, streak: 0 }), m, p, idx + 1 === winner);
+    });
+  }
   // Hidden rating learns from the result (Elo-style): beating a stronger team moves you more
-  m.learnDelta = learnDeltas(m, winner);
+  m.learnDelta = m.casual ? [0, 0] : learnDeltas(m, winner);
   m.teams.forEach((team, t) => {
     for (const p of team) {
       const prof = Core.profileOf(gid, p.userId, m.game);
@@ -424,7 +426,7 @@ function historyMessage(gid, m) {
   const content = [1, 0].map((idx) => `${side(idx).dot} ${side(idx).name}: ${m.teams[idx].map((p) => (Members.hasLeft(gid, p.userId) ? '👻 *Former member*' : `<@${p.userId}>`)).join(', ')}`).join('\n');
   const e = new EmbedBuilder()
     .setColor(win === 0 ? 0x3b82f6 : 0xef4444)
-    .setTitle(`Game concluded!  (${def.name})`)
+    .setTitle(`Game concluded!  (${def.name}${m.casual ? ' · Offseason' : ''})`)
     .setDescription(`Game **#${m.id}** was concluded${cfg.queueChannelId ? ` in <#${cfg.queueChannelId}>` : ''}!\n` +
       `-# ${side(win).dot} ${side(win).name} won${m.map ? ` • 🗺️ ${MAPS.mapLabel(m.map)}` : ''} • ⏱️ ${mins} min`)
     .addFields(
