@@ -89,11 +89,11 @@ const checkLimits = (where, body) => {
 // ── Fake Discord ──
 class Coll extends Map { first() { return this.values().next().value; } }
 const coll = (arr) => new Coll(arr.map((x) => [x.id, x]));
-let n = 0; const sent = {}; const dms = {}; const roles = new Map();
+let n = 0; const sent = {}; const edited = {}; const dms = {}; const roles = new Map();
 const mkCh = (id) => ({ id, toString: () => `<#${id}>`, members: new Map(), parentId: 'CAT', type: 0, guild: null,
   threads: { create: async (o) => { const th = getCh('TH' + (++n)); Object.assign(th, { name: o.name, threadType: o.type, archived: false, setArchived: async () => {}, members: { add: async (u) => { (th.added ??= []).push(u); } } }); return th; } },
   send: async (p) => { const b = render(p); checkLimits('send→' + id, b); (sent[id] ??= []).push(b); return { id: 'm' + (++n), channelId: id, url: `https://discord.com/channels/G/${id}/m${n}`, delete: async () => {}, edit: async () => {}, pin: async () => {} }; },
-  messages: { edit: async (mid, p) => { checkLimits('edit→' + id, render(p)); return {}; }, fetch: async () => null, delete: async () => {} },
+  messages: { edit: async (mid, p) => { const b = render(p); checkLimits('edit→' + id, b); (edited[id] ??= []).push({ mid, body: JSON.stringify(b) }); return {}; }, fetch: async () => null, delete: async () => {} },
   permissionOverwrites: { edit: async () => {}, delete: async () => {}, set: async () => {}, cache: new Map() }, delete: async () => {}, setName: async () => {} });
 const chans = {}; const getCh = (id) => (chans[id] ??= mkCh(id));
 const gone = new Set();
@@ -799,46 +799,178 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     if (!MV.useWeb('G')) errors.push('veto: website mode not active');
     const teams = [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]].map((t) => t.map((k) => ({ userId: P[k], rating: 1500 })));
     const mk = (id, extra = {}) => ({ id, gid: 'G', game: 'val', status: 'live', createdAt: Date.now(), captains: [P[0], P[5]], teams, totals: [7500, 7500], lobby: { hostId: P[0] }, channels: { lobby: 'LOBV', voice: [] }, lobbyMessageId: 'LOBVMSG', veto: MV.pool('G'), ...extra });
-    const m = mk('V1'); g.inhouse.matches.V1 = m;
-    if (m.veto.pool.length < 2) { errors.push('veto: no maps to veto'); return; }
+    let m = mk('V1'); g.inhouse.matches.V1 = m;
+    if (m.veto.pool.length < 4) { errors.push('veto: map pool too small to test'); return; }
+    const pool0 = m.veto.pool.slice();
     await MV.start(client, 'G', m, await client.channels.fetch('LOBV'));
     const key = m.veto.web?.key;
     if (!key || !JSON.stringify(sent.LOBV ?? []).includes(`/v/${key}`)) { errors.push('veto: Discord card has no link to the veto website'); return; }
+    const name = (x) => MAPS.mapParts(x).name;
     const get = async (u) => { const r = await fetch(base + u); return { status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text() }; };
     const post = async (b, k = key) => (await fetch(`${base}/api/v/${k}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json();
-    const page = await get(`/v/${key}`); if (page.status !== 200 || !String(page.body).includes('Coin flip')) errors.push('veto page did not load');
+    const me = (uid) => new URL(web.personalVetoUrl(key, uid)).searchParams.get('me');
+    const look = async (meP = '', tok = '') => (await get(`/api/v/${key}/state?v=-1&t=${encodeURIComponent(tok)}${meP ? `&me=${encodeURIComponent(meP)}` : ''}`)).body;
+    const page = await get(`/v/${key}`); if (page.status !== 200 || !String(page.body).includes('Map Veto')) errors.push('veto page did not load');
     if ((await get('/api/v/nope/state')).status !== 404) errors.push('veto: unknown link did not give 404');
-    const tB = (await post({ action: 'join', team: 1 })).token; const tR = (await post({ action: 'join', team: 2 })).token;
-    if (!tB || !tR) { errors.push('veto: joining seats failed'); return; }
-    await post({ action: 'ready', token: tB }); if (m.veto.web.phase !== 'ready') errors.push('veto started with one captain ready');
-    await post({ action: 'ready', token: tR }); if (m.veto.web.phase !== 'coin' || ![1, 2].includes(m.veto.web.coin)) { errors.push('veto: no coin flip after both ready'); return; }
+    const done = []; const ok = (label) => done.push(label);
+
+    // 1 · the whole map pool is out before anyone readies up — and before the coin toss
+    const s0 = await look();
+    if (s0.phase !== 'ready' || s0.pool.map((x) => x.id).join() !== pool0.join() || s0.coin !== null) errors.push('veto: map pool not shown before ready-up (or the coin was visible)');
+    const card0 = JSON.stringify(MV.cardPayload('G', m));
+    if (!pool0.every((x) => card0.includes(name(x)))) errors.push('veto: the Discord card does not list the map pool');
+    if (!card0.includes('mv:mylink:')) errors.push('veto: the Discord card has no 🔑 My Veto Link button');
+    ok('pool before ready');
+
+    // 2 · captain authentication (personal links, checked on the server)
+    if (!(await post({ action: 'join', team: 1 })).error) errors.push('veto: took a real match seat without a personal link');
+    if (!(await post({ action: 'join', team: 1, me: `${P[0]}.AAAAAAAAAAAAAAAAAAAAAA` })).error) errors.push('veto: a forged personal link was accepted');
+    if (!(await post({ action: 'join', team: 1, me: new URL(web.personalUrl(key, P[0])).searchParams.get('me') })).error) errors.push('veto: a League draft link was accepted as a veto link');
+    if (!(await post({ action: 'join', team: 1, me: me(P[5]) })).error) errors.push('veto: a Red player could sit on Blue');
+    if (!(await post({ action: 'join', team: 1, me: me(P[20]) })).error) errors.push('veto: someone outside the match could take a seat');
+    const sB = await look(me(P[0]));
+    if (!sB.me?.captain || sB.me.team !== 1) errors.push('veto: the personal link did not identify the Blue captain');
+    let tB = (await post({ action: 'join', team: 1, me: me(P[0]) })).token; const tR = (await post({ action: 'join', team: 2, me: me(P[5]) })).token;
+    if (!tB || !tR) { errors.push('veto: captains could not take their seats'); return; }
+    ok('auth');
+
+    // 3 · takeovers: other team / spectators refused; a teammate may replace, the captain may reclaim
+    if (!(await post({ action: 'takeover', team: 1, me: me(P[6]) })).error) errors.push('veto: a Red player took over Blue');
+    if (!(await post({ action: 'takeover', team: 1 })).error) errors.push('veto: a spectator took over Blue');
+    for (const a of [{ action: 'ready' }, { action: 'unready' }, { action: 'side', side: 'attack' }, { action: 'ban', map: pool0[0] }, { action: 'hover', map: pool0[0] }, { action: 'restart' }, { action: 'fixask' }, { action: 'bot', team: 1 }]) {
+      if (!(await post(a)).error) errors.push(`veto: a spectator could ${a.action}`);
+    }
+    const tSub = (await post({ action: 'takeover', team: 1, me: me(P[1]) })).token;
+    if (!tSub || m.veto.web.seats[1] !== tSub) errors.push('veto: a Blue teammate could not replace the Blue captain');
+    if (!(await post({ action: 'ready', token: tB })).error) errors.push('veto: the replaced captain kept control');
+    tB = (await post({ action: 'join', team: 1, me: me(P[0]) })).token; // the captain comes back on another device
+    if (!tB || m.veto.web.seats[1] !== tB) errors.push('veto: the captain could not reclaim their seat');
+    if (!(await post({ action: 'join', team: 1, me: me(P[2]) })).error) errors.push('veto: a teammate "joined" an occupied seat without taking over');
+    ok('takeover');
+
+    // 4 · ready / unready (no clock while teams plan)
+    await post({ action: 'ready', token: tB }); await post({ action: 'unready', token: tB });
+    if (m.veto.web.ready[1]) errors.push('veto: unready did not work');
+    if (m.veto.web.endsAt) errors.push('veto: a timer runs while teams are planning');
+    await post({ action: 'ready', token: tR }); if (m.veto.web.phase !== 'ready') errors.push('veto: started with one captain ready');
+    if ((await look()).pool.map((x) => x.id).join() !== pool0.join()) errors.push('veto: the map pool changed before the coin toss');
+    await Promise.all([post({ action: 'ready', token: tB }), post({ action: 'ready', token: tB }), post({ action: 'ready', token: tR })]); // double presses at once
+    if (m.veto.web.phase !== 'coin' || ![1, 2].includes(m.veto.web.coin)) { errors.push('veto: no coin toss after both ready'); return; }
+    ok('ready/unready');
+
+    // 5 · coin toss and side pick
+    if (!(await post({ action: 'side', token: tB, side: 'attack' })).error) errors.push('veto: a side was picked while the coin was in the air');
+    if (!(await post({ action: 'unready', token: tB })).ok || m.veto.web.phase !== 'coin') errors.push('veto: un-ready after the toss changed the veto');
     await MV._.serial(m.id, () => MV._.timeout('G', m)); // the coin lands
-    if (m.veto.web.phase !== 'side') { errors.push('veto: no side pick after the coin flip'); return; }
-    const win = m.veto.web.coin; const tok = (t) => (t === 1 ? tB : tR);
-    if (!(await post({ action: 'side', token: tok(3 - win), side: 'attack' })).error) errors.push('veto: the coin-flip loser could pick the side');
-    await post({ action: 'side', token: tok(win), side: 'defense' });
-    if (m.veto.web.sides?.[win] !== 'defense' || m.veto.web.sides?.[3 - win] !== 'attack') errors.push('veto: sides not set from the winner\'s choice');
-    if (m.veto.web.firstBan !== 3 - win) errors.push('veto: the coin-flip loser should ban first');
-    if (!(await post({ action: 'ban', token: tok(win), map: m.veto.pool[0] })).error) errors.push('veto: the winner could ban out of turn');
-    // a timeout bans a random map, then captains ban the rest
+    if (m.veto.web.phase !== 'side') { errors.push('veto: no side pick after the coin toss'); return; }
+    const win = m.veto.web.coin; const lose = 3 - win; const tok = (t) => (t === 1 ? tB : tR);
+    if (!(await post({ action: 'side', token: tok(lose), side: 'attack' })).error) errors.push('veto: the coin-toss loser could pick the side');
+    if (!(await post({ action: 'side', token: tok(win), side: 'middle' })).error) errors.push('veto: a made-up side was accepted');
+    await Promise.all([post({ action: 'side', token: tok(win), side: 'defense' }), post({ action: 'side', token: tok(win), side: 'attack' })]);
+    const sides = m.veto.web.sides;
+    if (!sides || !['attack', 'defense'].includes(sides[win]) || sides[lose] === sides[win]) errors.push('veto: sides not set from the winner\'s choice');
+    if (m.veto.web.firstBan !== lose) errors.push('veto: the coin-toss loser should ban first');
+    if (m.veto.web.phase !== 'ban') { errors.push('veto: no ban phase after the side pick'); return; }
+    ok('coin + side');
+
+    // 6 · turns: out of turn, bad maps, double clicks
+    const free = () => m.veto.pool.filter((x) => !m.veto.banned.includes(x));
+    if (!(await post({ action: 'ban', token: tok(win), map: free()[0] })).error) errors.push('veto: the winner could ban out of turn');
+    if (!(await post({ action: 'hover', token: tok(win), map: free()[0] })).error) errors.push('veto: hover out of turn was accepted');
+    if (!(await post({ action: 'ban', token: tok(lose), map: 'Dust II' })).error) errors.push('veto: a map outside the pool was banned');
+    const [f0, f1] = free();
+    const [r1, r2] = await Promise.all([post({ action: 'ban', token: tok(lose), map: f0, n: 0 }), post({ action: 'ban', token: tok(lose), map: f1, n: 0 })]);
+    if (m.veto.banned.length !== 1 || !!r1.error === !!r2.error) errors.push('veto: a double click banned two maps');
+    if (!(await post({ action: 'ban', token: tok(lose), map: f1 })).error) errors.push('veto: the same captain banned twice in a row');
+    if (!(await post({ action: 'ban', token: tok(win), map: m.veto.banned[0] })).error) errors.push('veto: an already banned map was banned again');
+    if (!(await post({ action: 'hover', token: tok(win), map: free()[0], n: 0 })).error) errors.push('veto: a stale hover (old turn) was accepted');
+    ok('turns');
+
+    // 7 · timeout: bans the hovered map for the team on turn, marked as timed out; a timer is armed
+    if (!MV._.timers.has(m.id)) errors.push('veto: no turn timer armed during the ban phase');
+    const tTurn = MV._.turnOf(m); const hov = free()[1];
+    await post({ action: 'hover', token: tok(tTurn), map: hov });
     await MV._.serial(m.id, () => MV._.timeout('G', m));
-    if (m.veto.banned.length !== 1 || m.veto.web.banBy[0] !== 3 - win) errors.push('veto: timeout did not ban for the right team');
+    if (m.veto.banned[1] !== hov || m.veto.web.banBy[1] !== tTurn || m.veto.web.banAuto?.[1] !== true) errors.push('veto: timeout did not ban the hovered map for the right team');
+    ok('timeout');
+
+    // 8 · undo a ban: asked by the team that made it, approved by the other captain
+    if (!(await post({ action: 'fixask', token: tok(3 - tTurn) })).error) errors.push('veto: a captain asked to undo the other team\'s ban');
+    await post({ action: 'fixask', token: tok(tTurn) });
+    if (!m.veto.web.fix) errors.push('veto: the undo request was not created');
+    if (!(await post({ action: 'fixanswer', token: tok(tTurn), yes: true })).error) errors.push('veto: the asking captain approved their own undo');
+    await post({ action: 'fixanswer', token: tok(3 - tTurn), yes: false });
+    if (m.veto.banned.length !== 2) errors.push('veto: a denied undo still removed the ban');
+    await post({ action: 'fixask', token: tok(tTurn) }); await post({ action: 'fixanswer', token: tok(3 - tTurn), yes: true });
+    if (m.veto.banned.length !== 1 || MV._.turnOf(m) !== tTurn) errors.push('veto: an approved undo did not give the turn back');
+    ok('undo');
+
+    // 9 · bot restart in the middle of the veto: everything comes back from the saved data
+    const before = { pool: m.veto.pool.join(), banned: m.veto.banned.join(), seats: JSON.stringify(m.veto.web.seats), turn: MV._.turnOf(m) };
+    clearTimeout(MV._.timers.get(m.id)); MV._.timers.delete(m.id);
+    m = JSON.parse(JSON.stringify(m)); g.inhouse.matches.V1 = m; // "loaded from disk"
+    MV.init(client);
+    const after = await look('', tok(before.turn));
+    if (after.pool.map((x) => x.id).join() !== before.pool || after.banned.join() !== before.banned || after.you !== before.turn || after.turn !== before.turn) errors.push('veto: the veto was not restored after a bot restart');
+    if (!MV._.timers.has(m.id) || !(m.veto.web.endsAt > Date.now())) errors.push('veto: the turn timer was not re-armed after a bot restart');
+    ok('restart recovery');
+
+    // 10 · alternating bans to the end
     let guard = 0;
     while (m.veto.web.phase === 'ban' && guard++ < 20) {
-      const t = MV._.turnOf(m); const free = m.veto.pool.filter((x) => !m.veto.banned.includes(x));
-      await post({ action: 'hover', token: tok(t), map: free[0] });
-      const r = await post({ action: 'ban', token: tok(t), map: free[0] }); if (r.error) { errors.push('veto ban: ' + r.error); break; }
+      const t = MV._.turnOf(m);
+      await post({ action: 'hover', token: tok(t), map: free()[0] });
+      const r = await post({ action: 'ban', token: tok(t), map: free()[0], n: m.veto.banned.length }); if (r.error) { errors.push('veto ban: ' + r.error); break; }
     }
-    if (m.veto.web.phase !== 'done' || !m.map || m.veto.banned.length !== m.veto.pool.length - 1) errors.push('veto: did not finish with one map left');
-    if (!m.mapSides) errors.push('veto: sides not saved on the match');
-    const st = (await get(`/api/v/${key}/state?v=-1`)).body;
+    const by = m.veto.web.banBy;
+    if (by[0] !== lose || by.some((t, k) => k && t === by[k - 1])) errors.push('veto: bans did not alternate starting with the coin-toss loser');
+    if (m.veto.web.phase !== 'done' || !m.map || m.veto.banned.length !== m.veto.pool.length - 1 || free().length !== 1 || free()[0] !== m.map) errors.push('veto: did not finish with the one map left');
+    if (m.veto.pool.join() !== pool0.join()) errors.push('veto: the map pool changed during the veto');
+    ok('alternating bans');
+
+    // 11 · the final map and sides reach Discord
+    if (JSON.stringify(m.mapSides) !== JSON.stringify(sides)) errors.push('veto: sides not saved on the match');
+    const st = await look();
     if (st.phase !== 'done' || st.map !== m.map) errors.push('veto: finished state not shown on the page');
-    const card = JSON.stringify(MV.cardPayload('G', m)); if (!card.includes(MAPS.mapParts(m.map).name.toUpperCase()) || !/starts on/.test(card)) errors.push('veto: Discord card does not show the map and sides');
-    const lob = JSON.stringify(require(path.join(__dirname, '..', 'src', 'modules', 'inhouse')).lobbyPayload('G', m)); if (!/attacks first|defends first/.test(lob)) errors.push('veto: lobby does not show the starting sides');
-    // restart
-    if (!(await post({ action: 'restart' })).error) errors.push('veto: a spectator could restart a real match veto');
-    await post({ action: 'restart', token: tB }); if (m.veto.web.phase !== 'ready' || m.veto.web.epoch !== 1 || m.veto.banned.length || m.map) errors.push('veto: restart did not start over');
-    // bots in a test match
+    const lobbyEdit = (edited.LOBV ?? []).filter((e) => e.mid === 'LOBVMSG').pop();
+    if (!lobbyEdit || !lobbyEdit.body.includes(name(m.map)) || !/attacks first|defends first/.test(lobbyEdit.body)) errors.push('veto: the lobby message was not updated with the map and sides');
+    const card = JSON.stringify(MV.cardPayload('G', m)); if (!card.includes(name(m.map).toUpperCase()) || !/starts on/.test(card)) errors.push('veto: the Discord card does not show the map and sides');
+    ok('lobby sync');
+
+    // 12 · a misclick on the final ban can be undone (with the other captain's OK), which reopens the veto
+    const lastBy = by[by.length - 1]; const finalMap = m.map; const edits0 = (edited.LOBV ?? []).length;
+    await post({ action: 'fixask', token: tok(lastBy) }); await post({ action: 'fixanswer', token: tok(3 - lastBy), yes: true });
+    if (m.veto.web.phase !== 'ban' || m.map || MV._.turnOf(m) !== lastBy) errors.push('veto: undoing the final ban did not reopen the veto');
+    if ((edited.LOBV ?? []).length <= edits0) errors.push('veto: the lobby was not updated after the final ban was undone');
+    const again = free().find((x) => x !== finalMap) ?? free()[0];
+    await post({ action: 'ban', token: tok(lastBy), map: again });
+    if (m.veto.web.phase !== 'done' || !m.map) errors.push('veto: could not finish again after an undo');
+    ok('final undo');
+
+    // 13 · a finished veto is locked: only staff can restart it (from Discord)
+    if (!(await post({ action: 'takeover', team: 1, me: me(P[1]) })).error) errors.push('veto: a seat changed after the veto finished');
+    if (!(await post({ action: 'restart', token: tB })).error) errors.push('veto: a captain restarted a finished real-match veto from the website');
+    if (!(await post({ action: 'ban', token: tok(1), map: free()[0] })).error) errors.push('veto: a ban went through after the veto finished');
+    await MV.onButton(I(P[0], { customId: `mv:new:${m.id}` }));
+    if (!/only inhouse staff/i.test(msgText(P[0]))) errors.push('veto: a captain could restart a finished veto from Discord');
+    await MV.onButton(I('S', { customId: `mv:new2:${m.id}` }));
+    if (m.veto.web.phase !== 'ready' || m.veto.web.epoch !== 1 || m.veto.banned.length || m.map) errors.push('veto: a staff restart did not start over');
+    if (!(edited.LOBV ?? []).slice(-1)[0]?.body || /attacks first|defends first/.test((edited.LOBV ?? []).filter((e) => e.mid === 'LOBVMSG').pop()?.body ?? '')) errors.push('veto: the lobby still shows the old map after a restart');
+    await MV.onButton(I(P[0], { customId: `mv:mylink:${m.id}` }));
+    if (!msgText(P[0]).includes(`/v/${key}?me=${P[0]}.`)) errors.push('veto: 🔑 My Veto Link did not give the captain their personal link');
+    await MV.onButton(I(P[20], { customId: `mv:mylink:${m.id}` }));
+    if (msgText(P[20]).includes('?me=')) errors.push('veto: someone outside the match got a personal veto link');
+    ok('locked after finish');
+
+    // 14 · the match ends: the page says so and nothing can change
+    m.status = 'cancelled'; MV.ended(m);
+    if ((await look()).phase !== 'over') errors.push('veto: a cancelled match still shows a running veto');
+    if (!(await post({ action: 'join', team: 1, me: me(P[0]) })).error) errors.push('veto: a seat was taken after the match ended');
+    if (!(await post({ action: 'restart', token: tB })).error) errors.push('veto: a veto was restarted after the match ended');
+    if (MV._.timers.has(m.id)) errors.push('veto: the timer kept running after the match ended');
+    ok('match end');
+
+    // 15 · bots in a test match play it through
     const m2 = mk('V2', { test: true }); g.inhouse.matches.V2 = m2;
     await MV.start(client, 'G', m2, await client.channels.fetch('LOBV'));
     await post({ action: 'bot', team: 1 }, m2.veto.web.key); await post({ action: 'bot', team: 2 }, m2.veto.web.key);
@@ -847,9 +979,9 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     // switch off → random map
     g.inhouse.valVeto = 'off'; if (MV.mode('G') !== 'off' || MV.useWeb('G')) errors.push('veto: turning it off did not stick');
     g.inhouse.valVeto = 'web';
-    for (const x of [m, m2]) x.status = 'cancelled';
+    for (const x of [m, m2]) { x.status = 'cancelled'; MV.ended(x); }
     web.stop();
-    report.push(`map veto: coin flip → side pick → ${m.veto.pool.length - 1 || 6} bans → ${m2.map ?? '?'} · bots · restart ✓`);
+    report.push(`map veto: ${done.join(' · ')} ✓ · bots → ${m2.map ?? '?'}`);
   });
   await step('digest', async () => {
     const dgm = mod('digest'); const g = store.guild('G'); const now = Date.now();

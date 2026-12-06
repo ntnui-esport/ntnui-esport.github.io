@@ -389,8 +389,10 @@ async function refreshPanelNow(client, gid, game) {
 
 // ── Records from the old inhouse bot ────────────────────────
 // Legacy records live under "riot:<riot id>" keys until someone registers with that Riot ID.
-const LEGACY = { lol: require('../../content/legacy-lol'), ow: require('../../content/legacy-ow'), val: require('../../content/legacy-val') };
-const LEGACY_MATCHES = require('../../content/legacy-matches');
+// Old records live outside the public repo (privacy). Missing files → nothing to import (tests, fresh installs).
+const optionalContent = (name) => { try { return require(`../../content/${name}`); } catch (err) { if (err.code !== 'MODULE_NOT_FOUND') throw err; return []; } };
+const LEGACY = { lol: optionalContent('legacy-lol'), ow: optionalContent('legacy-ow'), val: optionalContent('legacy-val') };
+const LEGACY_MATCHES = optionalContent('legacy-matches');
 const LEGACY_STREAKS_VERSION = 2; // bump when old-bot streak data is updated
 // Old records keyed by Discord username (Overwatch) vs. Riot ID (League)
 const legacyKey = (r) => `riot:${r.discord ? `@${r.discord.toLowerCase()}` : r.riotId.toLowerCase()}`;
@@ -4486,6 +4488,7 @@ async function createMatch(client, gid, game, entries, readyMsgId, opts = {}) {
 async function finalizeMatch(client, gid, m, winner, byUserId = null) {
   if (m.status !== 'live') return;
   m.status = 'done';
+  require('./mapveto').ended(m); // stop the veto clock, tell open veto pages
   m.winner = winner;
   m.endedAt = Date.now();
   m.reportedBy = byUserId;
@@ -4683,6 +4686,7 @@ function historyMessage(gid, m) {
 async function cancelMatch(client, gid, m, byUserId) {
   if (m.status !== 'live') return;
   m.status = 'cancelled';
+  require('./mapveto').ended(m);
   refundBets(gid, m); // everyone gets their bet back
   m.deleteAt = Date.now() + 15_000;
   store.save();

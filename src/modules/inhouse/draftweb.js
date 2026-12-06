@@ -41,12 +41,14 @@ const urlFor = (key) => (baseUrl ? `${baseUrl}/d/${key}` : null);
 // The signature comes from the bot's secret token, so nobody can make a link for someone else.
 let fallbackSecret = null;
 const secret = () => process.env.DISCORD_TOKEN || (fallbackSecret ??= crypto.randomBytes(32).toString('hex'));
-const sign = (key, uid) => crypto.createHmac('sha256', secret()).update(`draft|${key}|${uid}`).digest('base64url').slice(0, 22);
+// kind: 'draft' (League) or 'veto' (Valorant) — a draft link can't be reused as a veto link and the other way round
+const sign = (key, uid, kind = 'draft') => crypto.createHmac('sha256', secret()).update(`${kind}|${key}|${uid}`).digest('base64url').slice(0, 22);
 const personalUrl = (key, uid) => (baseUrl ? `${baseUrl}/d/${key}?me=${uid}.${sign(key, uid)}` : null);
-function whoFrom(key, me) {
+const personalVetoUrl = (key, uid) => (baseUrl ? `${baseUrl}/v/${key}?me=${uid}.${sign(key, uid, 'veto')}` : null);
+function whoFrom(key, me, kind = 'draft') {
   const [uid, sig] = String(me ?? '').split('.');
   if (!/^\d{5,25}$/.test(uid ?? '') || !sig) return null;
-  const want = Buffer.from(sign(key, uid)); const got = Buffer.from(sig);
+  const want = Buffer.from(sign(key, uid, kind)); const got = Buffer.from(sig);
   return want.length === got.length && crypto.timingSafeEqual(want, got) ? uid : null;
 }
 /** Which team (1 Blue / 2 Red) a player is on in this match, or 0. */
@@ -117,6 +119,7 @@ function refreshLinks() {
   for (const gid of store.guildIds()) {
     for (const m of Object.values(store.guild(gid).inhouse?.matches ?? {})) {
       if (m.status === 'live' && m.draft?.mode === 'web' && m.draft.boardId) { try { D()._web.board(client, m); } catch { /* ignore */ } }
+      if (m.status === 'live' && m.veto?.web?.cardId) { try { V().refreshCard(gid, m); } catch { /* ignore */ } } // the veto card's links too
     }
   }
 }
@@ -140,9 +143,19 @@ function find(key) {
 }
 
 /** 🗺️ Valorant map veto: find a match from its veto link. */
+const vetoIndex = new Map(); // veto key → { gid, mid }
 function findVeto(key) {
+  if (!key) return null;
+  const hit = vetoIndex.get(key);
+  if (hit) {
+    const m = store.guild(hit.gid).inhouse?.matches?.[hit.mid];
+    if (m?.veto?.web?.key === key) return { gid: hit.gid, m };
+    vetoIndex.delete(key);
+  }
   for (const gid of store.guildIds()) {
-    for (const m of Object.values(store.guild(gid).inhouse?.matches ?? {})) if (m.veto?.web?.key === key) { m.gid ??= gid; return { gid, m }; }
+    for (const m of Object.values(store.guild(gid).inhouse?.matches ?? {})) {
+      if (m.veto?.web?.key === key) { m.gid ??= gid; vetoIndex.set(key, { gid, mid: m.id }); return { gid, m }; }
+    }
   }
   return null;
 }
@@ -152,7 +165,7 @@ function wake(key, stateFor) {
   const set = key && waiters.get(key);
   if (!set?.size) return;
   waiters.delete(key);
-  for (const w of set) { clearTimeout(w.timer); send(w.res, 200, stateFor(w.token)); }
+  for (const w of set) { clearTimeout(w.timer); send(w.res, 200, stateFor(w.token, w.who ?? null)); }
 }
 
 // ── What the page sees ─────────────────────────────────────
@@ -255,22 +268,26 @@ async function handleVeto(req, res, url, parts) {
   const w = m.veto.web;
   if (req.method === 'GET' && parts[3] === 'state') {
     const token = url.searchParams.get('t') || null;
+    const who = whoFrom(key, url.searchParams.get('me'), 'veto');
     const cid = String(url.searchParams.get('c') || '').slice(0, 40);
     if (cid) { if (!watchers.has(key)) watchers.set(key, new Map()); watchers.get(key).set(cid, Date.now()); }
     const v = Number(url.searchParams.get('v') ?? -1);
-    if (v !== (w.v ?? 0) || w.phase === 'done' || m.status !== 'live') return send(res, 200, V().state(m, token));
-    const wt = { res, token, timer: null };
-    wt.timer = setTimeout(() => { waiters.get(key)?.delete(wt); send(res, 200, V().state(m, token)); }, 25_000);
+    // keep listening after the veto too: an undo request or a restart has to reach everyone right away
+    if (v !== (w.v ?? 0) || m.status !== 'live') return send(res, 200, V().state(m, token, who));
+    if ((waiters.get(key)?.size ?? 0) > 300) return send(res, 200, V().state(m, token, who)); // busy: answer right away
+    const wt = { res, token, who, timer: null };
+    wt.timer = setTimeout(() => { waiters.get(key)?.delete(wt); send(res, 200, V().state(m, token, who)); }, 25_000);
     if (!waiters.has(key)) waiters.set(key, new Set());
     waiters.get(key).add(wt);
-    req.on('close', () => { clearTimeout(wt.timer); waiters.get(key)?.delete(wt); });
+    req.on('close', () => { clearTimeout(wt.timer); waiters.get(key)?.delete(wt); if (!waiters.get(key)?.size) waiters.delete(key); });
     return null;
   }
   if (req.method === 'POST' && parts[3] === 'action') {
     const b = await readBody(req);
+    b.who = whoFrom(key, b.me, 'veto'); // never trust a user id sent by the page — only a signed personal link counts
     const out = await V().act(gid, m, b);
-    if (out.error) return send(res, 400, { error: out.error, state: V().state(m, b.token) });
-    return send(res, 200, { ...out, state: V().state(m, out.token ?? b.token) });
+    if (out.error) return send(res, 400, { error: out.error, state: V().state(m, b.token, b.who) });
+    return send(res, 200, { ...out, state: V().state(m, 'token' in out ? out.token : b.token, b.who) });
   }
   return send(res, 404, { error: 'Not found' });
 }
@@ -493,4 +510,4 @@ async function act(gid, m, b) {
   return { error: 'Unknown action.' };
 }
 
-module.exports = { publicBase: () => (server ? baseUrl : null), start, stop, running, urlFor, personalUrl, _whoFrom: whoFrom, urlForVeto, wake, watching, notify, newKey, _act: act, _state: state, _server: () => server };
+module.exports = { publicBase: () => (server ? baseUrl : null), start, stop, running, urlFor, personalUrl, personalVetoUrl, _whoFrom: whoFrom, _sign: sign, urlForVeto, wake, watching, notify, newKey, playersOf, _act: act, _state: state, _server: () => server };
