@@ -7,6 +7,15 @@
 
 const EXPECTED = new Set([10003, 10008, 10062, 50001, 50013]); // unknown channel/message/interaction, no access, missing permissions
 const quietCounts = new Map();
+// The last 50 real errors (not the expected Discord ones), for the health check in the Staff Control Centre.
+const RECENT_MAX = 50;
+const recent = [];
+function remember(label, err) {
+  recent.push({ t: Date.now(), label, msg: String(err?.message ?? err).split('\n')[0].slice(0, 200) });
+  if (recent.length > RECENT_MAX) recent.shift();
+}
+/** Recent errors, newest first. */
+const recentErrors = (limit = RECENT_MAX) => recent.slice(-limit).reverse();
 
 function report(label, err) {
   if (EXPECTED.has(err?.code)) {
@@ -15,6 +24,7 @@ function report(label, err) {
     if (n === 1 || n % 50 === 0) console.warn(`[${label}] Discord said: ${err.message} (${n}×, usually a deleted message or a missing permission)`);
     return;
   }
+  remember(label, err);
   console.error(`[${label}]`, err);
 }
 
@@ -28,4 +38,10 @@ function background(label, promise) {
   Promise.resolve(promise).catch((err) => report(label, err));
 }
 
-module.exports = { job, background, report };
+// Each module's 30-second job: when it last finished, how long it took, and whether it's running right now.
+const ticks = new Map();
+function tickStarted(name) { const t = ticks.get(name) ?? {}; t.since = Date.now(); ticks.set(name, t); }
+function tickDone(name, err) { const t = ticks.get(name) ?? {}; t.ms = Date.now() - (t.since ?? Date.now()); t.last = Date.now(); t.since = null; t.failed = !!err; ticks.set(name, t); }
+const tickState = () => [...ticks.entries()].map(([name, t]) => ({ name, ...t }));
+
+module.exports = { job, background, report, recentErrors, tickStarted, tickDone, tickState, _resetRecent: () => { recent.length = 0; } };

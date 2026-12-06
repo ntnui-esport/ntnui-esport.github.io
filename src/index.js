@@ -7,6 +7,7 @@ const { Client, GatewayIntentBits, Partials, Events, MessageFlags, ActivityType 
 const { autoDefer } = require('./util/defer');
 const store = require('./store');
 const { fail } = require('./util/embeds');
+const { report, tickStarted, tickDone } = require('./util/safe');
 
 store.load();
 const modules = require('./modules');
@@ -19,10 +20,10 @@ if (!process.env.DISCORD_TOKEN) {
 // Safety nets: log problems instead of letting one bad event take the whole bot offline.
 // The data is saved right away after an unexpected error. If errors pile up (20 in a minute), the bot
 // stops in a controlled way (data saved first) so SparkedHost can restart it clean instead of limping on.
-process.on('unhandledRejection', (err) => console.error('[unhandled]', err));
+process.on('unhandledRejection', (err) => report('unhandled', err));
 const crashes = [];
 process.on('uncaughtException', (err) => {
-  console.error('[uncaught]', err);
+  report('uncaught', err);
   store.flush();
   const now = Date.now();
   crashes.push(now);
@@ -75,9 +76,11 @@ function start(withMembers) {
           continue;
         }
         busy.set(m.name, Date.now());
+        tickStarted(m.name);
+        let failed = null;
         Promise.resolve().then(() => m.tick(client))
-          .catch((err) => console.error(`[scheduler ${m.name}]`, err))
-          .finally(() => { busy.delete(m.name); m._slowWarned = false; });
+          .catch((err) => { failed = err; report(`scheduler ${m.name}`, err); })
+          .finally(() => { busy.delete(m.name); m._slowWarned = false; tickDone(m.name, failed); });
       }
     };
     tick();
@@ -124,7 +127,7 @@ function start(withMembers) {
         return await (i.isModalSubmit() ? m.onModal?.(i) : m.onButton?.(i));
       }
     } catch (err) {
-      console.error(`[interaction ${i.customId ?? i.commandName}]`, err);
+      report(`interaction ${i.customId ?? i.commandName}`, err);
       await fail(i, 'Something went wrong on my end. If this keeps happening, tell an admin.').catch(() => {});
     }
   });

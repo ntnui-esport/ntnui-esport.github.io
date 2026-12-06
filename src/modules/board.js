@@ -29,8 +29,8 @@ const IH = () => require('./inhouse')._;
 const MEMBER_COMMANDS = new Set(['stats', 'leaderboard', 'profile', 'win', 'settings', 'wrapped', 'duo', 'studiepoeng', 'feedback', 'ticket', 'panel', 'verify']);
 
 const SECTIONS = [
-  { id: 'ihgen', emoji: '🎮', label: 'Inhouse General Settings', blurb: 'Queues, live matches, subs and results, test matches, rank checks, bans, Studiepoeng',
-    commands: ['inhouse:open,close,clear,dequeue,schedule,matches,test,sub,swap,rebalance,result,cancel,rankcheck,ban,unban', 'studiepoeng:give'], staffOk: true, extra: ['draftmode', 'valveto', 'bounties'] },
+  { id: 'ihgen', emoji: '🎮', label: 'Inhouse General Settings', blurb: 'Staff Control Centre (health, live matches, fix a result, audit history), queues, subs, test matches, rank checks, bans, Studiepoeng',
+    commands: ['inhouse:open,close,clear,dequeue,schedule,matches,test,sub,swap,rebalance,result,cancel,rankcheck,ban,unban', 'studiepoeng:give'], staffOk: true, extra: ['control', 'draftmode', 'valveto', 'bounties'] },
   { id: 'ihadv', emoji: '🔧', label: 'Inhouse Advanced Settings', blurb: 'Game setup, staff role, channels, map pool, ratings and registrations, backups, End Season',
     commands: ['inhouse:setup,staffrole,registerpanel,logchannel,maps,spectators,adjust,unregister,resetstats,backup', 'inhousesettings'], staffOk: true, extra: ['general', 'inhousechat', 'market', 'season'] },
   { id: 'aktiv', emoji: '🏃', label: 'aktivHverdag', blurb: 'Semester, team sign-ups, game approvals, shifts, Discord events and covers', commands: ['aktivhverdag'] },
@@ -184,6 +184,7 @@ function panelMessage(gid) {
 
 const DRAFT_MODES = { web: ['Website', '🌐'], discord: ['In Discord', '🎯'], link: ['drafter.lol', '🔗'] };
 const EXTRA = {
+  control: () => new ButtonBuilder().setCustomId('cc:open').setLabel('Staff Control Centre').setEmoji('🎛️').setStyle(ButtonStyle.Success),
   season: () => new ButtonBuilder().setCustomId('bd:season').setLabel('End Season').setEmoji('🏁').setStyle(ButtonStyle.Danger),
   market: () => new ButtonBuilder().setCustomId('bd:market').setLabel('Post the Studiepoeng Market').setEmoji('🛒').setStyle(ButtonStyle.Secondary),
   general: () => new ButtonBuilder().setCustomId('bd:general').setLabel('Set General Channel').setEmoji('💬').setStyle(ButtonStyle.Secondary),
@@ -636,6 +637,7 @@ async function onButton(i) {
   if (action === 'bountyrm') {
     const res = await require('./inhouse/shop').removeBounty(i.client, gid, i.values?.[0], i.user.id);
     if (!res) return i.update({ embeds: [new EmbedBuilder().setColor(colors.muted).setDescription('That bounty is already gone.')], components: [] });
+    try { require('./inhouse')._.audit(gid, i.user.id, 'bounty removed', { target: i.values[0], before: res.amount, after: 0 }); store.save(); } catch { /* */ }
     return i.update({ components: [], allowedMentions: { parse: [] }, embeds: [new EmbedBuilder().setColor(colors.success).setTitle('🧹 Bounty Removed')
       .setDescription(`The ⭐ **${res.amount}** bounty on <@${i.values[0]}> is gone.\n${res.refunds.length ? `Refunded: ${res.refunds.map(([u, a]) => `<@${u}> ⭐ ${a}`).join(', ')}` : 'Nothing left to refund.'}`)] });
   }
