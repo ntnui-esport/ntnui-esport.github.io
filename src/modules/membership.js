@@ -62,15 +62,24 @@ function isActive(member) {
 }
 
 let cache = null; // { at, byPhone: Map, byNo: Map }
+let loading = null; // several people verifying at once share one download
+const http = require('../util/http');
+http.configure('ntnui', { limits: [{ max: 5, ms: 1000 }] });
 async function memberList({ fresh = false } = {}) {
   if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache;
+  loading ??= downloadMembers().finally(() => { loading = null; });
+  return loading;
+}
+async function downloadMembers() {
   const byPhone = new Map();
   const byNo = new Map();
   let url = process.env.NTNUI_API_URL.trim();
+  const origin = new URL(url).origin; // the API key is only ever sent to NTNUI's own address
   for (let page = 0; url && page < 100; page++) {
-    const res = await fetch(url, { headers: { accept: 'application/json', 'API-KEY': process.env.NTNUI_API_KEY.trim() } });
-    if (res.status !== 200) throw new Error(`NTNUI answered ${res.status}${res.status === 401 || res.status === 403 ? ' (API key not accepted)' : ''}`);
-    const body = await res.json();
+    if (new URL(url, origin).origin !== origin) throw new Error('NTNUI\'s member list pointed to another website — stopped (the API key is never sent elsewhere)');
+    const res = await http.request(new URL(url, origin).toString(), { service: 'ntnui', timeoutMs: 15_000, headers: { accept: 'application/json', 'API-KEY': process.env.NTNUI_API_KEY.trim() } });
+    if (res.status !== 200) throw new Error(`NTNUI answered ${res.status || res.kind}${res.kind === 'auth' ? ' (API key not accepted)' : ''}`);
+    const body = res.body;
     const rows = Array.isArray(body) ? body : body?.results;
     if (!Array.isArray(rows)) throw new Error('NTNUI sent something that is not a member list');
     for (const m of rows) {

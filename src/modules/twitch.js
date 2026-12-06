@@ -23,29 +23,31 @@ const REFRESH_MS = 5 * 60_000;
 let token = null;
 let tokenExpires = 0;
 
+const http = require('../util/http');
+http.configure('twitch', { limits: [{ max: 700, ms: 60_000 }] }); // Twitch allows 800 per minute per app
+
 async function getToken() {
   if (token && Date.now() < tokenExpires - 60_000) return token;
-  const res = await fetch('https://id.twitch.tv/oauth2/token', {
-    method: 'POST',
+  const res = await http.request('https://id.twitch.tv/oauth2/token', {
+    service: 'twitch', method: 'POST', retries: 1,
     body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, grant_type: 'client_credentials' }),
   });
-  if (!res.ok) throw new Error(`Twitch token request failed (${res.status}) — check TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET`);
-  const json = await res.json();
-  token = json.access_token;
-  tokenExpires = Date.now() + json.expires_in * 1000;
+  if (!res.ok || !res.body?.access_token) throw new Error(`Twitch token request failed (${res.status || res.kind})${res.kind === 'auth' || res.kind === 'bad_request' ? ' — check TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET' : ''}`);
+  token = res.body.access_token;
+  tokenExpires = Date.now() + (Number(res.body.expires_in) || 3600) * 1000;
   return token;
 }
 
 async function helix(endpoint, params, retry = true) {
   const url = new URL(`https://api.twitch.tv/helix/${endpoint}`);
   for (const [k, v] of params) url.searchParams.append(k, v);
-  const res = await fetch(url, { headers: { 'Client-Id': CLIENT_ID, Authorization: `Bearer ${await getToken()}` } });
+  const res = await http.request(url.toString(), { service: 'twitch', dedupe: false, retries: 1, headers: { 'Client-Id': CLIENT_ID, Authorization: `Bearer ${await getToken()}` } });
   if (res.status === 401 && retry) {
     token = null;
     return helix(endpoint, params, false);
   }
-  if (!res.ok) throw new Error(`Twitch API ${endpoint} → ${res.status}`);
-  return (await res.json()).data;
+  if (!res.ok) throw new Error(`Twitch API ${endpoint} → ${res.status || res.kind}`);
+  return res.body?.data ?? [];
 }
 
 const configured = () => Boolean(CLIENT_ID && CLIENT_SECRET);
