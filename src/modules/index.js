@@ -20,4 +20,5 @@ module.exports = [
   require('./feedback'),
   require('./board'),
   require('./membership'),
+  require('./backups'),
 ];
