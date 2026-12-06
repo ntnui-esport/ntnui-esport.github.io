@@ -7,7 +7,6 @@
 //     assets/emojis and they're used automatically (the normal emoji sync uploads them).
 // If anything can't be fetched, the lobby simply shows the rank text without an emblem.
 
-const I = () => require('./index')._;
 const { LOL_TIERS, VAL_TIERS } = require('./games');
 
 const emojis = new Map(); // 'lol:gold' → '<:rk_lol_gold:123>'
