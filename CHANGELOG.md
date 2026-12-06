@@ -3,6 +3,40 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.3.0 · Bot 2.0, phase 3: staff tools and user experience (December 2026)
+
+Needs `npm run deploy` (new `/studiepoeng history`). No `npm install` needed.
+
+### 🎛️ Staff Control Centre (board panel → 🎮 Inhouse General Settings → Staff Control Centre)
+- **Overview:** health at a glance (data file and last save, backups, Riot/Overwatch/Twitch/NTNUI connections,
+  background jobs, errors in the last 24 hours, uptime) and what's happening right now (live matches, queues, ready checks).
+- **Live matches:** teams with ratings and fills, **why these teams** (how many splits were compared, the rating gap,
+  fills, duo rules, later subs/swaps), and Blue won / Red won / Cancel behind a second click.
+- **Fix a result:** pick any finished match from the last 30 days → "the other team actually won" or "doesn't count".
+  Staff type a reason, confirm, and the bot puts everything right exactly: wins/losses, streaks, recent games, hidden
+  rating, bets, bounties, predictions (and for "doesn't count" also the +20 and MVP bonus, with bets refunded). The
+  leaderboard and the match-history post are updated. Matches from before a season end or leaderboard reset are locked.
+- **Player lookup:** registrations, ranks, rating adjustments, stats, Studiepoeng balance, the last 10 Studiepoeng
+  changes, bans and cooldowns, and what staff changed for them.
+- **Audit history:** every staff action (results, corrections, cancels, bans, rating and Studiepoeng changes,
+  registrations deleted, subs/swaps/rebalances, leaderboard resets, season end/undo, bounty removals, backup restores)
+  with who, when, why and before → after. The newest 1000 are kept, in the data file and its backups.
+- **Health details:** each outside service, each background job's timing, and the latest errors.
+
+### For players
+- `/studiepoeng history`: the last 25 Studiepoeng changes with what they were for (match numbers included).
+  Staff can look at someone else's.
+- The draft website no longer shows **which player is on which champion** until role selection, as intended.
+- A corrected match says so on its match-history post.
+
+### Under the hood
+- Shared look for new screens (`src/util/ui.js`, rules in docs/ARCHITECTURE.md → "How messages look").
+- Every match now stores its matchmaking details, and the settlement snapshot also keeps each bettor's best win.
+- Errors from commands, buttons, the scheduler and crashes go through one place and are counted for the health check.
+- New tests: result correction must give exactly the same stats, rating and Studiepoeng as if the right team had won
+  from the start; "doesn't count" must put everything back; later games stay intact; old seasons are locked; the
+  Control Centre renders, refuses non-staff and records the audit entry; draft names stay hidden until roles.
+
 ## 1.2.0 · Bot 2.0, phase 2: architecture (December 2026)
 
 No `npm install` and no `npm run deploy` needed. Nothing changes for players or staff: this release is about
