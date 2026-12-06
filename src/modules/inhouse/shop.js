@@ -148,12 +148,12 @@ async function shoutoutCard(client, gid, so) {
 
 // ── Paying ─────────────────────────────────────────────────
 /** Charge the player. Returns false (and tells them) if they can't afford it. */
-async function charge(i, amount) {
+async function charge(i, amount, why = 'market purchase', ref = 'market') {
   const { balanceOf, addSP, sp } = I();
   const bal = balanceOf(i.guildId, i.user.id);
   if (bal === null) { await fail(i, 'Register for any inhouse first — you get 500 Studiepoeng to start with!'); return false; }
   if (bal < amount) { await fail(i, `That costs ${sp(amount)} — you have ${sp(bal)}. Play some inhouses to earn more! 🎮`); return false; }
-  addSP(i.guildId, i.user.id, -amount);
+  addSP(i.guildId, i.user.id, -amount, why, ref);
   return true;
 }
 function bought(i, text) {
@@ -212,7 +212,7 @@ async function onButton(i) {
     }
     if (arg === 'hype') {
       if (me().hype) return fail(i, 'You already have a hype horn ready — join a queue to use it! 📣');
-      if (!(await charge(i, P.hype))) return;
+      if (!(await charge(i, P.hype, 'market: hype', 'market:hype'))) return;
       me().hype = true;
       bought(i, 'bought a 📣 Hype Horn');
       return ok(i, 'Your next queue join gets a loud entrance! 📣', '📣 Hype Horn Ready');
@@ -238,7 +238,7 @@ async function onButton(i) {
     const guild = i.guild;
     const member = await guild.members.fetch(i.user.id).catch(() => null);
     if (!member) return fail(i, 'I couldn\'t find you in the server.');
-    if (!(await charge(i, P.color))) return;
+    if (!(await charge(i, P.color, 'market: color', 'market:color'))) return;
     const s = me();
     try {
       // One shared role per color, kept just under the bot's own role so the color shows
@@ -251,7 +251,7 @@ async function onButton(i) {
       Object.assign(s, { colorRoleId: role.id, colorName: choice[0] });
       (ih(gid).shopRoles ??= []).includes(role.id) || ih(gid).shopRoles.push(role.id);
     } catch (err) {
-      addSP(gid, i.user.id, P.color); // refund
+      addSP(gid, i.user.id, P.color, 'refund: name colour failed', 'market:color'); // refund
       store.save();
       console.error('[shop] color role', err);
       return fail(i, 'I couldn\'t give you the color (my role may be too low in the server settings). You got your Studiepoeng back.');
@@ -263,7 +263,7 @@ async function onButton(i) {
   if (action === 'flair') {
     const f = i.values?.[0];
     if (!FLAIRS.includes(f)) return fail(i, 'Pick an emoji from the list.');
-    if (!(await charge(i, P.flair))) return;
+    if (!(await charge(i, P.flair, 'market: flair', 'market:flair'))) return;
     me().flair = f;
     bought(i, `got the ${f} queue flair`);
     I().refreshPanel && Object.keys(I().GAMES).forEach((g) => I().refreshPanel(i.client, gid, g).catch(() => {}));
@@ -291,7 +291,7 @@ async function onButton(i) {
       const s = playerOf(gid, arg)?.shop;
       if (!s?.title) return fail(i, 'That title is already gone.');
       const old = s.title; delete s.title;
-      addSP(gid, arg, P.title); // refund — the board removed it
+      addSP(gid, arg, P.title, 'refund: title removed by the board', 'market:title'); // refund — the board removed it
       store.save();
       I().log(i.client, gid, `🏷️ <@${i.user.id}> removed <@${arg}>'s title *${old}* (refunded)`);
       return i.update({ components: [] }).catch(() => ok(i, 'Title removed and refunded.'));
@@ -300,7 +300,7 @@ async function onButton(i) {
     if (!so) return fail(i, 'That shoutout was already handled.');
     delete d.shoutouts[arg];
     if (action === 'decline') {
-      addSP(gid, so.userId, P.shoutout);
+      addSP(gid, so.userId, P.shoutout, 'refund: shoutout declined', 'market:shoutout');
       store.save();
       await i.update({ embeds: [new EmbedBuilder().setColor(colors.muted).setTitle('🎤 Shoutout Declined').setDescription(`From <@${so.userId}> — refunded.\n> ${so.text}`)], components: [], allowedMentions: { parse: [] } }).catch(() => {});
       const u = await i.client.users.fetch(so.userId).catch(() => null);
@@ -335,7 +335,7 @@ async function onModal(i) {
   if (action === 'title') {
     const text = i.fields.getTextInputValue('text').trim().replace(/[*_`~|<>@#]/g, '');
     if (text.length < 2) return fail(i, 'That title is too short.');
-    if (!(await charge(i, P.title))) return;
+    if (!(await charge(i, P.title, 'market: title', 'market:title'))) return;
     myShop(gid, i.user.id).title = text;
     bought(i, `is now known as *${text}*`);
     // The board sees every new title with a one-click remove (refunds the player)
@@ -349,7 +349,7 @@ async function onModal(i) {
     const text = i.fields.getTextInputValue('text').trim();
     const logCh = ih(gid).logChannelId && await i.client.channels.fetch(ih(gid).logChannelId).catch(() => null);
     if (!logCh) return fail(i, 'Shoutouts aren\'t set up yet (the board needs a staff log channel).');
-    if (!(await charge(i, P.shoutout))) return;
+    if (!(await charge(i, P.shoutout, 'market: shoutout', 'market:shoutout'))) return;
     const d = shopData(gid);
     const id = String(Date.now());
     (d.shoutouts ??= {})[id] = { userId: i.user.id, text, name: i.member?.displayName ?? i.user.username, avatar: i.user.displayAvatarURL?.({ extension: 'png', size: 128 }) ?? null };
@@ -368,7 +368,7 @@ async function onModal(i) {
     if (balanceOf(gid, target) === null) return fail(i, 'That player isn\'t registered any more.');
     if (arg === 'bounty') {
       if (amount < P.bountyMin) return fail(i, `The smallest bounty is ${sp(P.bountyMin)}.`);
-      if (!(await charge(i, amount))) return;
+      if (!(await charge(i, amount, `bounty on <@${target}>`, `bounty:${target}`))) return;
       const pb = ((ih(gid).placedBounties ??= {})[target] ??= { amount: 0, by: [], from: {} });
       pb.amount += amount;
       if (!pb.by.includes(i.user.id)) pb.by.push(i.user.id);
@@ -381,8 +381,8 @@ async function onModal(i) {
     if (arg === 'gift') {
       const left = P.giftPerDay - giftedToday(gid, i.user.id);
       if (amount > left) return fail(i, left > 0 ? `You can gift ${sp(left)} more today.` : 'You\'ve reached today\'s gift limit — try again tomorrow. 🎁');
-      if (!(await charge(i, amount))) return;
-      addSP(gid, target, amount);
+      if (!(await charge(i, amount, `gift to <@${target}>`, 'market:gift'))) return;
+      addSP(gid, target, amount, `gift from <@${i.user.id}>`, 'market:gift');
       const s = myShop(gid, i.user.id);
       s.gifts = { day: new Date().toDateString(), amount: giftedToday(gid, i.user.id) + amount };
       store.save();
@@ -412,7 +412,7 @@ async function removeBounty(client, gid, target, byUserId) {
   const refunds = [];
   for (const [u, amt] of Object.entries(from)) {
     const back = Math.floor(amt * scale);
-    if (back > 0) { addSP(gid, u, back); refunds.push([u, back]); }
+    if (back > 0) { addSP(gid, u, back, `refund: bounty on <@${target}> removed`, `bounty:${target}`); refunds.push([u, back]); }
   }
   delete ih(gid).placedBounties[target];
   store.save();
