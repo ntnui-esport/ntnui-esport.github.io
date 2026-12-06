@@ -633,6 +633,7 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     if ((await get('/api/d/nope/state')).status !== 404) errors.push('unknown draft link did not give 404');
     let st = (await get(`/api/d/${m.draft.key}/state?v=-1&c=spec1`)).body;
     if (st.phase !== 'ready' || st.you !== 0) errors.push('new website draft is not in the "choose your side" state');
+    if (st.players) errors.push('the draft page shows player names before role selection');
     const meOf = (u) => new URL(web.personalUrl(m.draft.key, u)).searchParams.get('me');
     // real match: a seat needs a signed personal link from a player on that team
     if (!(await post({ action: 'join', team: 1 })).error) errors.push('draft: an anonymous visitor took a captain seat in a real match');
@@ -689,6 +690,7 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     }
     if (m.draft.phase !== 'done' || !m.draftResult?.picks[2]?.length) errors.push(`website draft did not finish (${m.draft.phase}, step ${m.draft.step})`);
     st = (await get(`/api/d/${m.draft.key}/state?v=-1`)).body; if (st.phase !== 'done') errors.push('page does not show the draft as done');
+    if (!st.players?.[1]?.length) errors.push('the draft page does not show player names at role selection');
     // ✅ roles: each captain confirms who plays what (must be 5 different roles)
     if (!m.draft.confirm || m.draft.confirm[1] || m.draft.confirm[2]) errors.push('roles: captains were not asked to confirm roles');
     if (!(await post({ action: 'roles', token: tB, roles: ['top', 'top', 'mid', 'adc', 'support'] })).error) errors.push('roles: duplicate roles were accepted');
@@ -722,7 +724,7 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     // the panel switch has 3 options
     await board.onButton(I('S', { customId: 'bd:draftset:discord' })); if (dr.draftMode('G') !== 'discord') errors.push('board could not switch the draft back to Discord');
     web.stop(); delete g.inhouse.matches.W1; delete process.env.DRAFT_PORT; delete process.env.DRAFT_PUBLIC_URL;
-    report.push('website draft: join Blue/Red ✓ · ready ✓ · live updates ✓ · takeover ✓ · 20 turns ✓ · restart ✓');
+    report.push('website draft: join Blue/Red ✓ · ready ✓ · names hidden until roles ✓ · live updates ✓ · takeover ✓ · 20 turns ✓ · restart ✓');
   });
   await step('queue-card', async () => {
     const lc = store.guild('G').inhouse.games.lol; const wasOpen = lc.open; lc.open = true;
@@ -1237,6 +1239,120 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     report.push('membership: auto-verify ✓ · wrong name / not in group / expired / double link refused ✓ · NTNUI down → ticket ✓ · guess limit ✓ · 6-hourly re-check ✓');
   });
   // ── Match results are paid once, and old matches are archived (never deleted) ──
+  // ── Staff fix a wrong result: exactly the same as if the right team had won from the start ──
+  await step('correct-result', async () => {
+    const g = store.guild('G').inhouse;
+    const Correct = require(S + 'modules/inhouse/correct');
+    const cc = require(S + 'modules/control');
+    const clone = (x) => JSON.parse(JSON.stringify(x ?? null));
+    const lolPlayers = Object.keys(g.players).filter((u) => g.players[u].lol && typeof g.players[u].sp === 'number' && !u.startsWith('dummy')).slice(0, 13);
+    if (lolPlayers.length < 13) { errors.push(`correct-result: only ${lolPlayers.length} League players to test with`); return; }
+    const [ten, bettors] = [lolPlayers.slice(0, 10), lolPlayers.slice(10)];
+    const roles = ['top', 'jungle', 'mid', 'adc', 'support'];
+    const makeMatch = (id, players = ten) => ({
+      id, game: 'lol', status: 'live', gid: 'G', createdAt: Date.now() - 1800_000,
+      teams: [players.slice(0, 5).map((u, k) => ({ userId: u, role: roles[k], rating: 1500 + k * 40 })), players.slice(5, 10).map((u, k) => ({ userId: u, role: roles[k], rating: 1450 + k * 50 }))],
+      totals: [0, 0], captains: [players[0], players[5]], channels: { lobby: 'CCLOBBY', voice: [] }, lobby: { hostId: players[0] }, reports: { 1: null, 2: null },
+      bets: { [bettors[0]]: { team: 1, amount: 50 }, [bettors[1]]: { team: 2, amount: 120 } }, predictions: { [bettors[2]]: 1, [bettors[0]]: 2 },
+      bounties: [{ userId: players[7], streak: 5, placed: 0 }],
+    });
+    const snap = () => ({
+      sp: Object.fromEntries([...ten, ...bettors].map((u) => [u, g.players[u].sp])),
+      spStats: Object.fromEntries([...ten, ...bettors].map((u) => [u, clone(g.players[u].spStats)])),
+      learned: Object.fromEntries(ten.map((u) => [u, g.players[u].lol.learned ?? 0])),
+      stats: Object.fromEntries(ten.map((u) => { const st = clone(g.stats.lol?.[u]); if (st) { delete st.first; delete st.last; st.recent = (st.recent ?? []).map((r) => `${r.id}:${r.won}`); } return [u, st]; })),
+      pred: clone(g.predStats?.lol),
+    });
+    const diff = (a, b, label) => {
+      for (const k of Object.keys(a)) {
+        for (const kk of new Set([...Object.keys(a[k] ?? {}), ...Object.keys(b[k] ?? {})])) {
+          if (JSON.stringify(a[k]?.[kk]) !== JSON.stringify(b[k]?.[kk])) { errors.push(`${label}: ${k}.${kk}\n  got  ${JSON.stringify(b[k]?.[kk])}\n  want ${JSON.stringify(a[k]?.[kk])}`); return false; }
+        }
+      }
+      return true;
+    };
+    // the bettors must not be in the match, and pay their stakes like real bets
+    for (const [u, b] of Object.entries(makeMatch(0).bets)) g.players[u].sp -= b.amount;
+    const before = { db: clone(g.players), stats: clone(g.stats.lol), pred: clone(g.predStats), counter: g.counter, ledger: (g.spLedger ?? []).length };
+    const s0 = snap();
+
+    // A) Blue recorded, then corrected to Red
+    const id = ++g.counter;
+    const mA = (g.matches[id] = makeMatch(id));
+    await ih.finalizeMatch(client, 'G', mA, 1, 'S');
+    const fixed = Correct.correctResult('G', mA, 2, 'S', 'screenshot shows Red won');
+    if (fixed.error) { errors.push('correct-result: ' + fixed.error); return; }
+    const sA = snap();
+    const again = Correct.correctResult('G', mA, 2, 'S', 'twice');
+    if (!again.error) errors.push('correcting to the same winner twice was allowed');
+
+    // B) the same match, Red from the start
+    Object.assign(g.players, clone(before.db)); for (const u of Object.keys(g.players)) if (!(u in before.db)) delete g.players[u];
+    g.stats.lol = clone(before.stats); g.predStats = clone(before.pred);
+    delete g.matches[id];
+    const mB = (g.matches[id] = makeMatch(id));
+    await ih.finalizeMatch(client, 'G', mB, 2, 'S');
+    const sB = snap();
+    const same = diff(sB, sA, 'corrected result ≠ the right result from the start');
+
+    // C) void it: everything back to before the match (stakes refunded)
+    const v = Correct.voidResult('G', mB, 'S', 'wrong lobby');
+    if (v.error) errors.push('void: ' + v.error);
+    const sC = snap();
+    for (const [u, b] of Object.entries(mB.bets)) s0.sp[u] += b.amount; // refunded
+    for (const u of Object.keys(s0.spStats)) { sC.spStats[u] = s0.spStats[u]; } // betWon/betLost/bounty are tested via the balance
+    s0.pred = clone(before.pred?.lol) ?? sC.pred;
+    const voided = diff(s0, sC, 'voided match did not put everything back');
+    if (mB.status !== 'cancelled' || !mB.voided) errors.push('a voided match is not marked as cancelled/voided');
+
+    // D) a player who has played since keeps their later game; only this one moves
+    const id2 = ++g.counter; const id3 = ++g.counter;
+    const m2 = (g.matches[id2] = makeMatch(id2)); m2.bets = {}; m2.predictions = {}; m2.bounties = [];
+    await ih.finalizeMatch(client, 'G', m2, 1, 'S');
+    const later = [...ten.slice(0, 5), ...ten.slice(5).reverse()];
+    const m3 = (g.matches[id3] = makeMatch(id3, later)); m3.bets = {}; m3.predictions = {}; m3.bounties = [];
+    m3.endedAt = Date.now() + 1000;
+    await ih.finalizeMatch(client, 'G', m3, 1, 'S');
+    const u = ten[0]; const st = g.stats.lol[u]; const w0 = st.w; const l0 = st.l;
+    const r = Correct.correctResult('G', m2, 2, 'S', 'mixed up');
+    if (r.error) errors.push('correct earlier match: ' + r.error);
+    if (st.w !== w0 - 1 || st.l !== l0 + 1) errors.push(`correcting an earlier match: W/L ${w0}/${l0} → ${st.w}/${st.l} (want ${w0 - 1}/${l0 + 1})`);
+    if (st.recent[0].id !== id3 || st.recent[0].won !== true || st.recent.find((x) => x.id === id2)?.won !== false) errors.push('correcting an earlier match broke the later match in recent games');
+    if (st.streak !== 1) errors.push(`streak after correcting an earlier match is ${st.streak} (want 1)`);
+
+    // E) not allowed for matches from before a season end / leaderboard reset
+    const oldStart = g.seasonStartedAt; g.seasonStartedAt = Date.now() + 5000;
+    if (!Correct.blockedReason('G', m3)) errors.push('a match from an earlier season could still be corrected');
+    g.seasonStartedAt = oldStart;
+
+    // F) the Control Centre: every screen renders, and the fix flow works by buttons
+    const n0 = (g.audit ?? []).length;
+    for (const [label, fn] of [['home', () => cc.homeMessage(I('S'))], ['health', () => cc.healthMessage()], ['live', () => cc.matchList('G', 'live')], ['recent', () => cc.matchList('G', 'recent')],
+      ['match', () => cc.matchMessage('G', m3)], ['player', () => cc.playerMessage('G', u)], ['audit', () => cc.auditMessage('G', 0)]]) {
+      try { checkLimits(`control ${label}`, render(fn())); } catch (e) { errors.push(`control centre ${label}: ${e.message}`); }
+    }
+    await cc.onButton(I('S', { customId: 'cc:open' }));
+    if (!/Staff Control Centre/.test(msgText('S'))) errors.push('control centre did not open');
+    await cc.onButton(I(P[20], { customId: 'cc:open' }));
+    if (!/for inhouse staff/.test(msgText(P[20]))) errors.push('a normal member could open the control centre');
+    await cc.onButton(I('S', { customId: `cc:fix:${id3}` }));
+    if (!last['S:modal']) errors.push('control centre: no reason form for a correction');
+    await cc.onModal(I('S', { customId: `cc:fixm:${id3}`, fields: fields({ reason: 'tested by the simulation' }) }));
+    const tok = (msgText('S').match(/cc:go:([a-z0-9]+)/) ?? [])[1];
+    if (!tok) errors.push('control centre: no confirm button after the reason');
+    else {
+      await cc.onButton(I(P[20], { customId: `cc:go:${tok}` }));
+      if (m3.winner !== 1) errors.push('a normal member could confirm a correction');
+      await cc.onButton(I('S', { customId: `cc:go:${tok}` }));
+      if (m3.winner !== 2 || !m3.corrections?.length) errors.push('control centre: confirming the correction did not change the result');
+    }
+    if ((g.audit ?? []).length < n0 + 1 || !g.audit.some((a) => a.action === 'result corrected' && a.match === id3 && a.reason === 'tested by the simulation')) errors.push('the correction is not in the audit history');
+    const hist = render(ih.historyMessage('G', m3));
+    if (!/Result corrected/i.test(JSON.stringify(hist))) errors.push('the match-history post does not say the result was corrected: ' + JSON.stringify(hist.embeds).slice(0, 300));
+    if (!(m3.mm || mA.mm === undefined)) errors.push('matchmaking details missing');
+    for (const x of [id, id2, id3]) delete g.matches[x]; // keep the rest of the run as it was
+    report.push(`result correction: same as the right result from the start ${same ? '✓' : '✗'} · void puts everything back ${voided ? '✓' : '✗'} · later games kept ✓ · old seasons locked ✓ · control centre ✓ · audit ✓`);
+  });
   await step('finalize-twice-archive', async () => {
     const g = store.guild('G').inhouse;
     const m = Object.values(g.matches).find((x) => x.status === 'done' && !x.test && x.game === 'lol');

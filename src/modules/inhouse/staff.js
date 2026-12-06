@@ -275,6 +275,7 @@ async function onStaff(i) {
       if (teamOf(inn.id) >= 0) return fail(i, `${inn} is already in this match — use \`/inhouse swap\` instead.`);
       const res = await Live.doSub(i.client, gid, m, out.id, inn.id, `by <@${i.user.id}>`);
       if (res.error) return fail(i, res.error);
+      Core.audit(gid, i.user.id, 'player subbed', { match: m.id, game: m.game, before: out.id, after: inn.id });
       if (m.subReq?.outId === out.id) await Live.closeSubRequest(i.client, gid, m);
       return ok(i, `${inn} replaced ${out} in match #${m.id} (${Results.sideName(res.t + 1)}${res.role}). Channels and teams are updated.`, '🔄 Player subbed');
     }
@@ -294,6 +295,7 @@ async function onStaff(i) {
       m.teams[ta][ia] = pb;
       m.teams[tb][ib] = pa;
       Live.recalcMatch(m);
+      Core.audit(gid, i.user.id, 'players swapped', { match: m.id, game: m.game, before: a.id, after: b.id });
       await Live.announceMatchChange(i.client, gid, m, `🔀 **Swap:** ${a} ➜ ${Results.sideName(tb + 1)} • ${b} ➜ ${Results.sideName(ta + 1)}`, [a.id, b.id]);
       return ok(i, `${a} and ${b} swapped teams in match #${m.id}.`, '🔀 Players swapped');
     }
@@ -305,6 +307,7 @@ async function onStaff(i) {
     m.teams = balance(mdef, entries, profiles, { extraCost: Profile.duoCost(gid, m.game) }).teams;
     Live.recalcMatch(m);
     const after = Math.abs(m.totals[0] - m.totals[1]);
+    Core.audit(gid, i.user.id, 'teams rebalanced', { match: m.id, game: m.game, before: `gap ${before}`, after: `gap ${after}` });
     await Live.announceMatchChange(i.client, gid, m, `⚖️ **Teams rebalanced** (rating gap ${before} ➜ ${after}).`, m.teams.flat().map((p) => p.userId));
     return ok(i, `Match #${m.id} rebalanced. Rating gap went from **${before}** to **${after}**. Players were moved to their new voice channels.`, '⚖️ Rebalanced');
   }
@@ -409,9 +412,11 @@ async function onStaff(i) {
     if (!i.deferred) await i.deferReply({ flags: MessageFlags.Ephemeral });
     if (sub === 'result') {
       await Results.finalizeMatch(i.client, gid, m, i.options.getInteger('winner', true), i.user.id);
+      Core.audit(gid, i.user.id, 'result set', { match: m.id, game: m.game, after: `${Results.sideName(m.winner)} won` });
       return ok(i, `Match #${m.id} recorded — ${Results.sideName(m.winner)} wins.`);
     }
     await Results.cancelMatch(i.client, gid, m, i.user.id);
+    Core.audit(gid, i.user.id, 'match cancelled', { match: m.id, game: m.game });
     return ok(i, `Match #${m.id} cancelled. No stats recorded.`);
   }
 
@@ -422,6 +427,7 @@ async function onStaff(i) {
     const oldAdjust = prof.adjust ?? 0;
     prof.adjust = i.options.getInteger('points', true);
     store.save();
+    Core.audit(gid, i.user.id, 'rating adjusted', { target: user.id, game, before: oldAdjust, after: prof.adjust });
     Core.log(i.client, gid, `🛠️ <@${i.user.id}> set <@${user.id}>'s ${Core.gTag(game)} rating adjustment ${oldAdjust} ➜ **${prof.adjust > 0 ? '+' : ''}${prof.adjust}**`);
     return ok(i, `${user}'s ${def.name} balance rating adjustment is now **${prof.adjust > 0 ? '+' : ''}${prof.adjust}** (100 ≈ one division).`, '⚖️ Rating adjusted');
   }
@@ -433,6 +439,7 @@ async function onStaff(i) {
     const roleId = Core.gameCfg(gid, game).pingRoleId;
     if (roleId) await (await i.guild.members.fetch(user.id).catch(() => null))?.roles.remove(roleId).catch(() => {});
     store.save();
+    Core.audit(gid, i.user.id, 'registration deleted', { target: user.id, game });
     Core.log(i.client, gid, `🛠️ <@${i.user.id}> deleted <@${user.id}>'s ${Core.gTag(game)} registration`);
     await Panel.refreshPanel(i.client, gid, game);
     return ok(i, `${user}'s ${def.name} registration was deleted.`);
@@ -444,6 +451,7 @@ async function onStaff(i) {
     p.banned = sub === 'ban';
     p.banReason = sub === 'ban' ? i.options.getString('reason') ?? null : null;
     if (sub === 'unban') { p.cooldownUntil = null; p.missed = []; } // unban also lifts a no-show cooldown
+    Core.audit(gid, i.user.id, sub === 'ban' ? 'banned' : 'unbanned', { target: user.id, reason: p.banReason ?? undefined });
     Core.log(i.client, gid, `🛠️ <@${i.user.id}> ${sub === 'ban' ? '⛔ banned' : '✅ unbanned'} <@${user.id}>${p.banReason ? ` — ${p.banReason}` : ''}`);
     if (p.banned) {
       const pend = Core.pendingOf(gid, user.id);
@@ -508,6 +516,7 @@ async function onStaff(i) {
     (data.statResets ??= []).push({ game, name: seasonName, at: Date.now(), by: i.user.id, stats: JSON.parse(JSON.stringify(data.stats[game] ?? {})) });
     data.stats[game] = {};
     store.save();
+    Core.audit(gid, i.user.id, 'leaderboard reset', { game, after: seasonName });
     Core.log(i.client, gid, `🛠️ <@${i.user.id}> **reset** the ${Core.gTag(game)} leaderboard`);
     await Leaderboard.refreshLeaderboard(i.client, gid, game);
     return ok(i, `${def.name} leaderboard has been reset${hof ? ' — the **Hall of Fame** was posted in the leaderboard channel' : ''}. New season, new glory! 🏆`);

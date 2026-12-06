@@ -21,4 +21,5 @@ module.exports = [
   require('./board'),
   require('./membership'),
   require('./backups'),
+  require('./control'),
 ];

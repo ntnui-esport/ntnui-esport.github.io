@@ -127,6 +127,14 @@ async function adminLog(client, gid, what) {
     : { embeds: [what.setTimestamp()], allowedMentions: { parse: [] }, keepEmbeds: true };
   await ch.send(payload).catch(() => {});
 }
+// 📜 Staff audit history: who did what, when, why, and the value before/after. Shown in the Staff Control Centre.
+// Kept in the data file (newest 1000), so it survives restarts and is in every backup.
+const AUDIT_MAX = 1000;
+function audit(gid, by, action, details = {}) {
+  const A = (ih(gid).audit ??= []);
+  A.push({ t: Date.now(), by: by ?? null, action, ...details });
+  if (A.length > AUDIT_MAX) A.splice(0, A.length - AUDIT_MAX);
+}
 const log = (client, gid, what) => { adminLog(client, gid, what).catch(() => {}); };
 const gTag = (game) => `${GAMES[game].logo} ${GAMES[game].short}`;
 const roleTxt = (game, role) => (!role ? '' : role === 'fill' ? ` as ${GAMES[game].fill?.label ?? 'Fill'}` : ` as ${roleLabel(game, role)}`);
@@ -182,5 +190,5 @@ async function askConfirm(i, title, text, run) {
 }
 
 Object.assign(module.exports, {
-  QUEUE_SIZE, CLIENT, setClient, deleteLater, runCleanup, DUMMY_PREFIX, dummyId, isDummy, locks, serial, readyTimers, ih, gameCfg, queueOf, statsOf, profileOf, mapsOf, isStaff, liveMatchOf, queuedGameOf, pendingOf, pendingFor, liveFor, archiveRecord, allMatches, roleDef, roleLabel, LOG_COLORS, logColor, adminLog, log, gTag, roleTxt, postBackup, wantsDm, confirmations, askConfirm,
+  QUEUE_SIZE, CLIENT, setClient, deleteLater, runCleanup, DUMMY_PREFIX, dummyId, isDummy, locks, serial, readyTimers, ih, gameCfg, queueOf, statsOf, profileOf, mapsOf, isStaff, liveMatchOf, queuedGameOf, pendingOf, pendingFor, liveFor, archiveRecord, allMatches, roleDef, roleLabel, LOG_COLORS, logColor, adminLog, log, AUDIT_MAX, audit, gTag, roleTxt, postBackup, wantsDm, confirmations, askConfirm,
 });

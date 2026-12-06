@@ -24,15 +24,25 @@ async function createMatch(client, gid, game, entries, readyMsgId, opts = {}) {
   const profiles = Object.fromEntries(entries.map((e) => [e.userId, Core.profileOf(gid, e.userId, game)]));
   const duo = Duo.duoRules(gid, game, entries);
   const variety = Profile.duoCost(gid, game);
-  let teams; let totals;
+  let teams; let totals; let mm;
   if (opts.fixedTeams) { // runback: same teams
     teams = opts.fixedTeams.map((t) => t.map((p) => ({ ...p, rating: rating(game, profiles[p.userId], p.role ?? undefined) || p.rating })));
     totals = teams.map((t) => t.reduce((sum, p) => sum + p.rating, 0));
+    mm = { how: 'runback' };
   } else {
-    ({ teams, totals } = balance(def, entries, profiles, { extraCost: (A, B) => (variety ? variety(A, B) : 0) + duo.cost(A, B) }));
-    if (duo.active.length && duo.cost(teams[0])) Core.log(client, gid, `👯 Couldn't follow every duo rule in this match (probably both on the same role) — balanced as well as possible.`);
+    let res;
+    ({ teams, totals, ...res } = balance(def, entries, profiles, { extraCost: (A, B) => (variety ? variety(A, B) : 0) + duo.cost(A, B) }));
+    const duoBroken = !!(duo.active.length && duo.cost(teams[0]));
+    if (duoBroken) Core.log(client, gid, `👯 Couldn't follow every duo rule in this match (probably both on the same role) — balanced as well as possible.`);
+    mm = { how: 'balanced', considered: res.considered, fair: res.fair, duos: duo.active.length, duoBroken, variety: !!variety };
   }
   if (!opts.fixedTeams && Live.splitRealPlayers(teams)) totals = teams.map((t) => t.reduce((sum, p) => sum + p.rating, 0));
+  // 🧮 Why these teams — kept on the match so staff can see it in the Control Centre
+  Object.assign(mm, {
+    totals: totals.slice(), gap: Math.abs(totals[0] - totals[1]),
+    filled: teams.flat().filter((p) => p.filled).map((p) => ({ u: p.userId, role: p.role })),
+    queuedAt: Object.fromEntries(entries.map((e) => [e.userId, e.role ?? null])),
+  });
   const id = ++data.counter;
   const capPlan = require('./captains').plan(gid, game, teams); // preferences → volunteers → least recent captain
   const captains = capPlan.captains;
@@ -52,6 +62,7 @@ async function createMatch(client, gid, game, entries, readyMsgId, opts = {}) {
     duos: duo.active.length ? duo.active : undefined, // 👯 a duo lasts one match: it's used up here
     bounties: Economy.bountiesFor(gid, game, entries),
     runbackOf: opts.runbackOf,
+    mm,
     test: entries.some((e) => Core.isDummy(e.userId)) || undefined,
     gid,
     captainPick: capPlan.settled.every(Boolean) ? undefined

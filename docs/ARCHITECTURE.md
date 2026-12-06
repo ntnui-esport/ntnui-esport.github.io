@@ -38,7 +38,8 @@ module.exports = {
 | File | Use it for |
 |---|---|
 | `http.js` | **Every** request to another website: `request`, `getJson`, `getBuffer`. Timeouts, per-service rate limits, retries, Retry-After, de-duplication, health. Never call `fetch` directly. |
-| `safe.js` | `job(label, fn)` and `background(label, promise)`: log errors the same way everywhere, quietly for expected Discord errors. |
+| `safe.js` | `job(label, fn)` and `background(label, promise)`: log errors the same way everywhere, quietly for expected Discord errors. Also keeps the last 50 errors and each module's tick timing for the health check. |
+| `ui.js` | The shared look: `card()`, `buttons()`, colours (`tone`), `ts`, `signed`, `num`, `bar`, `fit`, `dot`. Use it for every new screen (see "How messages look"). |
 | `embeds.js` | `ok` / `fail` / `respond` replies in the house style. |
 | `brand.js` | Logo, banners, title casing. |
 | `defer.js` | Shows "thinking…" if a command takes more than 2 s. |
@@ -64,6 +65,7 @@ The biggest feature. `index.js` is only the entry point (start-up, routing, publ
 | `lobby.js` | Lobby cards, #ongoing-matches, spectating, Discord map veto, bounty cards. |
 | `live.js` | Subs, swaps, rebalancing during a match. |
 | `results.js` | Winner vote, **finalising** (stats, rating, rewards — exactly once), MVP, cancel, history post. |
+| `correct.js` | Fixing a finished match: the other team won (`correctResult`) or it doesn't count (`voidResult`). Exact, in one go, written to the audit history. |
 | `draft.js` / `draftweb.js` / `draft-page.html` | League draft (logic / web server / page). |
 | `mapveto.js` / `veto-page.html` | Valorant map veto. |
 | `economy.js` | Studiepoeng wallets and **ledger**, bounties, predictions. |
@@ -83,6 +85,9 @@ The biggest feature. `index.js` is only the entry point (start-up, routing, publ
 loads), files may refer to each other freely. Rule: don't *use* another inhouse file's exports at the top level of a
 file (only inside functions). `core.js` and `options.js` are the exceptions: they depend on nothing, so anyone can.
 
+Outside `inhouse/`, `src/modules/control.js` is the **Staff Control Centre** (prefix `cc`, opened from the board panel):
+health, live matches with the matchmaking explanation, result correction, player lookup and the audit history.
+
 Other modules use the inhouse API through `require('./inhouse')` (public) or `require('./inhouse')._` (internals
 shared with shop, season, board, draft).
 
@@ -91,7 +96,7 @@ shared with shop, season, board, draft).
 ```
 { meta: { schemaVersion, createdAt, savedAt },
   guilds: { <server id>: {
-      inhouse: { players, stats, queues, ready, matches, matchArchive, counter, spLedger, seasonStats, seasons, statResets, … },
+      inhouse: { players, stats, queues, ready, matches, matchArchive, counter, spLedger, audit, seasonStats, seasons, statResets, … },
       tickets, twitch, events, volleyball, aktiv, membership, board, … } } }
 ```
 
@@ -100,8 +105,22 @@ shared with shop, season, board, draft).
   then `store.save()`), so a crash can't leave it half done, and must check a status first so running it twice does
   nothing. See `finalizeMatch` in `results.js`.
 - Every Studiepoeng change goes through `Economy.addSP(gid, uid, n, why, ref)` so it lands in the ledger.
+- Every staff action that changes someone's data calls `Core.audit(gid, by, action, { target, match, game, before, after, reason })`.
+- A finished match keeps `m.settlement` (each player's stats, hidden rating and best bet win from just before the
+  result) and `m.mm` (why these teams: splits looked at, rating gap, fills, duo rules). `correct.js` relies on both.
 - Never delete history. Old matches move to `matchArchive`; season resets keep `seasonStats` / `statResets`.
 - Changing the layout? Add a step to `MIGRATIONS` in `store.js` (never edit old steps). It runs once, after a backup.
+
+## How messages look
+
+- One embed per screen, built with `ui.card({ title, kind, lines, fields, note })`. Title: emoji + short name in Title Case.
+- The answer comes first in the description, details after it, small print last on a `-# ` line (`note`).
+- Colour by meaning (`ui.tone`): `info` purple, `good` green, `warn` yellow, `bad` red, `quiet` grey, `money` gold
+  (Studiepoeng), `blue` / `red` for teams.
+- Buttons: the main action Primary, dangerous ones Danger and **always** behind a second click, "Back" Secondary.
+  Anything that changes results or Studiepoeng also asks for a reason.
+- Times are Discord timestamps (`ui.ts`) so everyone sees their own time zone. Staff screens are ephemeral.
+- Older screens use the same colours through `config.colors` and `util/embeds.js`; move them to `ui.card` when you touch them.
 
 ## Decisions
 
@@ -113,6 +132,8 @@ shared with shop, season, board, draft).
 | Personal signed links for captains | Server-side proof of who someone is without accounts or logins. |
 | Admin commands in the board panel, not the / menu | The / menu stays short for members; the panel builds itself from the command definitions. |
 | Split inhouse by feature, not by layer | Easier to find "everything about ready checks" than "all the presentation code". |
+| Correct results by restoring the snapshot only for players whose last game it was | Exact for them; for players who have played since, only this match's part moves, so their later games are never rewritten. |
+| Lock results from before a season end or leaderboard reset | Those stats were archived at the reset; changing them later would make the archive and the live board disagree. |
 
 ## Working on the bot
 
