@@ -1255,6 +1255,20 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     if (ih.playerHistory('G', u, 'lol').length !== hist0) errors.push('an archived match disappeared from the player\'s history');
     report.push(`results: paid once ✓ · ledger ✓ · 30-day-old match archived, still in history ✓`);
   });
+  // ── One broken job never stops the rest of the inhouse tick ──
+  await step('tick-isolation', async () => {
+    const g = store.guild('G').inhouse;
+    g.ready.BROKEN = { game: 'lol', expiresAt: Date.now() - 60_000, entries: null, ready: [] }; // would crash the ready-check job
+    (g.duoInvites ??= {}).OLD = { expires: Date.now() - 1 };
+    const n0 = errors.length;
+    await ih.tick(client);
+    const crashed = errors.slice(n0).some((e) => /ready checks/.test(e));
+    errors.splice(n0); // the crash itself is expected here
+    if (!crashed) errors.push('tick-isolation: the broken ready check did not fail as expected (test is not testing anything)');
+    if (g.duoInvites.OLD) errors.push('one failing inhouse job stopped the rest of the tick (expired duo invite not cleared)');
+    delete g.ready.BROKEN;
+    report.push('scheduler: a failing job is logged and the other jobs still run ✓');
+  });
   await wait(1500);
   await step('db', () => { store.flush(); return JSON.parse(fs.readFileSync(path.join(TMP, 'db.json'), 'utf8')); });
   await step('db-restore', () => {
