@@ -92,6 +92,7 @@ function archiveRecord(m) {
     mvp: m.mvp?.winners?.length ? { winners: m.mvp.winners, decided: true } : null,
     bountyClaims: (m.bountyClaims ?? []).map((b) => ({ userId: b.userId, streak: b.streak, worth: b.worth, share: b.share, by: b.by })),
     predictions: m.predictions ?? undefined, betResult: m.betResult ?? undefined, learnDelta: m.learnDelta ?? undefined, runbackOf: m.runbackOf ?? undefined,
+    ...(m.casual ? { casual: true } : {}), ...(m.voided ? { voided: { at: m.voided.at, by: m.voided.by } } : {}),
     archived: true,
   };
 }

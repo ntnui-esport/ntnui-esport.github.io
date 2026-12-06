@@ -133,7 +133,8 @@ const winCommand = new SlashCommandBuilder()
 
 const leaderboardCommand = new SlashCommandBuilder()
   .setName('leaderboard').setDescription('Show an inhouse leaderboard')
-  .addStringOption(Options.gameChoice);
+  .addStringOption(Options.gameChoice)
+  .addStringOption((o) => o.setName('season').setDescription('An earlier season (e.g. 1), or "all" for all time. Empty = this season').setMaxLength(40));
 
 Object.assign(module.exports, {
   statsCommand, settingsCommand, wrappedCommand, duoGame, duoCommand, inhouseSettingsCommand, onExtraCommand, profileCommand, winCommand, leaderboardCommand,

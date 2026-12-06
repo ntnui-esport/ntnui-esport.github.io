@@ -35,7 +35,8 @@ function panelMessage(gid, game, media = null) {
     cfg.open
       ? `🟢 **Open** · ${def.queueLabel} · ⚖️ teams balanced by rank`
       : `🔒 **Closed** · ${nextT ? `opens <t:${nextT}:R> (<t:${nextT}:f>)` : 'opens again before the next session'}`,
-  ].join('\n');
+    Core.ih(gid).offseason ? '🌙 **Offseason** · games are just for fun: not on the leaderboard, no rating changes' : null,
+  ].filter(Boolean).join('\n');
 
   // One line per player, in the order they joined: who + what they queued as + rank
   // No ranks in the queue (people found it intimidating) — ranks and op.gg links show in the match lobby instead

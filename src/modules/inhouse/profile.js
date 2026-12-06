@@ -58,6 +58,15 @@ function statsEmbed(gid, user, game) {
   if (s.first) lines.push(`• 🏁 First match: ${t(s.first, 'D')}${s.last ? ` • Last: ${t(s.last, 'R')}` : ''}`);
   if (player.noShows) lines.push(`• ⚠️ Missed ready checks: **${player.noShows}**`);
 
+  // 📚 Earlier seasons and the all-time record (from what End Season / leaderboard resets kept)
+  const life = require('./history').lifetime(gid, game, user.id);
+  if (life.past.length) {
+    lines.push('### 📚 All Time');
+    const lp = life.w + life.l;
+    lines.push(`• **${life.w}W ${life.l}L** (${lp ? Math.round((life.w / lp) * 100) : 0}%) over **${life.seasons}** season${life.seasons === 1 ? '' : 's'}${life.mvps ? ` • 🏅 ${life.mvps} MVPs` : ''} • best streak **${life.best}**`);
+    for (const p of life.past.slice(-4).reverse()) lines.push(`• ${p.name}: ${p.w}W ${p.l}L${p.rank ? ` · finished **#${p.rank.pos}** of ${p.rank.of}` : ''}`);
+  }
+
   if (s.recent?.length) {
     lines.push('### 🕹️ Recent Matches');
     for (const r of s.recent.slice(0, 5)) {
@@ -186,6 +195,7 @@ function profileMessage(gid, user, displayName) {
     const lines = [`### ${def.name}`];
     const nowRank = g === 'lol' ? Riot.liveText(prof?.live) : null;
     lines.push(prof ? `[${accountName(g, prof)}](${profileUrl(g, prof)}) · **${nowRank ? `Peak ${rankText(g, prof)}` : rankText(g, prof)}**${nowRank ? ` · now ${nowRank}` : ''}` : '*Not registered*');
+    const life = require('./history').lifetime(gid, g, user.id);
     if (played) {
       lines.push(pos >= 0
         ? `🏆 **#${pos + 1}** of ${ranked.length} · **${Leaderboard.pts(Leaderboard.scoreOf(w, l))} pts**`
@@ -202,6 +212,9 @@ function profileMessage(gid, user, displayName) {
       if (mainRole) more.push(`Main ${Core.roleLabel(g, mainRole)}`);
       if (bestDuo && bestDuo[1] >= 2) more.push(`🤝 Best duo ${mateName(g, bestDuo[0])} (${bestDuo[1]} wins together)`);
       if (more.length) lines.push(`-# ${more.join(' · ')}`);
+      if (life.past.length) lines.push(`-# 📚 All time: ${life.w}W ${life.l}L over ${life.seasons} seasons${life.past.some((p) => p.rank) ? ` · best finish #${Math.min(...life.past.filter((p) => p.rank).map((p) => p.rank.pos))}` : ''}`);
+    } else if (life.past.length) {
+      lines.push(`📚 No games yet this season · all time **${life.w}W ${life.l}L** over ${life.seasons} season${life.seasons === 1 ? '' : 's'}`);
     } else if (hist.length) {
       // Played with the old bot, but has no old record on the leaderboard
       const hw = hist.filter((x) => x.won).length;

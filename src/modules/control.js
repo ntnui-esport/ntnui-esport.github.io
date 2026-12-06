@@ -85,7 +85,7 @@ function homeMessage(i) {
     embeds: [e], allowedMentions: { parse: [] },
     components: [
       ui.buttons([['cc:live', 'Live Matches', '⚔️', ButtonStyle.Primary], ['cc:recent', 'Fix a Result', '🛠️', ButtonStyle.Primary], ['cc:player', 'Player Lookup', '🔎'], ['cc:audit:0', 'Audit History', '📜'], ['cc:health', 'Health Details', '🩺']]),
-      ui.buttons([['cc:home', 'Refresh', '🔄'], ['bk:list', 'Backups & Restore', '🗂️']]),
+      ui.buttons([['cc:season', 'Season', '🏁'], ['cc:home', 'Refresh', '🔄'], ['bk:list', 'Backups & Restore', '🗂️']]),
     ],
   };
 }
@@ -301,6 +301,52 @@ function auditMessage(gid, page = 0) {
   };
 }
 
+
+// ── Season ───────────────────────────────────────────────────
+const isBoardish = (i) => { try { return require('./board').isBoard(i); } catch { return false; } };
+
+function seasonMessage(i) {
+  const gid = i.guildId;
+  const d = Core().ih(gid);
+  const S = require('./inhouse/season');
+  const st = S.status(gid);
+  const f = S.seasonFacts(gid);
+  const saved = Object.entries(d.seasonStats ?? {}).map(([n, x]) => x.name ?? `Season ${n}`);
+  const champs = Object.keys(GAMES).map((g) => {
+    const top = I().leaderboardEntries(gid, g).filter((e) => e.ranked && /^\d{15,21}$/.test(e.userId)).slice(0, 3);
+    return top.length ? `${gameTag(g)} ${top.map((e) => `<@${e.userId}>`).join(', ')}` : null;
+  }).filter(Boolean);
+  const wallets = Object.values(d.players).filter((p) => typeof p.sp === 'number').length;
+  const recovered = Object.values(d.matchArchive ?? {}).filter((m) => m.recovered).length;
+  const lines = [
+    d.offseason
+      ? `🌙 **Offseason** since ${ui.ts(d.offseason.since, 'R')}. Queues work as normal, but games don't count: no leaderboard, no rating changes, no bounties.`
+      : `🟢 **${st.name}** is running${st.startedAt ? `, started ${ui.ts(st.startedAt, 'D')}` : ''}.`,
+    `So far: **${f.ms.length}** ranked matches · **${f.players.size}** players · about **${f.hours}** hours`,
+    saved.length ? `📚 Saved seasons: ${saved.join(', ')} (see them with \`/leaderboard season:\`)` : '📚 No earlier seasons saved yet.',
+    st.canUndo ? `↩️ ${st.lastEnd.name} ended ${ui.ts(st.lastEnd.at, 'R')} and can be undone until ${ui.ts(st.lastEnd.undoUntil, 't')}.` : null,
+    recovered ? `♻️ ${recovered} old match${recovered === 1 ? '' : 'es'} recovered from Discord backups.` : null,
+  ];
+  const fields = [{
+    name: '🏁 If the season ended now',
+    value: [
+      champs.length ? `🏆 Champion roles: ${champs.join(' · ')}` : '🏆 Nobody is ranked yet, so no champion roles.',
+      `⭐ ${wallets} wallets: everyone keeps ${I().settings.seasonKeepPercent ?? 20}% + ${I().settings.seasonFreshSP ?? 500}`,
+      '📊 Leaderboards start fresh; this season\'s stats are saved for all-time stats and `/leaderboard season:`',
+      '-# End Season is in the board panel → Inhouse Advanced Settings (board only, can be undone for 24 hours).',
+    ].join('\n'),
+  }];
+  return {
+    embeds: [ui.card({ title: '🏁 Season', kind: d.offseason ? 'quiet' : 'info', lines, fields })],
+    components: [ui.buttons([
+      ['cc:offseason', d.offseason ? `Start ${st.name}` : 'Start Offseason', d.offseason ? '🟢' : '🌙', ButtonStyle.Primary],
+      ['cc:recover', 'Recover Old Matches', '♻️', ButtonStyle.Secondary, !isBoardish(i)],
+      back(),
+    ])],
+    allowedMentions: { parse: [] },
+  };
+}
+
 // ── Routing ──────────────────────────────────────────────────
 const show = (i, payload) => (i.isButton?.() || i.isAnySelectMenu?.() ? i.update(payload) : i.reply({ ...payload, flags: MessageFlags.Ephemeral }));
 
@@ -317,6 +363,48 @@ async function onButton(i) {
   if (action === 'audit') return show(i, auditMessage(gid, Number(a) || 0));
   if (action === 'player') return show(i, playerMessage(gid, i.user.id));
   if (action === 'playerpick') return show(i, playerMessage(gid, i.values?.[0] ?? i.user.id));
+  if (action === 'season') return show(i, seasonMessage(i));
+  if (action === 'offseason') {
+    const on = !d.offseason;
+    const name = require('./inhouse/season').seasonName(gid);
+    return i.update({ embeds: [ui.card({ title: on ? '🌙 Start the Offseason?' : `🟢 Start ${name}?`, kind: 'warn',
+      lines: on
+        ? ['Queues keep working, but new games **don\'t count**: no leaderboard changes, no hidden rating changes, no bounties. Players still get Studiepoeng for playing, and bets work.', 'Matches that are already live still count.']
+        : [`New games count again from now on. **${name}** starts now: the season recap and Wrapped count games from this moment.`] })],
+    components: [ui.buttons([[`cc:offseasongo:${on ? 'on' : 'off'}`, 'Confirm', '✅', ButtonStyle.Danger], back('cc:season')])] });
+  }
+  if (action === 'offseasongo') {
+    const on = a === 'on';
+    if (on && !d.offseason) d.offseason = { since: Date.now(), by: i.user.id };
+    if (!on && d.offseason) { delete d.offseason; d.seasonStartedAt = Date.now(); }
+    Core().audit(gid, i.user.id, on ? 'offseason started' : 'season started', { after: on ? 'offseason' : require('./inhouse/season').seasonName(gid) });
+    store.save();
+    Core().log(i.client, gid, on ? `🌙 <@${i.user.id}> started the **offseason**: games don't count until the next season starts.` : `🟢 <@${i.user.id}> started **${require('./inhouse/season').seasonName(gid)}**: games count again.`);
+    for (const g of Object.keys(GAMES)) I().refreshPanel(i.client, gid, g).catch(() => {});
+    return show(i, seasonMessage(i));
+  }
+  if (action === 'recover') {
+    if (!isBoardish(i)) return fail(i, 'Only the board (or Manage Server) can recover old matches.');
+    return i.update({ embeds: [ui.card({ title: '♻️ Recover Old Matches?', kind: 'warn',
+      lines: ['I\'ll read every nightly backup I posted in the backup channel and put back the finished matches that were deleted before version 1.1.0 (teams, roles, map, MVP), so they show up in profiles, Wrapped and recaps again.', '',
+        '• Only missing matches are added. Wins, losses, ratings and Studiepoeng are **not** changed (they were never lost).',
+        '• A safety copy of the data is made first. Running it again adds nothing twice.',
+        '• It can take a minute if there are many backups.'] })],
+    components: [ui.buttons([['cc:recovergo', 'Start', '♻️', ButtonStyle.Primary], back('cc:season')])] });
+  }
+  if (action === 'recovergo') {
+    if (!isBoardish(i)) return fail(i, 'Only the board (or Manage Server) can recover old matches.');
+    await i.deferUpdate();
+    const r = await require('./inhouse/recover').recoverMatches(i.client, gid, i.user.id);
+    const card = r.error
+      ? ui.card({ title: '♻️ Couldn\'t Recover', kind: 'bad', lines: [r.error] })
+      : ui.card({ title: r.added ? `♻️ ${r.added} Match${r.added === 1 ? '' : 'es'} Recovered` : '♻️ Nothing Missing', kind: r.added ? 'good' : 'quiet',
+        lines: [`Read **${r.read}** of ${r.files} backup files${r.failed ? ` (${r.failed} couldn't be read)` : ''}.`,
+          r.added ? `Added matches #${r.ids[0]}–#${r.ids[r.ids.length - 1]}, going back to ${ui.ts(r.oldest, 'D')}. They now show in profiles, Wrapped and recaps.` : 'Every match in those backups is already in the bot.',
+          r.safety ? `-# Safety copy: ${r.safety}` : null] });
+    if (!r.error && r.added) Core().log(i.client, gid, `♻️ <@${i.user.id}> recovered **${r.added}** old matches from the Discord backups.`);
+    return i.editReply({ embeds: [card], components: [ui.buttons([back('cc:season')])] });
+  }
   if (action === 'pick' || action === 'm') {
     const m = d.matches[action === 'pick' ? i.values?.[0] : a];
     if (!m) return fail(i, 'That match is gone (finished matches are kept for 30 days).');
@@ -396,5 +484,5 @@ function tick() { // forget old confirmations
 module.exports = {
   name: 'control', prefix: 'cc', commands: [], commandNames: [], onButton, onModal, tick,
   // for tests and the board panel
-  homeMessage, healthMessage, matchList, matchMessage, playerMessage, auditMessage, explainMatch, _pending: pending,
+  homeMessage, healthMessage, seasonMessage, matchList, matchMessage, playerMessage, auditMessage, explainMatch, _pending: pending,
 };

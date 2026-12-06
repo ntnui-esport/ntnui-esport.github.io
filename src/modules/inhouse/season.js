@@ -27,7 +27,7 @@ async function generalChannel(client, gid) {
 function seasonFacts(gid) {
   const d = I().ih(gid);
   const since = d.seasonStartedAt ?? 0;
-  const ms = I().allMatches(gid).filter((m) => m.status === 'done' && !m.test && (m.endedAt ?? 0) >= since); // includes the archive (matches older than 30 days)
+  const ms = I().allMatches(gid).filter((m) => m.status === 'done' && !m.test && !m.casual && (m.endedAt ?? 0) >= since); // includes the archive (matches older than 30 days)
   const players = new Set(ms.flatMap((m) => m.teams.flat().map((p) => p.userId)).filter((u) => !I().isDummy(u)));
   const minutes = ms.reduce((t, m) => t + Math.max(0, ((m.endedAt ?? 0) - (m.createdAt ?? 0)) / 60000), 0);
   const count = (arr) => Object.entries(arr.reduce((o, k) => { if (k) o[k] = (o[k] ?? 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1])[0];
