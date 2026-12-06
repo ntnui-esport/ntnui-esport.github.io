@@ -40,7 +40,13 @@ const urlFor = (key) => (baseUrl ? `${baseUrl}/d/${key}` : null);
 // 🔑 Personal links: "?me=<user id>.<signature>" tells the draft who you are (and so which team you're on).
 // The signature comes from the bot's secret token, so nobody can make a link for someone else.
 let fallbackSecret = null;
-const secret = () => process.env.DISCORD_TOKEN || (fallbackSecret ??= crypto.randomBytes(32).toString('hex'));
+// (a key derived from the token, never the token itself, so a leaked signature says nothing about the token)
+let derived = null;
+const secret = () => (derived ??= process.env.DISCORD_TOKEN
+  ? crypto.createHmac('sha256', process.env.DISCORD_TOKEN).update('ntnui-draftweb-links-v1').digest()
+  : (fallbackSecret ??= crypto.randomBytes(32)));
+/** Signature for a team-card picture link, so match pictures can't be fetched by guessing numbers. */
+const cardSig = (gid, mid) => crypto.createHmac('sha256', secret()).update(`card|${gid}|${mid}`).digest('base64url').slice(0, 16);
 // kind: 'draft' (League) or 'veto' (Valorant) — a draft link can't be reused as a veto link and the other way round
 const sign = (key, uid, kind = 'draft') => crypto.createHmac('sha256', secret()).update(`${kind}|${key}|${uid}`).digest('base64url').slice(0, 22);
 const personalUrl = (key, uid) => (baseUrl ? `${baseUrl}/d/${key}?me=${uid}.${sign(key, uid)}` : null);
@@ -241,10 +247,13 @@ function notify(m) {
 }
 
 // ── HTTP ───────────────────────────────────────────────────
+// No caching of personal state, no sniffing, never inside someone else's frame, and personal links (?me=…)
+// are never passed on to other websites in the Referer header.
+const SECURITY_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "frame-ancestors 'none'" };
 function send(res, code, body, type = 'application/json; charset=utf-8') {
   if (res.writableEnded) return;
   const data = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(code, { 'Content-Type': type, ...SECURITY_HEADERS });
   res.end(data);
 }
 function readBody(req) {
@@ -293,9 +302,18 @@ async function handleVeto(req, res, url, parts) {
 }
 // ── Flood protection: per visitor, per kind of request ──
 const hits = new Map(); // "ip|kind" → { n, t }
+const LOCAL = /^(::1|127\.|::ffff:127\.)/;
+/** The visitor's address. Forwarded headers are only believed when the request comes from this machine
+ *  (the Cloudflare tunnel runs here) — otherwise anyone could fake a new address on every request. */
+function visitorIp(req) {
+  const direct = String(req.socket?.remoteAddress || '?');
+  if (!LOCAL.test(direct)) return direct;
+  const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'];
+  return fwd ? String(fwd).split(',')[0].trim() : direct;
+}
 function tooMany(req, kind, max, windowMs = 10_000) {
-  const ip = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '?').split(',')[0].trim();
-  if (!req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] && /^(::1|127\.|::ffff:127\.)/.test(ip)) return false; // the bot's own machine
+  const ip = visitorIp(req);
+  if (LOCAL.test(ip)) return false; // the bot's own machine
   const k = ip + '|' + kind; const now = Date.now();
   let h = hits.get(k);
   if (!h || now - h.t > windowMs) { h = { n: 0, t: now }; hits.set(k, h); }
@@ -323,6 +341,7 @@ async function handle(req, res) {
     const mid = parts[2].replace('.png', '');
     const m = Object.hasOwn(list, mid) ? list[mid] : null;
     if (!m) return send(res, 404, { error: 'no match' });
+    if (url.searchParams.get('s') !== cardSig(parts[1], m.id)) return send(res, 404, { error: 'no match' }); // only links the bot made itself
     const png = await require('./teamcard').render(client, parts[1], m);
     if (!png) return send(res, 503, { error: 'card unavailable' });
     res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
@@ -342,6 +361,7 @@ async function handle(req, res) {
     return send(res, 200, vpageCache, 'text/html; charset=utf-8');
   }
   if (req.method === 'POST' && tooMany(req, 'act', 200)) return send(res, 429, { error: 'Too many clicks — slow down a little.' });
+  if (req.method === 'GET' && parts[0] === 'api' && tooMany(req, 'poll', 300)) return send(res, 429, { error: 'Slow down' });
   if (parts[0] === 'api' && parts[1] === 'v' && parts[2]) return handleVeto(req, res, url, parts);
   if (parts[0] !== 'api' || parts[1] !== 'd' || !parts[2]) return send(res, 404, { error: 'Not found' });
 
@@ -441,8 +461,13 @@ async function act(gid, m, b) {
     if (!team) return { error: 'Pick a side.' };
     const taken = d.seats[team];
     const nameOf = (t) => (t === 1 ? 'Blue' : 'Red');
-    if (whoTeam && whoTeam !== team && !m.test) return { error: `You're on ${nameOf(whoTeam)} — pick the ${nameOf(whoTeam)} side.` };
-    if (taken && taken !== token && b.action !== 'takeover') return { error: `${nameOf(team)} already has a captain.` };
+    const open = m.test || m.sandbox; // test matches and practice drafts: anyone can sit anywhere
+    if (!open) { // real match: only players of that team, recognised from their signed personal link (same rule as the map veto)
+      if (!b.who) return { error: `Open the draft with 🔑 My Draft Link in the Discord lobby to take the ${nameOf(team)} seat.` };
+      if (whoTeam !== team) return { error: whoTeam ? `You're on ${nameOf(whoTeam)} — pick the ${nameOf(whoTeam)} side.` : 'You\'re not playing in this match — you can watch.' };
+    }
+    const reclaim = !open && m.captains?.[team - 1] === b.who; // the match captain gets their seat back (new device / lost tab)
+    if (taken && taken !== token && b.action !== 'takeover' && !reclaim) return { error: `${nameOf(team)} already has a captain.` };
     if (b.action === 'takeover' && taken && taken !== token && !m.test && whoTeam !== team) {
       return { error: `Only ${nameOf(team)} players can take over ${nameOf(team)}. Open the draft with 🔑 My Draft Link in the Discord lobby.` };
     }
@@ -510,4 +535,4 @@ async function act(gid, m, b) {
   return { error: 'Unknown action.' };
 }
 
-module.exports = { publicBase: () => (server ? baseUrl : null), start, stop, running, urlFor, personalUrl, personalVetoUrl, _whoFrom: whoFrom, _sign: sign, urlForVeto, wake, watching, notify, newKey, playersOf, _act: act, _state: state, _server: () => server };
+module.exports = { publicBase: () => (server ? baseUrl : null), cardSig, start, stop, running, urlFor, personalUrl, personalVetoUrl, _whoFrom: whoFrom, _sign: sign, urlForVeto, wake, watching, notify, newKey, playersOf, _act: act, _state: state, _server: () => server };

@@ -17,7 +17,7 @@ const store = require('../../store');
 const { keepCase } = require('../../util/brand');
 const MAPS = require('./maps');
 const { colors, inhouse: settings } = require('../../config');
-const { ok, fail, chunk } = require('../../util/embeds');
+const { ok, fail, chunk, respond } = require('../../util/embeds');
 const { GAMES, LOL_TIERS, VAL_TIERS, OW_TIERS, rating, rankText, profileUrl, accountName, cap, owTrackerUrl, owRankRating, tierDiv, isUnranked, lolLive, lolShort } = require('./games');
 const { lolCurrentRank, lolAccount, lolRankByPuuid, owCurrentRanks } = require('./rankcheck');
 const { balance } = require('./balance');
@@ -99,6 +99,21 @@ const pendingOf = (gid, userId) => Object.entries(ih(gid).ready).find(([, rc]) =
 const pendingFor = (gid, game) => Object.values(ih(gid).ready).filter((rc) => rc.game === game);
 const liveFor = (gid, game) => Object.values(ih(gid).matches).filter((m) => m.status === 'live' && m.game === game);
 
+// 📚 Finished matches: recent ones live in data.matches (with channels, votes, …); after 30 days a compact
+// copy moves to data.matchArchive so profiles, Wrapped and season recaps keep the whole history.
+function archiveRecord(m) {
+  return {
+    id: m.id, game: m.game, status: m.status, winner: m.winner ?? null, map: m.map ?? null, createdAt: m.createdAt, endedAt: m.endedAt ?? null,
+    teams: (m.teams ?? []).map((t) => t.map((p) => ({ userId: p.userId, role: p.role ?? null, rating: p.rating ?? null, ...(p.filled ? { filled: true } : {}) }))),
+    captains: m.captains ?? null,
+    mvp: m.mvp?.winners?.length ? { winners: m.mvp.winners, decided: true } : null,
+    bountyClaims: (m.bountyClaims ?? []).map((b) => ({ userId: b.userId, streak: b.streak, worth: b.worth, share: b.share, by: b.by })),
+    predictions: m.predictions ?? undefined, betResult: m.betResult ?? undefined, learnDelta: m.learnDelta ?? undefined, runbackOf: m.runbackOf ?? undefined,
+    archived: true,
+  };
+}
+/** Every match the bot has, newest data first: live/recent ones plus the archive (no test matches in the archive). */
+const allMatches = (gid) => { const d = ih(gid); return [...Object.values(d.matches), ...Object.values(d.matchArchive ?? {}).filter((a) => !d.matches[a.id])]; };
 const roleDef = (game, roleId) => GAMES[game].roles.find((r) => r.id === roleId);
 const roleLabel = (game, roleId) => {
   if (roleId === 'fill') return `${GAMES[game].fill.emoji} ${GAMES[game].fill.label}`;
@@ -1553,10 +1568,12 @@ async function onStaff(i) {
     store.save();
     if (!data.backupChannelId && !data.logChannelId) return fail(i, 'Pick a `channel` for backups (or set up `/inhouse logchannel` first).');
     if (!i.deferred) await i.deferReply({ flags: MessageFlags.Ephemeral });
+    const local = store.snapshot(`manual-${i.user.username}`); // 💾 a copy on the server too
     const okSent = await postBackup(i.client, gid, `Manual backup by ${i.user.username}`);
+    const more = { components: [require('../backups').controls()] };
     return okSent
-      ? ok(i, `Backup posted in <#${data.backupChannelId ?? data.logChannelId}>. A new one is posted there **every night at ${String(settings.backupHour ?? 4).padStart(2, '0')}:00**.\n-# Keep that channel staff-only — it contains everyone's registrations.`, '💾 Backup')
-      : fail(i, 'I couldn\'t post the backup. Check that I can send messages and files in that channel.');
+      ? respond(i, `Backup posted in <#${data.backupChannelId ?? data.logChannelId}>${local ? ' and saved on the server' : ''}. A new one is posted there **every night at ${String(settings.backupHour ?? 4).padStart(2, '0')}:00**, and the server keeps its own hourly and daily copies.\n-# Keep that channel staff-only — it contains everyone's registrations.`, { title: '💾 Backup', color: colors.success, ...more })
+      : respond(i, `I couldn't post the backup in Discord. Check that I can send messages and files in that channel.${local ? '\nA copy was saved on the server.' : ''}`, { title: '⚠️ Hold up', color: colors.danger, ...more });
   }
 
   if (sub === 'logchannel') {
@@ -1686,6 +1703,8 @@ async function onStaff(i) {
     }
     // The hidden learned rating is halved, not wiped — new peaks get entered for the new season anyway
     for (const p of Object.values(data.players)) if (p[game]?.learned) p[game].learned = Math.round(p[game].learned / 2);
+    // 📚 Keep every player's full stats from before the reset (nothing is thrown away)
+    (data.statResets ??= []).push({ game, name: seasonName, at: Date.now(), by: i.user.id, stats: JSON.parse(JSON.stringify(data.stats[game] ?? {})) });
     data.stats[game] = {};
     store.save();
     log(i.client, gid, `🛠️ <@${i.user.id}> **reset** the ${gTag(game)} leaderboard`);
@@ -1879,7 +1898,7 @@ function playerHistory(gid, userId, game, displayName = null) {
     const other = inW ? g.l : g.w;
     list.push({ at: g.at, won: !!inW, role: g.roles?.[me] ?? null, mates: team.filter((k) => k !== me).map((k) => keyToUser.get(k) ?? k), opps: other.map((k) => keyToUser.get(k) ?? k) });
   }
-  for (const m of Object.values(data.matches)) {
+  for (const m of allMatches(gid)) {
     if (m.game !== game || m.status !== 'done' || m.test || !inMatch(m, userId)) continue;
     const t = m.teams.findIndex((team) => team.some((p) => p.userId === userId));
     list.push({
@@ -1990,7 +2009,7 @@ function profileMessage(gid, user, displayName) {
 // ── Teammate variety ("duo" detection) ──────────────────────
 /** How often each pair of players was on the same team in this game's recent matches. */
 function teammateCounts(gid, game) {
-  const recent = Object.values(ih(gid).matches).filter((m) => m.game === game && m.status === 'done' && !m.test)
+  const recent = allMatches(gid).filter((m) => m.game === game && m.status === 'done' && !m.test)
     .sort((a, b) => b.endedAt - a.endedAt).slice(0, settings.duoLookbackMatches ?? 20);
   // Recent games count more: last game 1, the one before 0.85, then 0.72, …
   const decay = settings.duoRecency ?? 0.85;
@@ -2033,9 +2052,13 @@ async function postBackup(client, gid, reason = 'Nightly backup') {
   const file = store.FILE;
   if (!fs.existsSync(file)) return false;
   const stamp = DateTime.now().setZone(TZ).toFormat('yyyy-LL-dd_HHmm');
+  // Discord takes files up to 10 MB: a big database is sent compressed (.json.gz — the bot can restore both)
+  let attachment = fs.readFileSync(file);
+  let name = `ntnui-bot-backup_${stamp}.json`;
+  if (attachment.length > 8 * 1024 * 1024) { attachment = require('zlib').gzipSync(attachment); name += '.gz'; }
   const sent = await ch.send({
-    content: `💾 **${reason}** · <t:${Math.floor(Date.now() / 1000)}:f>\n-# To restore: stop the bot, upload this file to the \`data\` folder as \`db.json\`, start the bot.`,
-    files: [{ attachment: fs.readFileSync(file), name: `ntnui-bot-backup_${stamp}.json` }],
+    content: `💾 **${reason}** · <t:${Math.floor(Date.now() / 1000)}:f>\n-# To restore: see docs/BACKUPS.md, or Backups & Restore in the board panel (the server keeps its own copies too).`,
+    files: [{ attachment, name }],
     allowedMentions: { parse: [] },
   }).catch((err) => { console.error('[inhouse] backup failed:', err.message); return null; });
   return !!sent;
@@ -2232,16 +2255,34 @@ function ensureWallet(gid, uid) {
   if (!p || typeof p.sp === 'number' || !isRegistered(gid, uid)) return false;
   p.sp = START_SP();
   p.spStats = { betWon: 0, betLost: 0, bounty: 0, bestWin: 0 };
+  ledger(gid, uid, p.sp, p.sp, 'starting balance');
   return true;
 }
 const balanceOf = (gid, uid) => { ensureWallet(gid, uid); return ih(gid).players[uid]?.sp ?? null; };
-function addSP(gid, uid, n) {
+
+// 📒 Studiepoeng ledger: every balance change is written down with a reason and, where it belongs to
+// something, a reference (e.g. "match:12", "bounty:<user>", "market:color"). The newest 5000 are kept.
+const LEDGER_MAX = 5000;
+function ledger(gid, uid, n, bal, why, ref = null) {
+  const L = (ih(gid).spLedger ??= []);
+  L.push({ t: Date.now(), u: uid, n, bal, why, ...(ref ? { ref } : {}) });
+  if (L.length > LEDGER_MAX) L.splice(0, L.length - LEDGER_MAX);
+}
+/**
+ * Change someone's Studiepoeng. Balances never go below 0 (a payment that is too big is cut to what they have,
+ * and the ledger shows what was really taken). Returns the new balance, or null if they have no wallet.
+ */
+function addSP(gid, uid, n, why = 'adjustment', ref = null) {
   ensureWallet(gid, uid);
   const p = ih(gid).players[uid];
-  if (!p || typeof p.sp !== 'number') return null;
-  p.sp = Math.max(0, p.sp + Math.round(n));
+  if (!p || typeof p.sp !== 'number' || !Number.isFinite(Number(n))) return null;
+  const before = Number.isFinite(p.sp) ? p.sp : 0;
+  p.sp = Math.max(0, before + Math.round(n));
+  if (p.sp !== before) ledger(gid, uid, p.sp - before, p.sp, why, ref);
   return p.sp;
 }
+/** The ledger lines for one player (newest first). */
+const ledgerOf = (gid, uid, limit = 20) => (ih(gid).spLedger ?? []).filter((x) => x.u === uid).slice(-limit).reverse();
 const spStats = (gid, uid) => (ih(gid).players[uid].spStats ??= { betWon: 0, betLost: 0, bounty: 0, bestWin: 0 });
 
 /** What a bounty is worth: 100 at 4 wins, ×1.5 for every extra win (rounded to 5). */
@@ -2255,7 +2296,7 @@ function betPot(m) {
 
 /** Give every bet back (match cancelled / test match). */
 function refundBets(gid, m) {
-  for (const [u, b] of Object.entries(m.bets ?? {})) addSP(gid, u, b.amount);
+  for (const [u, b] of Object.entries(m.bets ?? {})) addSP(gid, u, b.amount, 'bet refunded', `match:${m.id}`);
   if (m.bets && Object.keys(m.bets).length) m.betsRefunded = true;
 }
 
@@ -2270,7 +2311,7 @@ function settleBets(gid, m) {
     const st = spStats(gid, u);
     if (b.team === m.winner) {
       const profit = W ? Math.floor((L * b.amount) / W) : 0;
-      addSP(gid, u, b.amount + profit);
+      addSP(gid, u, b.amount + profit, 'bet won', `match:${m.id}`);
       st.betWon += profit; st.bestWin = Math.max(st.bestWin ?? 0, profit);
       results.push({ u, profit });
     } else {
@@ -2296,7 +2337,7 @@ function payBounties(gid, m) {
     }
     const hunters = m.teams[b.by - 1].map((p) => p.userId).filter((u) => !isDummy(u) && balanceOf(gid, u) !== null);
     b.share = hunters.length ? Math.floor(b.worth / hunters.length) : 0;
-    for (const u of hunters) { addSP(gid, u, b.share); spStats(gid, u).bounty += b.share; }
+    for (const u of hunters) { addSP(gid, u, b.share, `bounty on <@${b.userId}>`, `match:${m.id}`); spStats(gid, u).bounty += b.share; }
     b.hunters = hunters;
   }
 }
@@ -2327,8 +2368,8 @@ async function onBetModal(i, matchId, team) {
   if (!Number.isInteger(amount) || amount <= 0) return fail(i, 'Type a whole number, like `100` (or `all`).');
   if (amount < MIN_BET()) return fail(i, `The smallest bet is ${sp(MIN_BET())}.`);
   if (amount > free) return fail(i, `You only have ${sp(free)}.`);
-  if (old) addSP(gid, i.user.id, old.amount); // swap the old bet for the new one
-  addSP(gid, i.user.id, -amount);
+  if (old) addSP(gid, i.user.id, old.amount, 'bet changed', `match:${m.id}`); // swap the old bet for the new one
+  addSP(gid, i.user.id, -amount, 'bet placed', `match:${m.id}`);
   (m.bets ??= {})[i.user.id] = { team: Number(team), amount, at: Date.now() };
   (m.predictions ??= {})[i.user.id] = Number(team);
   store.save();
@@ -2411,9 +2452,9 @@ async function onStudiepoeng(i) {
   const user = i.options.getUser('user', true);
   const amount = i.options.getInteger('amount', true);
   if (balanceOf(gid, user.id) === null) return fail(i, `${user} isn't registered for any inhouse, so they have no wallet yet.`);
-  const now = addSP(gid, user.id, amount);
-  store.save();
   const reason = i.options.getString('reason');
+  const now = addSP(gid, user.id, amount, `staff: <@${i.user.id}>${reason ? ` — ${reason.slice(0, 100)}` : ''}`, 'staff');
+  store.save();
   log(i.client, gid, `🛠️ <@${i.user.id}> ${amount >= 0 ? 'gave' : 'took'} ${sp(Math.abs(amount))} ${amount >= 0 ? 'to' : 'from'} <@${user.id}> → now ${sp(now)}${reason ? ` — ${reason}` : ''}`);
   return ok(i, `${user} now has ${sp(now)}.`, `${SP} Studiepoeng ${amount >= 0 ? 'given' : 'taken'}`);
 }
@@ -2718,6 +2759,7 @@ const RIOT_BATCH = 8;
 const RIOT_RECHECK_HOURS = 6;
 const liveText = (live) => (!live ? null : live.tier ? rankText('lol', { tier: live.tier, div: live.div, lp: live.lp }) : live.unranked ? 'Unranked' : null);
 
+const riotBusy = new Set(); // servers whose rank refresh is still running
 async function riotTick(client, gid) {
   if (!process.env.RIOT_API_KEY) return false;
   const data = ih(gid);
@@ -2730,13 +2772,13 @@ async function riotTick(client, gid) {
   for (const [uid, p] of due) {
     const prof = p.lol;
     if (!prof.puuid) {
-      const acc = await lolAccount(prof.riotId);
+      const acc = await lolAccount(prof.riotId, { background: true });
       if (acc.notFound) { prof.live = { missing: true, at: now }; continue; }
       if (!acc.puuid) break; // Riot is down or rate-limited → try again next time
       prof.puuid = acc.puuid;
     }
-    const r = await lolRankByPuuid(prof.puuid);
-    if (r.error) break;
+    const r = await lolRankByPuuid(prof.puuid, { background: true });
+    if (r.error) break; // rate limit or outage → the rest wait for the next round
     const prev = prof.live;
     prof.live = r.tier ? { tier: r.tier, div: r.div, lp: r.lp, wins: r.wins, losses: r.losses, at: now }
       : r.unranked ? { unranked: true, at: now } : { missing: true, at: now };
@@ -2961,9 +3003,9 @@ async function onButton(i) {
     if (!isStaff(i.member, gid)) return fail(i, 'Only inhouse staff can force-start. Everyone else: press **Ready**! 😄');
     const slow = rc.entries.map((e) => e.userId).filter((u) => !rc.ready.includes(u));
     rc.ready = rc.entries.map((e) => e.userId);
-    await i.update({ ...readyMessage(rc, pid), components: [] });
-    clearPending(gid, pid);
+    clearPending(gid, pid); // before any waiting: a double click can never start two matches
     store.save();
+    await i.update({ ...readyMessage(rc, pid), components: [] }).catch(() => {});
     log(i.client, gid, `⚡ <@${i.user.id}> force-started a ${gTag(rc.game)} match${slow.length ? ` (not ready yet: ${slow.map((u) => `<@${u}>`).join(', ')})` : ''}`);
     return createMatch(i.client, gid, rc.game, rc.entries, rc.messageId);
   }
@@ -2980,9 +3022,9 @@ async function onButton(i) {
     if (!rc.ready.includes(i.user.id)) rc.ready.push(i.user.id);
     store.save();
     if (rc.ready.length < rc.entries.length) return i.update(readyMessage(rc, pid));
-    await i.update({ ...readyMessage(rc, pid), components: [] });
-    clearPending(gid, pid);
+    clearPending(gid, pid); // before any waiting: the last two players clicking at once (or a double click) can never start two matches
     store.save();
+    await i.update({ ...readyMessage(rc, pid), components: [] }).catch(() => {});
     return createMatch(i.client, gid, rc.game, rc.entries, rc.messageId);
   }
 
@@ -3862,7 +3904,7 @@ async function decideMvp(client, gid, m) {
     for (const u of winners) {
       if (isDummy(u)) continue;
       if (stats[u]) stats[u].mvps = (stats[u].mvps ?? 0) + 1;
-      addSP(gid, u, settings.mvpSP ?? 10); // ⭐ +10 for MVP
+      addSP(gid, u, settings.mvpSP ?? 10, 'MVP', `match:${m.id}`); // ⭐ +10 for MVP
     }
   }
   store.save();
@@ -4493,6 +4535,14 @@ async function finalizeMatch(client, gid, m, winner, byUserId = null) {
   m.endedAt = Date.now();
   m.reportedBy = byUserId;
   if (m.test) return finalizeTestMatch(client, gid, m, winner, byUserId);
+  // Everything below up to store.save() happens in one go (no waiting), so it's saved all together or not at
+  // all: a crash can never pay out half a match. The status check above makes a second call do nothing.
+  const stats0 = statsOf(gid, m.game);
+  m.settlement = { // what each player had before this result — lets staff correct a wrong result exactly
+    at: Date.now(),
+    stats: Object.fromEntries(m.teams.flat().map((p) => [p.userId, stats0[p.userId] ? JSON.parse(JSON.stringify(stats0[p.userId])) : null])),
+    learned: Object.fromEntries(m.teams.flat().map((p) => [p.userId, profileOf(gid, p.userId, m.game)?.learned ?? 0])),
+  };
   m.bountyClaims = (m.bounties ?? []).filter((b) => !m.teams[winner - 1].some((p) => p.userId === b.userId) && m.teams.flat().some((p) => p.userId === b.userId))
     .map((b) => ({ ...b, by: winner }));
   scorePredictions(gid, m);
@@ -4524,6 +4574,8 @@ async function finalizeMatch(client, gid, m, winner, byUserId = null) {
       prof.learned = Math.max(-limit, Math.min(limit, (prof.learned ?? 0) + m.learnDelta[t]));
     }
   });
+  // ⭐ +20 Studiepoeng to everyone who played (here, together with the stats — not after the Discord posts)
+  for (const p of m.teams.flat()) if (!isDummy(p.userId)) addSP(gid, p.userId, settings.matchSP ?? 20, 'played a match', `match:${m.id}`);
   m.deleteAt = Date.now() + settings.deleteChannelsAfterMinutes * 60_000;
   store.save();
   scheduleCleanup(client, gid, m);
@@ -4549,8 +4601,6 @@ async function finalizeMatch(client, gid, m, winner, byUserId = null) {
   const hm = await histCh?.send(historyMessage(gid, m)).catch(() => null);
   if (hm) m.historyMsg = { channelId: histCh.id, messageId: hm.id };
   else m.mvp = null;
-  // ⭐ +20 Studiepoeng to everyone who played
-  for (const p of m.teams.flat()) if (!isDummy(p.userId)) addSP(gid, p.userId, settings.matchSP ?? 20);
   store.save();
   sendMvpDms(client, gid, m).catch((err) => console.error('[inhouse] MVP DMs', err));
   // 💀 Bounty claimed → crossed-out profile pictures in match history (or the lobby if there's none)
@@ -4773,7 +4823,11 @@ async function tickGuild(client, gid) {
     for (const game of Object.keys(GAMES)) if (await sessionTick(client, gid, game, now).catch((err) => { console.error('[inhouse] session', err); return false; })) changed = true;
     for (const [tok, inv] of Object.entries(data.duoInvites ?? {})) if (now > inv.expires) { delete data.duoInvites[tok]; changed = true; }
     if (Object.values(data.matches).some((m) => m.status === 'live')) refreshOngoing(client, gid).catch(() => {}); // ⏱️ live timers
-    if (await riotTick(client, gid).catch((err) => { console.error('[inhouse] riot', err.message); return false; })) changed = true;
+    // 🎉 Riot rank refresh runs on its own, so a slow Riot never holds up queues, matches or backups
+    if (!riotBusy.has(gid)) {
+      riotBusy.add(gid);
+      riotTick(client, gid).catch((err) => console.error('[inhouse] riot', err.message)).finally(() => riotBusy.delete(gid));
+    }
     // Nightly backup + weekly MVP (Europe/Oslo time)
     const local = DateTime.now().setZone(TZ);
     const day = local.toISODate();
@@ -4806,8 +4860,12 @@ async function tickGuild(client, gid) {
         await lob?.send({ embeds: [new EmbedBuilder().setColor(colors.warning).setDescription('⏰ This match has been running for 3 hours. Finished? Press **🗳️ Vote for the winner**. Without a result it\'s cancelled automatically after 5 hours.')] }).catch(() => {});
       }
       if (m.status === 'live' && now - m.createdAt > 5 * 3_600_000) { await cancelMatch(client, gid, m, null); changed = true; }
-      // Keep a lean history: drop finished match records after 30 days
-      if (m.status !== 'live' && !m.deleteAt && now - (m.endedAt ?? m.createdAt) > 30 * 86_400_000) { delete data.matches[m.id]; changed = true; }
+      // Keep db.json lean: after 30 days a finished match moves to the compact archive (its history is never thrown away)
+      if (m.status !== 'live' && !m.deleteAt && now - (m.endedAt ?? m.createdAt) > 30 * 86_400_000) {
+        if (!m.test) (data.matchArchive ??= {})[m.id] = archiveRecord(m);
+        delete data.matches[m.id];
+        changed = true;
+      }
     }
     if (changed) store.save();
   }
@@ -4993,7 +5051,7 @@ module.exports = {
 
 // Internals shared with the Studiepoeng market (shop.js) and End Season (season.js)
 module.exports._ = { lobbyPayload, afterCaptains, bountyCards, refreshVeto, splitRealPlayers,
-  ih, store, settings, GAMES, SP, sp, spNum, addSP, balanceOf, ensureWallet, isStaff, log, gameCfg, statsOf, profileOf,
+  ih, allMatches, archiveRecord, store, settings, GAMES, SP, sp, spNum, addSP, ledgerOf, spLedger: ledger, balanceOf, ensureWallet, isStaff, log, gameCfg, statsOf, profileOf,
   accountName, hasLeft, isDummy, wantsDm, leaderboardEntries, wrappedMessage, hallOfFame, refreshLeaderboard, refreshPanel,
   postBackup, deleteLater, spStats, richest, hasAsset,
 };

@@ -27,7 +27,7 @@ async function generalChannel(client, gid) {
 function seasonFacts(gid) {
   const d = I().ih(gid);
   const since = d.seasonStartedAt ?? 0;
-  const ms = Object.values(d.matches).filter((m) => m.status === 'done' && !m.test && (m.endedAt ?? 0) >= since);
+  const ms = I().allMatches(gid).filter((m) => m.status === 'done' && !m.test && (m.endedAt ?? 0) >= since); // includes the archive (matches older than 30 days)
   const players = new Set(ms.flatMap((m) => m.teams.flat().map((p) => p.userId)).filter((u) => !I().isDummy(u)));
   const minutes = ms.reduce((t, m) => t + Math.max(0, ((m.endedAt ?? 0) - (m.createdAt ?? 0)) / 60000), 0);
   const count = (arr) => Object.entries(arr.reduce((o, k) => { if (k) o[k] = (o[k] ?? 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1])[0];
@@ -124,11 +124,15 @@ async function endSeason(client, gid, byUserId) {
   })().catch(() => {});
 
   // 5. Fresh leaderboards (hidden rating kept) + 6. Studiepoeng: keep 20% + 500
+  // 📚 The full season stats of every player are kept for good (lifetime stats and old seasons are built from them)
+  (d.seasonStats ??= {})[seasonNo(gid)] = { name, startedAt: d.seasonStartedAt ?? null, endedAt: Date.now(), stats: JSON.parse(JSON.stringify(d.stats)) };
   for (const game of Object.keys(x.GAMES)) d.stats[game] = {};
-  for (const p of Object.values(d.players)) {
+  for (const [u, p] of Object.entries(d.players)) {
     if (typeof p.sp !== 'number') continue;
+    const before = p.sp;
     p.sp = Math.round(p.sp * (KEEP() / 100)) + FRESH();
     p.spStats = { betWon: 0, betLost: 0, bounty: 0, bestWin: 0 };
+    if (p.sp !== before) x.spLedger(gid, u, p.sp - before, p.sp, `${name} ended: keep ${KEEP()}% + ${FRESH()}`, `season:${seasonNo(gid)}`);
   }
   d.seasonNumber = seasonNo(gid) + 1;
   d.seasonStartedAt = Date.now();
@@ -150,7 +154,14 @@ async function undoSeason(client, gid, byUserId) {
   d.seasons = s.seasons;
   d.seasonNumber = s.seasonNumber;
   d.seasonStartedAt = s.seasonStartedAt ?? undefined;
-  for (const [u, w] of Object.entries(s.wallets)) if (d.players[u]) { d.players[u].sp = w.sp; if (w.spStats) d.players[u].spStats = w.spStats; }
+  for (const [u, w] of Object.entries(s.wallets)) {
+    const p = d.players[u];
+    if (!p) continue;
+    const before = typeof p.sp === 'number' ? p.sp : 0;
+    p.sp = w.sp; if (w.spStats) p.spStats = w.spStats;
+    if (p.sp !== before) x.spLedger(gid, u, p.sp - before, p.sp, `${last.name} end undone`, `season:${s.seasonNumber}`);
+  }
+  if (d.seasonStats) delete d.seasonStats[s.seasonNumber];
   const guild = await client.guilds.fetch(gid).catch(() => null);
   for (const id of last.roleIds ?? []) await guild?.roles.delete(id, 'Season end undone').catch(() => {});
   for (const [ch, msg] of last.posted ?? []) { const c = await client.channels.fetch(ch).catch(() => null); await c?.messages.delete(msg).catch(() => {}); }

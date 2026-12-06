@@ -135,8 +135,9 @@ async function render(client, gid, m) {
 
 /** The picture's address for the lobby (null if the website isn't running). */
 function urlFor(gid, m) {
-  const base = require('./draftweb').publicBase();
-  return base ? `${base}/card/${gid}/${m.id}.png?k=${keyOf(m)}` : null;
+  const web = require('./draftweb');
+  const base = web.publicBase();
+  return base ? `${base}/card/${gid}/${m.id}.png?k=${keyOf(m)}&s=${web.cardSig(gid, m.id)}` : null;
 }
 
 module.exports = { render, urlFor, keyOf };

@@ -12,21 +12,35 @@ store.load();
 const modules = require('./modules');
 
 if (!process.env.DISCORD_TOKEN) {
-  console.error('DISCORD_TOKEN is missing — copy .env.example to .env and fill it in.');
+  console.error('DISCORD_TOKEN is missing — copy bot.env.example to bot.env and fill it in.');
   process.exit(1);
 }
 
-// Safety nets: log problems instead of letting one bad event take the whole bot offline
+// Safety nets: log problems instead of letting one bad event take the whole bot offline.
+// The data is saved right away after an unexpected error. If errors pile up (20 in a minute), the bot
+// stops in a controlled way (data saved first) so SparkedHost can restart it clean instead of limping on.
 process.on('unhandledRejection', (err) => console.error('[unhandled]', err));
-process.on('uncaughtException', (err) => console.error('[uncaught]', err));
+const crashes = [];
+process.on('uncaughtException', (err) => {
+  console.error('[uncaught]', err);
+  store.flush();
+  const now = Date.now();
+  crashes.push(now);
+  while (crashes.length && now - crashes[0] > 60_000) crashes.shift();
+  if (crashes.length >= 20) { console.error('[bot] too many unexpected errors in one minute — stopping (data saved). Restart the bot.'); shutdown(1); }
+});
 let current = null;
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    store.flush();
-    current?.destroy();
-    process.exit(0);
-  });
+let stopping = false;
+/** Stop cleanly: save, close the draft website, log out of Discord. Never takes more than 5 seconds. */
+function shutdown(code = 0) {
+  if (stopping) return;
+  stopping = true;
+  setTimeout(() => process.exit(code), 5000).unref();
+  try { store.flush(); } catch (err) { console.error('[bot] final save failed', err); }
+  try { require('./modules/inhouse/draftweb').stop(); } catch { /* not running */ }
+  Promise.resolve(current?.destroy()).catch(() => {}).finally(() => process.exit(code));
 }
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => shutdown(0));
 
 function start(withMembers) {
   const client = new Client({
@@ -48,17 +62,22 @@ function start(withMembers) {
       try { const r = m.init?.(client); if (r?.catch) r.catch((err) => console.error(`[init ${m.name}]`, err)); } catch (err) { console.error(`[init ${m.name}]`, err); }
     }
 
-    // One shared scheduler for reminders (events + volleyball).
-    let running = false;
-    const tick = async () => {
-      if (running) return;
-      running = true;
-      try {
-        for (const m of modules) {
-          try { await m.tick?.(client); } catch (err) { console.error(`[scheduler ${m.name}]`, err); }
+    // One shared scheduler (every 30 s). Each module ticks on its own: a slow or stuck module never holds up
+    // the others (e.g. a hanging Discord call in one feature can't stop queue schedules or backups).
+    const busy = new Map(); // module name → when its current tick started
+    const tick = () => {
+      if (stopping) return;
+      for (const m of modules) {
+        if (!m.tick) continue;
+        const since = busy.get(m.name);
+        if (since) {
+          if (Date.now() - since > 5 * 60_000 && !m._slowWarned) { m._slowWarned = true; console.warn(`[scheduler ${m.name}] still busy after 5 minutes — its next runs are skipped until it finishes`); }
+          continue;
         }
-      } finally {
-        running = false;
+        busy.set(m.name, Date.now());
+        Promise.resolve().then(() => m.tick(client))
+          .catch((err) => console.error(`[scheduler ${m.name}]`, err))
+          .finally(() => { busy.delete(m.name); m._slowWarned = false; });
       }
     };
     tick();

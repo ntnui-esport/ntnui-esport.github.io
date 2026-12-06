@@ -21,7 +21,10 @@ NTNUI E-Sport Inhouse Bot isn't endorsed by Riot Games and doesn't reflect the v
 The bot is written in JavaScript with [discord.js](https://discord.js.org/) and runs on Node.js 18.17 or newer.
 
 - `src/`: the bot itself (`src/index.js` starts it, features live in `src/modules/`)
-- `tests/simulate.js`: a full simulated run of every feature (`npm test`)
+- `tests/simulate.js`: a full simulated run of every feature; `tests/unit/`: focused tests. `npm test` runs both
+  (GitHub runs them automatically on every pull request).
+- `docs/BACKUPS.md`: how the data is protected, and how to restore a backup or roll back an update
+- `CHANGELOG.md`: what changed in each version
 - `assets/`: images and fonts used in the bot's cards
 - `bot.env.example`: the settings the bot needs. Copy it to `bot.env` and fill it in. `bot.env` holds the bot's secrets and is never committed.
 
