@@ -30,11 +30,11 @@ const picFile = (gid, game) => { const p = pics(gid)[slug(game)]; return p ? pat
 const picVersion = (gid, game) => pics(gid)[slug(game)]?.at ?? 0;
 
 async function savePicture(gid, game, url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-  if (res.status !== 200) throw new Error(`download failed (HTTP ${res.status})`);
-  const type = res.headers.get('content-type') ?? '';
+  const res = await require('../util/http').request(url, { service: 'pictures', timeoutMs: 15_000, retries: 1, parse: 'buffer' });
+  if (!res.ok || !res.body) throw new Error(`download failed (${res.status ? `HTTP ${res.status}` : 'no answer'})`);
+  const type = res.type ?? '';
   if (!/image\/(png|jpe?g|webp)/.test(type)) throw new Error('that file isn\'t a PNG, JPG or WebP picture');
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = res.body;
   if (buf.length > 8 * 1024 * 1024) throw new Error('the picture is bigger than 8 MB');
   fs.mkdirSync(COVERS, { recursive: true });
   const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg';
@@ -78,9 +78,9 @@ async function builtInArt(game, seed) {
 const artCache = new Map(); // url → base64 (keeps the last few)
 async function fetchB64(url) {
   if (artCache.has(url)) return artCache.get(url);
-  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-  if (res.status !== 200) return null;
-  const b64 = Buffer.from(await res.arrayBuffer()).toString('base64');
+  const buf = await require('../util/http').getBuffer(url, { service: 'pictures', timeoutMs: 15_000 });
+  if (!buf) return null;
+  const b64 = buf.toString('base64');
   artCache.set(url, b64);
   if (artCache.size > 12) artCache.delete(artCache.keys().next().value);
   return b64;

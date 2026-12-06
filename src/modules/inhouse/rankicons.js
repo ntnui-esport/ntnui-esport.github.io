@@ -7,22 +7,14 @@
 //     assets/emojis and they're used automatically (the normal emoji sync uploads them).
 // If anything can't be fetched, the lobby simply shows the rank text without an emblem.
 
-const I = () => require('./index')._;
 const { LOL_TIERS, VAL_TIERS } = require('./games');
 
 const emojis = new Map(); // 'lol:gold' → '<:rk_lol_gold:123>'
 const CDRAGON = 'https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images';
 
-async function getBuf(url) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': 'NTNUI-Esport-Inhouse-Bot' } });
-    if (res.status !== 200) return null;
-    return Buffer.from(await res.arrayBuffer());
-  } catch { return null; }
-}
-async function getJson(url) {
-  try { const res = await fetch(url, { signal: AbortSignal.timeout(10_000) }); return res.status === 200 ? res.json() : null; } catch { return null; }
-}
+const http = require('../../util/http');
+const getBuf = (url) => http.getBuffer(url, { service: 'icons', timeoutMs: 10_000 });
+const getJson = (url) => http.getJson(url, { service: 'icons', timeoutMs: 10_000 }).catch(() => null);
 
 /** Cut away empty (transparent) edges, so every emblem fills its emoji the same way (Emerald's source has lots of padding). */
 function trim(buf) {

@@ -14,7 +14,6 @@ const {
 } = require('discord.js');
 
 const I = () => require('./index')._;
-const VOLUNTEER_MS = () => (I().settings.captainVolunteerSeconds ?? 30) * 1000;
 const V2 = MessageFlags.IsComponentsV2;
 const PREFS = {
   want: { label: 'I Want to Captain', emoji: '👑', text: '👑 **I want to captain** — you get it whenever possible' },

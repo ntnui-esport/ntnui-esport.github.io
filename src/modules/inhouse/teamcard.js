@@ -26,14 +26,12 @@ const clean = (s) => String(s ?? '').replace(/[^ -ɏ]/g, '').replace(/\s+/g, ' '
 async function b64(url) {
   if (!url) return null;
   if (bufCache.has(url)) return bufCache.get(url);
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-    if (res.status !== 200) return null;
-    const v = Buffer.from(await res.arrayBuffer()).toString('base64');
-    if (bufCache.size > 400) bufCache.delete(bufCache.keys().next().value);
-    bufCache.set(url, v);
-    return v;
-  } catch { return null; }
+  const buf = await require('../../util/http').getBuffer(url, { service: 'avatars', timeoutMs: 6000 });
+  if (!buf) return null;
+  const v = buf.toString('base64');
+  if (bufCache.size > 400) bufCache.delete(bufCache.keys().next().value);
+  bufCache.set(url, v);
+  return v;
 }
 
 /** Changes whenever the teams/captains/ranks change → new picture URL, so Discord fetches it again. */

@@ -599,7 +599,6 @@ const command = new SlashCommandBuilder()
     .addChannelOption((o) => o.setName('alert_channel').setDescription('Board channel that gets a warning when a team is short')
       .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)));
 
-const semesterConfirm = new Map(); // token → { gid, sem, at }
 
 async function applySemester(client, gid, sem) {
   const a = ak(gid);

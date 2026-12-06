@@ -13,11 +13,8 @@ const loading = {};
 
 const norm = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
 
-async function getJson(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'NTNUI-Esport-Inhouse-Bot' } });
-  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
+const http = require('../../util/http');
+const getJson = (url) => http.getJson(url, { service: 'maps', timeoutMs: 8000 });
 
 /** Load the map list for a game (at most once a day; failures retry after 10 minutes). */
 async function warm(game) {

@@ -3,6 +3,22 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.2.0 · Bot 2.0, phase 2: architecture (December 2026)
+
+No `npm install` and no `npm run deploy` needed. Nothing changes for players or staff: this release is about
+making the bot easier and safer to work on.
+
+- The 5,000-line `inhouse/index.js` is split into 20 feature files (queue, ready checks, matches, results,
+  economy, profiles, …). The split was done with a scope-aware script so every reference is exact, and the full
+  simulation passes unchanged.
+- One shared download helper: map lists, champion data, icons, emblems, avatars and pictures all use
+  `src/util/http.js` now (timeouts, retries, de-duplication) instead of eight separate copies.
+- Shared error handling (`src/util/safe.js`). The inhouse 30-second tick is now small isolated jobs, plus one
+  per match: before, one error skipped everything after it in that tick (schedules, cleanup, backups).
+- Removed code that nothing used.
+- New developer docs: `docs/ARCHITECTURE.md` (map of the code, data rules, decisions) and `CONTRIBUTING.md`.
+- New tests: shared error handling, and a check that a failing tick job doesn't stop the others.
+
 ## 1.1.0 · Bot 2.0, phase 1: stabilisation (December 2026)
 
 Needs `npm install` (security update of a package). No `npm run deploy` needed.

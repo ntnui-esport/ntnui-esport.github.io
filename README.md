@@ -23,6 +23,7 @@ The bot is written in JavaScript with [discord.js](https://discord.js.org/) and 
 - `src/`: the bot itself (`src/index.js` starts it, features live in `src/modules/`)
 - `tests/simulate.js`: a full simulated run of every feature; `tests/unit/`: focused tests. `npm test` runs both
   (GitHub runs them automatically on every pull request).
+- `docs/ARCHITECTURE.md`: how the code is organised (start here); `CONTRIBUTING.md`: how to work on it and release
 - `docs/BACKUPS.md`: how the data is protected, and how to restore a backup or roll back an update
 - `CHANGELOG.md`: what changed in each version
 - `assets/`: images and fonts used in the bot's cards
