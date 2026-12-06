@@ -5,6 +5,7 @@ The Discord bot for **NTNUI E-Sport**, the esports group of NTNUI, the student s
 ## What it does
 - **Inhouse games:** members queue in Discord and the bot makes balanced 5v5 teams for League of Legends, Valorant and Overwatch.
 - **League draft:** captains ban and pick champions together inside Discord.
+- **Valorant map veto:** a veto website like the League draft. The map pool is shown first so teams can plan, then a coin toss, a side pick and alternating bans until one map is left. Players open it with their own 🔑 link, so only a team's players can take its captain seat.
 - **Match tracking:** results, match history and simple stats for our members.
 - **Club life:** event reminders, volleyball sign-ups, support tickets and more.
 

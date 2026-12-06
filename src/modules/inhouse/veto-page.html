@@ -6,443 +6,601 @@
 <title>NTNUI E-Sport · Map Veto</title>
 <link rel="icon" href="/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600&family=Poiret+One&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#000;--panel:#0b0a0d;--panel2:#141217;--line:#1f1b24;--text:#e8eaf0;--muted:#8b93a7;--dim:#5b6378;--blue:#3b82f6;--blue2:rgba(59,130,246,.16);--red:#ef4444;--red2:rgba(239,68,68,.16);--gold:#F28BE6;--brand:#E05AD0;--ok:#22c55e}
+/* Same platform as the League draft: club colours, Anton headings, Inter text, team colours for whose turn it is. */
+:root{
+  --fh:"Anton",Impact,"Arial Narrow",sans-serif; --fb:"Inter",system-ui,sans-serif;
+  --bg:#0D0B10; --panel:#1A1620; --panel2:#221C29; --line:#2A2433; --text:#F4F1F7; --muted:#A9A1B3; --dim:#8E86A0;
+  --club:#8C007E; --you:#E05AD0; --you2:rgba(224,90,208,.14);
+  --blue:#3B82F6; --blue2:rgba(59,130,246,.14); --red:#EF4444; --red2:rgba(239,68,68,.14);
+  --atk:#FF6B77; --def:#4FD1E6;
+  --ac:var(--you); --ac2:var(--you2);
+}
+body.turn-blue{--ac:var(--blue);--ac2:var(--blue2)} body.turn-red{--ac:var(--red);--ac2:var(--red2)}
 *{box-sizing:border-box}
-html{background:#000}
-body{margin:0;min-height:100vh;background:#000;color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.cond,.tname,.clock .ph,.clock .sec,.lock,.seat .big,.join h1,.done .big,.watch .vs{font-family:"Barlow Condensed",Inter,system-ui,sans-serif}
-button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 16px;cursor:pointer;transition:background .12s,border-color .12s,transform .05s}
-button:hover:not(:disabled){border-color:#3a4256;background:#222839}
-button:active:not(:disabled){transform:scale(.98)}
-button:disabled{opacity:.4;cursor:not-allowed}
-input{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;outline:none}
-input:focus{border-color:var(--brand)}
-header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:#000}
-header img{width:34px;height:34px;border-radius:8px}
-header .t1{font-weight:600}
-header .t2{font-size:13px;color:var(--muted)}
-header .right{margin-left:auto;font-size:13px;color:var(--muted)}
-main{margin:0;padding:16px 24px 20px}
-.center{text-align:center}
-.muted{color:var(--muted)}
-.small{font-size:13px}
-/* join screen */
-.join h1{font-size:26px;margin:8px 0 2px}
-.seats{display:grid;grid-template-columns:repeat(2,minmax(0,300px));justify-content:center;gap:16px;margin:24px 0 14px}
-.seat{border:2px solid var(--line);border-radius:16px;padding:26px 18px;background:var(--panel);text-align:center;cursor:pointer;transition:transform .1s,border-color .15s}
-.seat:hover{transform:translateY(-2px)}
-.seat .big{font-size:22px;font-weight:700;margin-top:6px}
-.seat .st{font-size:13px;margin-top:6px;color:var(--muted)}
-.seat.blue{border-color:rgba(59,130,246,.5)} .seat.blue .big{color:var(--blue)}
-.seat.red{border-color:rgba(239,68,68,.5)} .seat.red .big{color:var(--red)}
-.seat.mine.blue{background:var(--blue2);border-color:var(--blue)} .seat.mine.red{background:var(--red2);border-color:var(--red)}
-.seat.taken{cursor:default;opacity:.85}
-.seat .icon{font-size:34px}
-.spec{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:10px 22px}
-.readybtn{font-size:18px;font-weight:700;padding:14px 40px;border-radius:14px;margin-top:6px}
-.readybtn.blue{background:var(--blue);border-color:var(--blue)} .readybtn.red{background:var(--red);border-color:var(--red)}
-.foot{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:26px}
-.link{background:none;border:none;color:var(--muted);text-decoration:underline;padding:4px 6px;font-size:13px}
-.link:hover:not(:disabled){background:none;color:var(--text)}
-/* board */
-.top{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,560px) minmax(220px,1fr);gap:24px;align-items:center;margin-bottom:18px}
-.tname{font-weight:700;font-size:30px;letter-spacing:.04em;text-transform:uppercase} .tname.blue{color:var(--blue)} .tname.red{color:var(--red);text-align:right}
-.sideb{display:inline-flex;align-items:center;gap:6px;margin-top:6px;padding:4px 12px;border-radius:999px;font:600 15px "Barlow Condensed",Inter,sans-serif;letter-spacing:.14em;background:rgba(255,255,255,.06);color:var(--muted)}
-.sideb.atk{background:rgba(255,70,85,.16);color:#ff8a94} .sideb.def{background:rgba(34,211,238,.14);color:#7de6f5}
-.top .r{text-align:right}
-.clock{text-align:center}
-.bar{width:300px;max-width:100%;height:6px;border-radius:99px;background:rgba(255,255,255,.08);margin:10px auto 0;overflow:hidden;display:flex;justify-content:center}
-.bar i{display:block;height:100%;border-radius:99px;transition:width .25s linear,background .2s}
-.clock .ph{font-size:17px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);font-family:"Barlow Condensed",Inter,sans-serif}
-.clock .ph.blue{color:var(--blue)} .clock .ph.red{color:var(--red)}
-.clock .sec{font-size:64px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;font-family:"Barlow Condensed",Inter,sans-serif}
-.clock .sec.low{color:var(--red)}
-.clock .gg{font:700 46px "Barlow Condensed",Inter,sans-serif;color:var(--ok);letter-spacing:.06em}
-.pill{display:inline-block;padding:4px 14px;border-radius:999px;font-size:14px;font-weight:600}
-.pill.blue{background:var(--blue2);color:#8fb8ff} .pill.red{background:var(--red2);color:#ff9a9a}
-.stage{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;min-height:calc(100vh - 290px);display:flex;flex-direction:column}
-.msg{text-align:center;margin-bottom:14px;min-height:26px}
-/* coin */
-.coinwrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;perspective:900px}
-.coin{width:190px;height:190px;position:relative;transform-style:preserve-3d}
-.coin .f{position:absolute;inset:0;border-radius:50%;display:flex;align-items:center;justify-content:center;backface-visibility:hidden;font:700 34px "Barlow Condensed",Inter,sans-serif;letter-spacing:.12em;color:#fff;box-shadow:inset 0 0 0 8px rgba(255,255,255,.18),inset 0 0 40px rgba(0,0,0,.35),0 18px 50px rgba(0,0,0,.5)}
-.coin .f.b{background:radial-gradient(circle at 35% 30%,#7fb0ff,#2563eb 55%,#1e3a8a)}
-.coin .f.r{background:radial-gradient(circle at 35% 30%,#ff9a9a,#dc2626 55%,#7f1d1d);transform:rotateY(180deg)}
-.coin.spin1{animation:flip1 3.6s cubic-bezier(.2,.75,.25,1) forwards}
-.coin.spin2{animation:flip2 3.6s cubic-bezier(.2,.75,.25,1) forwards}
-.coin.show2{transform:rotateY(180deg)}
-@keyframes flip1{0%{transform:translateY(0) rotateY(0)}35%{transform:translateY(-90px) rotateY(1080deg)}100%{transform:translateY(0) rotateY(2160deg)}}
-@keyframes flip2{0%{transform:translateY(0) rotateY(0)}35%{transform:translateY(-90px) rotateY(1080deg)}100%{transform:translateY(0) rotateY(2340deg)}}
-.toss{font:700 40px "Barlow Condensed",Inter,sans-serif;letter-spacing:.1em;text-transform:uppercase;opacity:0;transition:opacity .4s}
-.toss.on{opacity:1} .toss.blue{color:var(--blue)} .toss.red{color:var(--red)}
-.sides{display:flex;gap:18px;flex-wrap:wrap;justify-content:center}
-.sbtn{min-width:230px;padding:22px 30px;border-radius:16px;font:700 30px "Barlow Condensed",Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase;border:2px solid transparent}
-.sbtn.atk{background:linear-gradient(180deg,#ff4655,#b91c2c);border-color:#ff6b77} .sbtn.def{background:linear-gradient(180deg,#22b8cf,#0e7490);border-color:#4fd1e6}
-.sbtn small{display:block;font:500 13px Inter,sans-serif;letter-spacing:0;text-transform:none;opacity:.85;margin-top:2px}
-/* maps */
-.maps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:minmax(170px,1fr);gap:14px;flex:1}
-.mp{position:relative;min-height:170px;border-radius:12px;overflow:hidden;border:2px solid var(--line);background:#0b0a0d center/cover no-repeat;display:flex;align-items:flex-end;cursor:default;transition:transform .12s,border-color .15s,filter .2s,opacity .2s;user-select:none}
-.mp::before{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.85),rgba(0,0,0,.1) 60%)}
-.mp .n{position:relative;padding:14px 18px;font:700 40px "Barlow Condensed",Inter,sans-serif;letter-spacing:.08em;text-transform:uppercase;text-shadow:0 2px 10px rgba(0,0,0,.8)}
-.mp .tag{position:absolute;top:10px;left:10px;z-index:1;padding:3px 9px;border-radius:7px;font:600 13px "Barlow Condensed",Inter,sans-serif;letter-spacing:.14em}
-.mp.can{cursor:pointer} .mp.can:hover{transform:translateY(-2px);border-color:#4a3f6b}
-.mp.ban{filter:grayscale(1);opacity:.4} .mp.ban::after{content:"";position:absolute;left:-20px;right:-20px;top:50%;height:4px;background:#e5484d;transform:rotate(-18deg);box-shadow:0 0 12px rgba(229,72,77,.6)}
-.tag.blue{background:#1e3a8a;color:#bfdbfe} .tag.red{background:#7f1d1d;color:#fecaca}
-.mp.hov.blue{border-color:var(--blue);box-shadow:0 0 0 4px rgba(59,130,246,.18)} .mp.hov.red{border-color:var(--red);box-shadow:0 0 0 4px rgba(239,68,68,.18)}
-.tag.hblue{background:var(--blue);color:#fff} .tag.hred{background:var(--red);color:#fff}
-.actions{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:16px}
-.lock{font:700 22px "Barlow Condensed",Inter,sans-serif;padding:12px 44px;letter-spacing:.1em;text-transform:uppercase;border-radius:12px;min-width:300px}
-.lock.blue{background:var(--blue);border-color:var(--blue)} .lock.red{background:var(--red);border-color:var(--red)}
-/* reveal */
-.reveal{position:relative;border-radius:16px;overflow:hidden;min-height:min(560px,60vh);background:#0b0a0d center/cover no-repeat;display:flex;flex-direction:column;justify-content:flex-end;padding:30px;animation:rise .7s ease-out}
-.reveal::before{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.92),rgba(0,0,0,.25) 65%,rgba(0,0,0,.1))}
-.reveal>*{position:relative}
-.reveal .k{font:600 16px "Barlow Condensed",Inter,sans-serif;letter-spacing:.3em;color:var(--gold)}
-.reveal .big{font:700 110px/1 "Barlow Condensed",Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;text-shadow:0 4px 30px rgba(0,0,0,.7)}
-.reveal .who{display:flex;gap:12px;flex-wrap:wrap;margin-top:14px}
-.reveal .who span{padding:8px 16px;border-radius:10px;font:700 20px "Barlow Condensed",Inter,sans-serif;letter-spacing:.12em}
-.who .b{background:rgba(59,130,246,.85)} .who .r{background:rgba(239,68,68,.85)}
-.bannedrow{margin-top:14px;color:var(--muted);font-size:14px;text-align:center}
-@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
-.wanted{margin-top:22px;text-align:center}
-.wanted h3{margin:0 0 4px;font:700 26px "Barlow Condensed",Inter,sans-serif;letter-spacing:.12em;color:#f5a524}
-.wcards{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:12px}
-.wcard{width:170px;padding:16px 12px 14px;border-radius:14px;background:linear-gradient(180deg,rgba(245,165,36,.14),rgba(20,14,32,.9));border:1px solid rgba(245,165,36,.4)}
-.wcard img{width:96px;height:96px;border-radius:50%;object-fit:cover;border:3px solid #f5a524;display:block;margin:0 auto 10px;box-shadow:0 0 22px rgba(245,165,36,.35)}
-.wcard .n{font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wcard .s{font-size:13px;color:var(--muted)} .wcard .r{margin-top:6px;font-weight:600;color:#ffd58a;font-size:14px}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2a1418;border:1px solid #5c2a31;color:#ffb4b4;padding:10px 18px;border-radius:12px;font-size:14px;display:none;z-index:9}
-.over{padding:60px 10px;text-align:center}
-@media (max-width:900px){
-  .top{grid-template-columns:1fr 1fr;text-align:center} .top .clock{grid-column:1 / -1;order:-1} .tname.red,.top .r{text-align:center}
-  .maps{grid-template-columns:1fr 1fr;grid-auto-rows:110px} .mp{min-height:110px} .mp .n{font-size:22px;padding:8px 12px}
-  .reveal .big{font-size:64px} .seats{grid-template-columns:1fr 1fr} .clock .sec{font-size:44px} .bar{width:200px}
-  .coin{width:140px;height:140px} .sbtn{min-width:150px;font-size:24px}
-  .tname{font-size:22px} .mp .tag{font-size:11px;white-space:nowrap;letter-spacing:.08em}
-}
-/* ── ▌Broadcast theme ─────────────────────────────────────────
-   Pro-draft look: black, sharp, one bold narrow font. Team colours as solid bars.
-   Pink only means "you / now". Motion instead of ornaments. */
-:root{--you:#E05AD0;--you2:rgba(224,90,208,.16);--muted:#a1a7b8;--dim:#8a90a2;--line:#22202a;--panel:#0c0b0f;--panel2:#16141b}
-body,button,input{font-family:Inter,system-ui,sans-serif}
-header{border-bottom:1px solid var(--line)}
-.t1{font:700 16px "Barlow Condensed",Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase}
-.tname,.clock .ph,.clock .sec,.lock,.seat .big,.join h1,.pick .nm,.pick .tag,.pill,.lane,.vs,.watch .vs,.mp .n,.mp .tag,.sbtn,.sideb,.toss,.coin .f,.wanted h3,.reveal .k,.readybtn,.spec,.mini{font-family:"Barlow Condensed",Inter,sans-serif}
-/* Team names: bold, flat, team colour */
-.tname{font-weight:800;font-size:34px;letter-spacing:.05em;text-transform:uppercase;text-shadow:none}
-/* Clock: whose turn, big numbers, a bar that pulses at the end */
-.clock .ph{font-weight:700;font-size:18px;letter-spacing:.14em}
-.clock .sec{font-weight:800;font-size:84px;line-height:.95;letter-spacing:0;font-variant-numeric:tabular-nums;text-shadow:none}
-.bar{height:6px;border-radius:0;width:340px}
-.bar i{border-radius:0;box-shadow:none!important}
-.bar i.urgent{animation:pulse .5s ease-in-out infinite alternate}
-@keyframes pulse{from{opacity:1}to{opacity:.35}}
-.clock .sec.low{animation:pulse .5s ease-in-out infinite alternate}
-/* Picks: team colour bar down the outside edge */
-.picks{position:relative}
-.picks::before{content:"";position:absolute;top:0;bottom:0;left:-12px;width:4px;background:var(--blue)}
-.picks.red::before{left:auto;right:-12px;background:var(--red)}
-.pick{border-radius:4px}
-.pick .nm{font-weight:800;font-size:26px;letter-spacing:.03em;text-transform:uppercase}
-.pick .tag{font-weight:700;font-size:15px;letter-spacing:.1em;color:var(--muted)}
-.pick.act .tag{color:#fff}
-/* Lock-in slam */
-.pick.slam .img,.ban.slam img{animation:slam .45s cubic-bezier(.2,1.4,.4,1)}
-.pick.slam::after{content:"";position:absolute;inset:0;border-radius:4px;background:#fff;opacity:0;animation:flash .45s ease-out;pointer-events:none}
-@keyframes slam{from{transform:scale(1.18);filter:brightness(1.8)}to{transform:scale(1);filter:none}}
-@keyframes flash{0%{opacity:.55}100%{opacity:0}}
-/* Bans */
-.ban{border-radius:3px;border:1px solid var(--line);background:#0c0b0f}
-.ban.none::after{left:28%;right:28%;height:2px;background:#3a3f4d}
-/* Middle panel */
-.mid{border-radius:6px;border:1px solid var(--line)}
-.tools{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none}
-.tools::-webkit-scrollbar{display:none}
-.tools input{min-width:150px;flex:1 1 180px}
-.lane{flex:none;font-weight:700;font-size:16px;letter-spacing:.04em;text-transform:uppercase;padding:7px 11px;border-radius:4px;white-space:nowrap}
-.lane.on{border-color:var(--you)!important;color:#fff!important;background:var(--you2)!important}
-.ch{border-radius:4px} .ch img{border-radius:3px}
-.ch .n{font-size:12px}
-.ch.sel{border-color:var(--you)!important;box-shadow:0 0 0 2px var(--you)!important;background:var(--you2)!important}
-/* Pink = you / now */
-.pill.blue,.pill.red,.pill{background:var(--you2);color:#f6c4ef;font-weight:700;font-size:16px;letter-spacing:.06em;text-transform:uppercase;border-radius:4px}
-.lock,.lock.blue,.lock.red{background:var(--you)!important;border-color:var(--you)!important;color:#fff;font-weight:800;font-size:26px;letter-spacing:.06em;text-transform:uppercase;border-radius:6px;box-shadow:0 8px 30px -10px rgba(224,90,208,.8)}
-.lock:disabled{background:#1b1920!important;border-color:#2a2732!important;color:#6f7484;box-shadow:none}
-.mini{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:16px;letter-spacing:.04em}
-.ico{width:16px;height:16px;flex:none;vertical-align:-3px}
-.sbtn .ico,.sideb .ico,.seat .icon .ico{width:.85em;height:.85em;vertical-align:-.08em}
-/* Spectator panel */
-.watch .vs{font-weight:800;font-size:96px;letter-spacing:.06em;color:#2a2733}
-.fact{font-style:normal}
-/* Join screen */
-.join h1{font-weight:800;font-size:52px;letter-spacing:.04em;text-transform:uppercase}
-.seat{border-radius:6px} .seat .big{font-weight:800;font-size:28px;letter-spacing:.06em;text-transform:uppercase}
-.seat .icon svg{width:34px;height:34px}
-.readybtn,.spec{border-radius:6px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
-.readybtn.blue,.readybtn.red{background:var(--you);border-color:var(--you)}
-.link{display:inline-flex;align-items:center;gap:5px}
-/* ✦ The one Deco moment: the finish */
-.done .big,.reveal .big{font-family:"Poiret One","Barlow Condensed",sans-serif!important;font-weight:400!important;letter-spacing:.14em}
-.done .big{font-size:58px;color:#fff}
-/* Phones */
-@media (max-width:900px){
-  .top{gap:10px 12px} .tname{font-size:22px}
-  .bans{gap:4px;justify-content:center;flex-wrap:nowrap}
-  .ban{width:30px!important;height:30px!important;flex:0 0 30px!important}
-  .clock .sec{font-size:56px} .bar{width:220px}
-  .picks::before{left:-7px;width:3px} .picks.red::before{right:-7px}
-  .pick .nm{font-size:18px}
-  /* Your turn: champions first, compact picks, Lock in stuck to the bottom */
-  body.myturn .board .mid{order:-1}
-  body.myturn .picks{grid-template-rows:repeat(5,38px)!important}
-  body.myturn .pick .nm{font-size:15px;padding:4px 8px}
-  body.myturn .pick .tag{font-size:12px}
-  .actions{position:sticky;bottom:0;z-index:5;background:linear-gradient(to top,#0c0b0f 70%,rgba(12,11,15,0));padding:12px 0 6px;margin-top:0}
-  .lock{font-size:22px;width:100%}
-  .grid{max-height:none}
-  .watch .vs{font-size:64px}
-  .join h1{font-size:38px}
-}
-html,body{overflow-x:hidden}
+html{background:var(--bg)}
+body{margin:0;min-height:100vh;background:transparent;color:var(--text);font:500 15px/1.5 var(--fb);overflow-x:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.45}
+.h{font-family:var(--fh);font-weight:400;text-transform:uppercase;letter-spacing:.03em}
+.ico{width:1em;height:1em;flex:none;vertical-align:-.12em}
 
-/* smooth: the timer bar shrinks with transform, not width */
-.bar i{width:100%!important;transform-origin:center;transition:transform .26s linear,background .2s;will-change:transform}
+/* background glow: screen-sized gradients, switched in one step (fading a full-screen glow is what lags) */
+.stage{position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--bg);contain:strict}
+.stage i{position:absolute;inset:0;opacity:0}
+.stage .p{opacity:1;background:radial-gradient(70% 55% at 50% 0%,rgba(140,0,126,.30),rgba(140,0,126,0))}
+.stage .b{background:radial-gradient(60% 80% at 0% 50%,rgba(59,130,246,.22),rgba(59,130,246,0))}
+.stage .r{background:radial-gradient(60% 80% at 100% 50%,rgba(239,68,68,.20),rgba(239,68,68,0))}
+body.turn-blue .stage .b,body.turn-red .stage .r{opacity:1}
+body.turn-blue .stage .p,body.turn-red .stage .p{opacity:.45}
+
+header{display:flex;align-items:center;gap:12px;padding:10px 20px;border-bottom:1px solid var(--line)}
+header img{width:32px;height:32px;border-radius:8px}
+header .t1{font:400 17px var(--fh);letter-spacing:.06em;text-transform:uppercase}
+header .t2{font-size:13px;color:var(--muted)}
+header .right{margin-left:auto;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
+main{padding:14px 16px 18px;max-width:1720px;margin:0 auto}
+
+/* ── top: team names · clock · team names ── */
+.top{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,520px) minmax(220px,1fr);gap:16px;align-items:end;margin-bottom:12px}
+.tn{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.tn.red{align-items:flex-end;text-align:right}
+.tn .nm{font:400 44px/1 var(--fh);letter-spacing:.04em;text-transform:uppercase}
+.tn.blue .nm{color:var(--blue)} .tn.red .nm{color:var(--red)}
+.tn .cap{font-size:14px;color:var(--muted)} .tn .cap b{color:var(--text);font-weight:600}
+.sideb{display:inline-flex;align-items:center;gap:6px;padding:3px 12px;border-radius:4px;font:400 17px var(--fh);letter-spacing:.12em;text-transform:uppercase;border:1px solid transparent}
+.sideb.atk{color:var(--atk);border-color:rgba(255,107,119,.45);background:rgba(255,107,119,.10)} .sideb.def{color:var(--def);border-color:rgba(79,209,230,.45);background:rgba(79,209,230,.10)}
+.clock{text-align:center}
+.clock .ph{font:400 19px var(--fh);letter-spacing:.14em;text-transform:uppercase;color:var(--ac)}
+.clock .sec{font:400 76px/1 var(--fh);font-variant-numeric:tabular-nums;margin-top:2px}
+.clock .sec.low{color:var(--red)}
+.clock .sec.word{font-size:46px;line-height:1.25;letter-spacing:.06em;text-transform:uppercase}
+.bar{width:340px;max-width:100%;height:5px;background:rgba(255,255,255,.08);margin:8px auto 0;overflow:hidden}
+.bar i{display:block;height:100%;width:100%;background:var(--ac);transform-origin:center;transition:transform .26s linear}
+.bar i.urgent{animation:blink .5s ease-in-out infinite alternate}
+@keyframes blink{from{opacity:1}to{opacity:.35}}
+
+/* ── board: team panel · map pool · team panel ── */
+.board{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,1180px) minmax(220px,1fr);gap:16px;align-items:stretch}
+.team{position:relative;display:flex;flex-direction:column;gap:12px;min-width:0}
+.team::before{content:"";position:absolute;top:0;bottom:0;width:4px;background:var(--blue);left:-10px}
+.team.red::before{left:auto;right:-10px;background:var(--red)}
+body.turn-blue .team.blue::before{box-shadow:0 0 18px var(--blue)} body.turn-red .team.red::before{box-shadow:0 0 18px var(--red)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.lbl{font:400 14px var(--fh);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.seat .who{font-weight:700;font-size:17px}
+.seat .st{display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--panel2);color:var(--muted)}
+.seat .st.ok{background:rgba(34,197,94,.14);color:#86efac}
+.seat .st.open{background:transparent;border:1px dashed var(--line)}
+.seat .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:9px 14px;font-weight:600;font-size:14px;transition:background .12s,border-color .12s}
+.btn:hover:not(:disabled){border-color:#4a3f5c}
+.btn.blue{background:var(--blue);border-color:var(--blue);color:#fff} .btn.red{background:var(--red);border-color:var(--red);color:#fff}
+.btn.ghost{background:transparent}
+.roster{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.roster li{display:flex;align-items:center;gap:8px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.roster li.c{color:var(--text);font-weight:600}
+.roster li .k{font:400 12px var(--fh);letter-spacing:.12em;padding:1px 6px;border-radius:3px;background:var(--panel2);color:var(--muted)}
+.bans{display:flex;flex-direction:column;gap:6px}
+.bans .b{display:flex;align-items:center;gap:10px;min-height:40px}
+.bans .b .th{width:64px;height:36px;border-radius:4px;background:#000 center/cover no-repeat;filter:grayscale(1) brightness(.6);flex:none;position:relative;overflow:hidden}
+.bans .b .th::after{content:"";position:absolute;left:-8px;right:-8px;top:50%;height:2px;background:var(--red);transform:rotate(-20deg)}
+.team.blue .bans .b .th::after{background:var(--blue)}
+.bans .b .n{font:400 18px var(--fh);letter-spacing:.06em;text-transform:uppercase}
+.bans .b .x{font-size:12px;color:var(--dim)}
+.bans .empty{font-size:13px;color:var(--dim)}
+.undo{margin-top:10px;font-size:13px}
+
+.mid{position:relative;display:flex;flex-direction:column;min-width:0;border:1px solid rgba(224,90,208,.34);border-radius:14px;background:linear-gradient(180deg,#1E1626,#150F1B);padding:12px;box-shadow:0 0 0 1px rgba(224,90,208,.12),0 0 34px rgba(140,0,126,.22)}
+body.myturn .mid{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac),0 0 40px color-mix(in srgb,var(--ac) 35%,transparent)}
+.pool{display:flex;flex-wrap:wrap;justify-content:center;align-content:stretch;gap:10px;flex:1;min-height:440px}
+.pool>.mp{flex:0 0 calc((100% - (var(--cols,4) - 1) * 10px) / var(--cols,4))}
+.mp{position:relative;border-radius:10px;overflow:hidden;background:#09080b;border:2px solid transparent;display:flex;align-items:flex-end;min-height:150px;user-select:none;transition:border-color .1s}
+.mp .img{position:absolute;inset:0;background:#141118 center/cover no-repeat;transition:filter .25s}
+.mp::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(8,6,10,.92),rgba(8,6,10,.05) 58%);pointer-events:none}
+.mp .n{position:relative;z-index:2;padding:12px 14px;font:400 34px/1 var(--fh);letter-spacing:.06em;text-transform:uppercase;text-shadow:0 2px 12px rgba(0,0,0,.8)}
+.mp .no{position:absolute;z-index:2;top:10px;left:12px;font:400 14px var(--fh);letter-spacing:.12em;color:rgba(255,255,255,.7)}
+.mp .tag{position:absolute;z-index:3;top:10px;right:10px;padding:3px 9px;border-radius:4px;font:400 13px var(--fh);letter-spacing:.12em;text-transform:uppercase;color:#fff;display:none}
+.mp.can{cursor:pointer}
+.mp.can:hover{border-color:rgba(255,255,255,.35)}
+.mp.hov{border-color:var(--ac)} .mp.hov .tag{display:block;background:var(--ac)}
+.mp.hov.blue{border-color:var(--blue)} .mp.hov.blue .tag{background:var(--blue)} .mp.hov.red{border-color:var(--red)} .mp.hov.red .tag{background:var(--red)}
+.mp.ban .img{filter:grayscale(1) brightness(.38)}
+.mp.ban .n{color:#8d8698;text-decoration:line-through;text-decoration-thickness:3px}
+.mp.ban .slash{position:absolute;z-index:2;left:-10%;right:-10%;top:50%;height:4px;transform:rotate(-14deg)}
+.mp.ban.by1 .slash{background:var(--blue)} .mp.ban.by2 .slash{background:var(--red)}
+.mp.ban .tag{display:block} .mp.ban.by1 .tag{background:#1e3a8a} .mp.ban.by2 .tag{background:#7f1d1d}
+.mp.fresh .slash{animation:slash .45s cubic-bezier(.2,.8,.2,1) both}
+.mp.fresh .img{animation:dim .45s ease-out both}
+@keyframes slash{from{transform:rotate(-14deg) scaleX(0)}to{transform:rotate(-14deg) scaleX(1)}}
+@keyframes dim{from{filter:grayscale(0) brightness(1.6)}to{filter:grayscale(1) brightness(.38)}}
+.mp.pick{border-color:#fff}
+.mp.pick .n{font-size:42px}
+
+/* the band under the pool: what to do now */
+.band{display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap;min-height:74px;margin-top:12px;padding:10px 14px;border-radius:10px;background:rgba(13,11,16,.6);border:1px solid var(--line);text-align:center}
+.band .msg{font-size:15px;color:var(--muted)} .band .msg b{color:var(--text)}
+.band .big{font:400 26px var(--fh);letter-spacing:.06em;text-transform:uppercase}
+.go{font:400 24px var(--fh);letter-spacing:.08em;text-transform:uppercase;padding:12px 34px;border-radius:8px;border:0;background:var(--ac);color:#fff;min-width:260px}
+.go.ghost{background:transparent;border:1px solid var(--line);color:var(--muted)}
+.go:disabled{background:#241f2b;color:#776f84;opacity:1}
+.chips{display:flex;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:99px;font-size:13px;font-weight:600;background:var(--panel2);color:var(--muted)}
+.chip.ok{background:rgba(34,197,94,.14);color:#86efac}
+
+/* coin toss + side pick: a layer over the pool (the pool stays in view behind it) */
+.layer{position:absolute;inset:12px 12px 98px;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;border-radius:10px;background:rgba(13,11,16,.72);perspective:900px;animation:fade .3s ease-out both}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.coin{width:170px;height:170px;position:relative;transform-style:preserve-3d}
+.coin .f{position:absolute;inset:0;border-radius:50%;display:flex;align-items:center;justify-content:center;backface-visibility:hidden;font:400 30px var(--fh);letter-spacing:.12em;color:#fff;border:8px solid rgba(255,255,255,.18)}
+.coin .f.b{background:#2563eb} .coin .f.r{background:#dc2626;transform:rotateY(180deg)}
+.coin.spin1{animation:flip1 3.6s cubic-bezier(.2,.75,.25,1) forwards} .coin.spin2{animation:flip2 3.6s cubic-bezier(.2,.75,.25,1) forwards}
+.coin.show2{transform:rotateY(180deg)}
+@keyframes flip1{0%{transform:translateY(0) rotateY(0)}35%{transform:translateY(-80px) rotateY(1080deg)}100%{transform:translateY(0) rotateY(2160deg)}}
+@keyframes flip2{0%{transform:translateY(0) rotateY(0)}35%{transform:translateY(-80px) rotateY(1080deg)}100%{transform:translateY(0) rotateY(2340deg)}}
+.toss{font:400 40px var(--fh);letter-spacing:.08em;text-transform:uppercase;opacity:0;transition:opacity .35s}
+.toss.on{opacity:1} .toss.blue{color:var(--blue)} .toss.red{color:var(--red)}
+.sides{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
+.sbtn{min-width:220px;padding:18px 26px;border-radius:10px;font:400 30px var(--fh);letter-spacing:.12em;text-transform:uppercase;border:2px solid;background:transparent;display:flex;flex-direction:column;align-items:center;gap:2px;transition:background .12s}
+.sbtn small{font:500 13px var(--fb);letter-spacing:0;text-transform:none;color:var(--muted)}
+.sbtn.atk{color:var(--atk);border-color:var(--atk)} .sbtn.atk:hover{background:rgba(255,107,119,.14)}
+.sbtn.def{color:var(--def);border-color:var(--def)} .sbtn.def:hover{background:rgba(79,209,230,.14)}
+.wait{color:var(--muted)}
+
+/* final reveal */
+.reveal{position:absolute;inset:12px 12px 98px;z-index:6;border-radius:10px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:28px 30px;background:#09080b}
+.reveal .img{position:absolute;inset:0;background:#141118 center/cover no-repeat}
+.reveal::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(8,6,10,.95),rgba(8,6,10,.25) 62%,rgba(8,6,10,.05))}
+.reveal>*:not(.img){position:relative;z-index:2}
+.reveal .k{font:400 17px var(--fh);letter-spacing:.3em;text-transform:uppercase;color:var(--you)}
+.reveal .big{font:400 120px/1 var(--fh);letter-spacing:.05em;text-transform:uppercase}
+.reveal .who{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.reveal .who span{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:6px;font:400 20px var(--fh);letter-spacing:.1em;text-transform:uppercase;color:#fff}
+.reveal .who .b{background:var(--blue)} .reveal .who .r{background:var(--red)}
+.reveal.anim .img{animation:zoom 1.6s cubic-bezier(.2,.8,.2,1) both}
+.reveal.anim .k{animation:up .5s .35s ease-out both} .reveal.anim .big{animation:up .7s .5s cubic-bezier(.2,.8,.2,1) both} .reveal.anim .who{animation:up .5s .9s ease-out both}
+@keyframes zoom{from{transform:scale(1.14);filter:brightness(2)}to{transform:scale(1);filter:none}}
+@keyframes up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+
+/* progression: every step of the veto in order */
+.prog{display:flex;gap:6px;margin-top:14px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.prog::-webkit-scrollbar{display:none}
+.stp{flex:1 0 118px;min-width:118px;padding:8px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--line)}
+.stp .s1{font:400 12px var(--fh);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+.stp .s2{font:400 18px var(--fh);letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stp.t1{border-top-color:var(--blue)} .stp.t2{border-top-color:var(--red)}
+.stp.now{background:var(--ac2);border-color:var(--ac)} .stp.todo .s2{color:var(--dim)}
+.stp.dec{border-top-color:var(--you)} .stp.dec .s2{color:var(--you)}
+
+/* bounties */
+.wanted{margin-top:16px;text-align:center}
+.wanted .h{font-size:26px;letter-spacing:.12em;color:#f5a524}
+.wcards{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:10px}
+.wcard{width:170px;padding:14px 12px;border-radius:12px;background:var(--panel);border:1px solid rgba(245,165,36,.4)}
+.wcard img{width:88px;height:88px;border-radius:50%;object-fit:cover;border:3px solid #f5a524;display:block;margin:0 auto 8px}
+.wcard .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .wcard .s{font-size:13px;color:var(--muted)} .wcard .r{margin-top:6px;font-weight:600;color:#ffd58a;font-size:14px}
+
+.foot{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:14px}
+.link{background:none;border:0;color:var(--muted);text-decoration:underline;padding:4px 6px;font-size:13px;display:inline-flex;align-items:center;gap:5px}
+.link:hover{color:var(--text)}
+.fixbar{position:fixed;right:18px;bottom:18px;z-index:40;display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:min(560px,calc(100vw - 36px));padding:12px 16px;border-radius:12px;background:#1A1620;border:1px solid var(--you);box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.fixbar .t{font-size:14px} .fixbar .t b{font-weight:700}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2a1418;border:1px solid #5c2a31;color:#ffb4b4;padding:10px 18px;border-radius:12px;font-size:14px;display:none;z-index:50}
+.flash{position:fixed;left:0;right:0;top:42%;z-index:30;pointer-events:none;text-align:center;animation:flash 1.3s ease-out both}
+.flash b{display:inline-block;padding:8px 24px;font:400 44px var(--fh);white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis;letter-spacing:.08em;text-transform:uppercase;color:#fff;background:var(--fc,#7f1d1d)}
+@keyframes flash{0%{opacity:0;transform:scale(1.08)}12%{opacity:1;transform:none}75%{opacity:1}100%{opacity:0}}
+.over{padding:70px 10px;text-align:center}
+.litenote{position:fixed;left:10px;bottom:8px;z-index:20;background:transparent;border:0;color:var(--muted);font:500 11px var(--fb);opacity:.55;padding:4px 6px}
+.litenote:hover{opacity:1;color:var(--text)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ⚡ Lite mode: no glows, no fades, no motion — for browsers without graphics acceleration */
+body.lite .stage{display:none} body.lite .mid{box-shadow:none!important}
+body.lite *,body.lite *::before,body.lite *::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important;text-shadow:none!important}
+body.lite .team::before{box-shadow:none!important} body.lite .layer,body.lite .reveal{animation:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01s!important;animation-delay:0s!important}.flash{display:none}}
+
+/* short laptop screens: everything incl. the Ban button fits without scrolling */
+@media (min-width:901px) and (max-height:820px){
+  .tn .nm{font-size:34px} .clock .sec{font-size:54px} .clock .sec.word{font-size:34px} .top{margin-bottom:8px}
+  .pool{min-height:0} .mp{min-height:108px} .mp .n{font-size:28px} .band{min-height:60px;margin-top:8px} .go{font-size:20px;padding:9px 26px}
+  .layer,.reveal{bottom:80px} .reveal .big{font-size:84px} .prog{margin-top:10px} .stp{padding:6px 10px}
+}
+/* phones */
+@media (max-width:900px){
+  main{padding:10px 10px 90px}
+  .top{grid-template-columns:1fr 1fr;gap:6px 10px} .top .clock{grid-column:1/-1;order:-1}
+  .tn .nm{font-size:30px} .tn.red{align-items:flex-end}
+  .clock .sec{font-size:52px} .clock .sec.word{font-size:32px} .bar{width:220px}
+  .board{grid-template-columns:1fr 1fr;gap:12px}
+  .mid{grid-column:1/-1;order:-1;padding:8px}
+  .team::before{display:none}
+  .pool{--cols:2!important;min-height:0;gap:8px} .pool>.mp{flex-basis:calc((100% - 8px) / 2)}
+  .mp{min-height:96px} .mp .n{font-size:22px;padding:8px 10px} .mp.pick .n{font-size:24px} .mp .tag{font-size:11px;padding:2px 6px}
+  .layer,.reveal{inset:8px 8px 88px}
+  .band{position:sticky;bottom:0;z-index:8;background:#141118;margin:10px -8px -8px;border-radius:0 0 12px 12px}
+  .go{min-width:0;width:100%} .sbtn{min-width:140px;font-size:24px;padding:14px 18px}
+  .reveal .big{font-size:58px} .coin{width:120px;height:120px} .toss{font-size:28px}
+  .card{padding:12px} .bans .b .th{width:48px;height:28px} .bans .b .n{font-size:15px}
+  .fixbar{left:10px;right:10px;bottom:auto;top:10px;max-width:none}
+  .flash b{font-size:24px;padding:6px 14px}
+  .litenote{position:static;display:block;margin:10px auto 0}
+}
 </style>
 </head>
 <body>
+<div class="stage" aria-hidden="true"><i class="p"></i><i class="b"></i><i class="r"></i></div>
 <header>
   <img src="/logo.png" alt="" onerror="this.style.display='none'">
   <div><div class="t1">NTNUI E-Sport</div><div class="t2" id="sub">Valorant map veto</div></div>
   <div class="right" id="watching"></div>
 </header>
-<main id="app"><p class="center muted">Loading the veto…</p></main>
-<div class="toast" id="toast"></div>
+<main id="app"><p style="text-align:center;color:var(--muted)">Loading the veto…</p></main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="sr" id="live" aria-live="polite"></div>
 <script>
 (function () {
   const key = location.pathname.split('/')[2] || '';
   const app = document.getElementById('app');
-  const cid = sessionStorage.getItem('ntnui-cid') || Math.random().toString(36).slice(2, 12);
-  sessionStorage.setItem('ntnui-cid', cid);
-  const SEAT = 'ntnui-veto:' + key;
-  let seat = null; try { seat = JSON.parse(localStorage.getItem(SEAT) || 'null'); } catch (e) { seat = null; }
-  let S = null; let offset = 0; let lastTurnMine = false; let flipped = {}; let view = '';
+  const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const token = () => (seat && S && seat.epoch === S.epoch ? seat.token : (seat && !S ? seat.token : null));
+  const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
+  let cid = null; try { cid = sessionStorage.getItem('ntnui-cid'); if (!cid) { cid = Math.random().toString(36).slice(2, 12); sessionStorage.setItem('ntnui-cid', cid); } } catch (e) { cid = Math.random().toString(36).slice(2, 12); }
+
+  // 🔑 personal link (?me=…): remembered for this veto, then taken out of the address bar so it isn't shared by accident
+  const ME_KEY = 'ntnui-vme:' + key;
+  const qme = new URLSearchParams(location.search).get('me');
+  if (qme) { store.set(ME_KEY, qme); try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } }
+  const ME = qme || store.get(ME_KEY) || '';
+  const SEAT = 'ntnui-veto:' + key;
+  let seat = null; try { seat = JSON.parse(store.get(SEAT) || 'null'); } catch (e) { seat = null; }
+  const token = () => (seat && (!S || seat.epoch === S.epoch) ? seat.token : null);
+
+  let S = null; let offset = 0; let lastJson = ''; let autoSeatTried = -1;
+  let localHover = null; let hoverBusy = false; let hoverNext = null;
+  let poolKey = ''; let coinDone = {}; let revealKey = ''; let seenBans = -1; let seenEpoch = -1;
+
   const side = (t) => (t === 1 ? 'blue' : 'red');
   const Side = (t) => (t === 1 ? 'Blue' : 'Red');
   const svg = (d) => '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
   const ICON = {
-    restart: svg('<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/>'),
     eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+    restart: svg('<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/>'),
     shield: svg('<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/>'),
     swords: svg('<path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6M16 16l4 4M19 21l2-2"/><path d="M9.5 17.5L21 6V3h-3L6.5 14.5"/><path d="M11 19l-6-6M8 16l-4 4M5 21l-2-2"/>'),
+    check: svg('<path d="M5 12l5 5L20 7"/>'),
+    undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
   };
-  const SIDE = (s) => (s === 'attack' ? ICON.swords + ' Attack' : ICON.shield + ' Defense');
-  const SIDEU = (s) => (s === 'attack' ? ICON.swords + ' ATTACK' : ICON.shield + ' DEFENSE');
-  function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => { t.style.display = 'none'; }, 3200); }
-  function beep() { /* sounds removed — the glow and banners show whose turn it is */ }
+  const SIDEB = (s) => '<span class="sideb ' + (s === 'attack' ? 'atk' : 'def') + '">' + (s === 'attack' ? ICON.swords + ' Attack' : ICON.shield + ' Defense') + '</span>';
+  const mapOf = (id) => (S.pool.find((m) => m.id === id) || { id: id, name: id, image: null });
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => { t.style.display = 'none'; }, 3200); }
+  function say(msg) { $('live').textContent = msg; }
 
+  // ── talking to the bot ──
   async function act(action, extra) {
-    const body = Object.assign({ action: action, token: token() }, extra || {});
+    const body = Object.assign({ action: action, token: token(), me: ME || undefined }, extra || {});
     try {
       const r = await fetch('/api/v/' + key + '/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json();
-      if ('token' in j) { seat = j.token ? { token: j.token, epoch: j.state ? j.state.epoch : 0 } : null; if (seat) localStorage.setItem(SEAT, JSON.stringify(seat)); else localStorage.removeItem(SEAT); }
+      if ('token' in j) { seat = j.token ? { token: j.token, epoch: j.state ? j.state.epoch : 0 } : null; store.set(SEAT, seat ? JSON.stringify(seat) : null); }
       if (j.error) toast(j.error);
-      if (j.state) setState(j.state);
-    } catch (e) { toast('Connection problem — try again.'); }
+      if (j.state) { lastJson = ''; setState(j.state); }
+      return j;
+    } catch (e) { toast('Connection problem — try again.'); return { error: 'net' }; }
   }
   async function poll() {
     for (;;) {
       try {
         const v = S ? S.v : -1;
-        const r = await fetch('/api/v/' + key + '/state?v=' + v + '&c=' + cid + '&t=' + encodeURIComponent(token() || ''));
-        if (r.status === 404) { const j = await r.json().catch(() => ({})); app.innerHTML = '<div class="over"><h2>Veto not found</h2><p class="muted">' + esc(j.error || 'This link is no longer active.') + '</p></div>'; return; }
-        setState(await r.json());
-        if (S && (S.phase === 'done' || S.phase === 'over')) await new Promise((res) => setTimeout(res, 15000));
+        const tk = token() || ''; // the answer is about this seat — if you sat down meanwhile, it's stale
+        const r = await fetch('/api/v/' + key + '/state?v=' + v + '&c=' + cid + '&t=' + encodeURIComponent(tk) + (ME ? '&me=' + encodeURIComponent(ME) : ''));
+        if (r.status === 404) { const j = await r.json().catch(() => ({})); app.innerHTML = '<div class="over"><h2 class="h">Veto not found</h2><p style="color:var(--muted)">' + esc(j.error || 'This link is no longer active.') + '</p></div>'; return; }
+        const st = await r.json();
+        if (tk !== (token() || '')) continue; // seated (or left) while this request was out: ask again with the new seat
+        setState(st);
+        if (S && S.phase === 'over') await new Promise((res) => setTimeout(res, 15000));
       } catch (e) { await new Promise((res) => setTimeout(res, 2000)); }
     }
   }
   function setState(st) {
     if (!st || typeof st.v !== 'number') return;
-    if (S && st.v < S.v && st.epoch === S.epoch) return;
+    if (S && st.v < S.v && st.epoch === S.epoch) return; // an older answer arrived late
     offset = st.now - Date.now();
-    if (seat && seat.epoch !== st.epoch && st.you === 0) { seat = null; localStorage.removeItem(SEAT); }
+    if (seat && seat.epoch !== st.epoch && st.you === 0) { seat = null; store.set(SEAT, null); }
+    // your own hover shows instantly; a slower answer about an older click must not flick it back
+    if (localHover) {
+      const still = st.phase === 'ban' && st.turn === st.you && S && st.step === S.step && st.epoch === S.epoch;
+      if (!still || st.hover === localHover.id || Date.now() - localHover.at > 2500) localHover = null; else st.hover = localHover.id;
+    }
+    const js = JSON.stringify(Object.assign({}, st, { now: 0, watching: 0 }));
+    const watchOnly = S && js === lastJson && st.watching !== S.watching;
+    if (S && js === lastJson && !watchOnly) return;
+    lastJson = js;
     S = st;
-    const mine = S.turn && S.you && S.turn === S.you && (S.phase === 'ban' || S.phase === 'side');
-    if (mine && !lastTurnMine) beep();
-    lastTurnMine = !!mine;
     render();
+    autoSeat();
+  }
+  // the match captain (from their personal link) is seated by themselves
+  function autoSeat() {
+    if (!S || !S.me || !S.me.captain || S.you || !S.live || S.phase === 'done' || S.phase === 'over') return;
+    const t = S.me.team;
+    if (S.seats[t] || autoSeatTried === S.epoch) return;
+    autoSeatTried = S.epoch;
+    act('join', { team: t });
   }
 
+  // ── map pictures: fetched and decoded up front, so nothing pops in during the veto ──
+  const ready = new Map();
+  function preload(url) {
+    if (!url || ready.has(url)) return;
+    const im = new Image(); im.decoding = 'async'; im.src = url;
+    ready.set(url, im.decode ? im.decode().catch(() => {}) : null);
+  }
+
+  // ── drawing ──
   function render() {
-    document.getElementById('sub').textContent = 'Match #' + S.matchId + ' · Valorant map veto';
-    document.getElementById('watching').innerHTML = S.watching ? ICON.eye + ' ' + S.watching + ' watching' : '';
-    if (S.phase === 'over') { view = ''; app.innerHTML = '<div class="over"><h2>This match is over</h2><p class="muted">The veto can\'t be changed anymore.</p></div>'; return; }
-    if (S.phase === 'ready') { view = ''; return renderJoin(); }
-    renderBoard();
-  }
-
-  // ── join ──
-  function seatCard(t) {
-    const st = S.seats[t]; const mine = S.you === t;
-    let label = 'Free · click to join';
-    if (st === 'bot') label = '🤖 A bot is playing';
-    else if (mine) label = S.ready[t] ? '✅ You · ready' : 'You · press Ready below';
-    else if (st) label = S.ready[t] ? 'Taken · ✅ ready' : 'Taken · not ready yet';
-    const cls = 'seat ' + side(t) + (mine ? ' mine' : '') + (st && !mine ? ' taken' : '');
-    return '<div class="' + cls + '" data-seat="' + t + '"><div class="icon">' + (t === 1 ? ICON.shield : ICON.swords) + '</div><div class="big">' + Side(t) + ' captain</div><div class="st">' + label + '</div></div>';
-  }
-  function renderJoin() {
-    const you = S.you;
-    let h = '<div class="join center"><div class="muted small">🪙 Coin flip → the winner picks Attack or Defense → captains ban maps (coin-flip loser first) → the last map standing is played</div>' +
-      '<h1>Choose your side</h1><div class="muted">The veto starts when both captains press Ready.</div>' +
-      '<div class="seats">' + seatCard(1) + seatCard(2) + '</div>';
-    if (you && !S.ready[you]) h += '<button class="readybtn ' + side(you) + '" id="ready">Ready</button><div style="margin-top:8px"><button class="link" id="leave">Leave the ' + Side(you) + ' spot</button></div>';
-    else if (you) h += '<div class="muted">Waiting for the other captain…</div><div style="margin-top:8px"><button class="link" id="leave">Leave the ' + Side(you) + ' spot</button></div>';
-    else h += '<button class="spec" id="spec">' + ICON.eye + ' Watch as spectator' + (S.watching ? ' <span class="muted small">· ' + S.watching + ' watching</span>' : '') + '</button>';
-    h += '<div class="foot">';
-    if (S.test) [1, 2].forEach((t) => { if (!S.seats[t]) h += '<button class="link" data-bot="' + t + '">🤖 Let a bot play ' + Side(t) + ' (test match)</button>'; });
-    [1, 2].forEach((t) => { if (S.seats[t] && S.seats[t] !== 'bot' && you !== t) h += '<button class="link" data-take="' + t + '">Take over ' + Side(t) + '</button>'; });
-    if (S.you || S.test) h += '<button class="link" id="restart">' + ICON.restart + ' Restart veto</button>';
-    h += '</div></div>';
-    app.innerHTML = h;
-    app.querySelectorAll('[data-seat]').forEach((el) => el.onclick = () => { const t = +el.dataset.seat; if (!S.seats[t] || S.you === t) { beep(); act('join', { team: t }); } });
-    app.querySelectorAll('[data-bot]').forEach((el) => el.onclick = () => act('bot', { team: +el.dataset.bot }));
-    app.querySelectorAll('[data-take]').forEach((el) => el.onclick = () => { if (confirm('Take over the ' + Side(+el.dataset.take) + ' captain spot from whoever has it?')) act('takeover', { team: +el.dataset.take }); });
-    const q = (id) => document.getElementById(id);
-    if (q('ready')) q('ready').onclick = () => act('ready');
-    if (q('leave')) q('leave').onclick = () => act('leave');
-    if (q('spec')) q('spec').onclick = () => { q('spec').outerHTML = '<div class="muted">You\'re watching — the coin flip appears here when both captains are ready.</div>'; };
-    if (q('restart')) q('restart').onclick = restart;
-  }
-  function restart() { if (confirm('Start the veto over? A new set of maps is drawn, the coin is flipped again and both captain spots open up.')) act('restart'); }
-
-  // ── board ──
-  function sideBadge(t) {
-    if (!S.sides) return '';
-    const s = S.sides[t];
-    return '<div class="sideb ' + (s === 'attack' ? 'atk' : 'def') + '">' + SIDEU(s) + '</div>';
-  }
-  function renderBoard() {
-    if (!document.getElementById('vroot')) {
-      app.innerHTML = '<div id="vroot"><div class="top"><div><div class="tname blue">Blue side</div><div id="bs"></div></div><div class="clock" id="clock"></div>' +
-        '<div class="r"><div class="tname red">Red side</div><div id="rs"></div></div></div><div class="stage" id="stage"></div><div class="foot" id="foot"></div></div>';
-      view = '';
+    $('sub').textContent = 'Match #' + S.matchId + ' · Valorant map veto' + (S.test ? ' · test match' : '');
+    const wh = S.watching ? ICON.eye + ' ' + S.watching + ' watching' : '';
+    if ($('watching')._h !== wh) { $('watching')._h = wh; $('watching').innerHTML = wh; }
+    const bc = document.body.classList;
+    const turnTeam = S.phase === 'side' ? S.coin : S.phase === 'ban' ? S.turn : 0;
+    bc.toggle('turn-blue', turnTeam === 1); bc.toggle('turn-red', turnTeam === 2);
+    bc.toggle('myturn', !!S.you && turnTeam === S.you);
+    if (S.phase === 'over') { app.innerHTML = '<div class="over"><h2 class="h" style="font-size:40px">This match is over</h2><p style="color:var(--muted)">The veto can\'t be changed anymore.</p></div>'; poolKey = ''; return; }
+    if (!$('vroot')) {
+      app.innerHTML = '<div id="vroot"><div class="top"><div class="tn blue" id="tn1"></div><div class="clock" id="clock"><div class="ph"></div><div class="sec"></div><div class="bar"><i></i></div></div><div class="tn red" id="tn2"></div></div>' +
+        '<div class="board"><aside class="team blue" id="team1" aria-label="Blue team"></aside><section class="mid" id="mid" aria-label="Map pool"><div class="pool" id="pool"></div><div class="band" id="band"></div></section><aside class="team red" id="team2" aria-label="Red team"></aside></div>' +
+        '<div class="prog" id="prog" aria-label="Veto order"></div><div id="wanted"></div><div class="foot" id="foot"></div></div>';
+      poolKey = '';
     }
-    document.getElementById('bs').innerHTML = sideBadge(1);
-    document.getElementById('rs').innerHTML = sideBadge(2);
+    S.pool.forEach((m) => preload(m.image));
+    drawTop(1); drawTop(2);
+    drawPool();
+    drawTeam(1); drawTeam(2);
+    drawBand();
+    drawLayer();
+    drawProg();
+    drawWanted();
+    drawFoot();
+    drawFixBar();
     tickClock();
-    const st = document.getElementById('stage');
-    if (S.phase === 'coin' || S.phase === 'side') renderCoin(st);
-    else if (S.phase === 'ban') renderMaps(st);
-    else if (S.phase === 'done') renderDone(st);
-    const foot = document.getElementById('foot');
-    let f = '';
-    if (S.phase !== 'done') {
-      [1, 2].forEach((t) => { if (S.you !== t && S.seats[t] !== 'bot') f += '<button class="link" data-take="' + t + '">' + (S.seats[t] ? 'Take over ' : 'Join as ') + Side(t) + '</button>'; });
-      if (S.you || S.test) f += '<button class="link" id="restart">' + ICON.restart + ' Restart veto</button>';
-    }
-    foot.innerHTML = f;
-    foot.querySelectorAll('[data-take]').forEach((el) => el.onclick = () => { if (confirm('Become the ' + Side(+el.dataset.take) + ' captain for the rest of this veto?')) act('takeover', { team: +el.dataset.take }); });
-    const rs = document.getElementById('restart'); if (rs) rs.onclick = restart;
+    announce();
+  }
+  const put = (el, h) => { if (el && el._h !== h) { el._h = h; el.innerHTML = h; return true; } return false; };
+
+  function drawTop(t) {
+    const cap = S.captains && S.captains[t];
+    put($('tn' + t), '<div class="nm">' + Side(t) + '</div>' + (S.sides ? SIDEB(S.sides[t]) : '') + '<div class="cap">' + (cap ? 'Captain <b>' + esc(cap) + '</b>' : '&nbsp;') + '</div>');
   }
 
-  function renderCoin(st) {
-    const k = 'coin|' + S.epoch;
-    const animate = S.phase === 'coin' && !flipped[S.epoch];
-    if (view !== k) {
-      view = k;
-      st.innerHTML = '<div class="coinwrap"><div class="coin ' + (animate ? 'spin' + S.coin : (S.coin === 2 ? 'show2' : '')) + '" id="coin"><div class="f b">BLUE</div><div class="f r">RED</div></div>' +
-        '<div class="toss ' + side(S.coin) + (animate ? '' : ' on') + '" id="toss">' + Side(S.coin) + ' wins the toss</div><div id="sidepick"></div></div>';
-      if (animate) { flipped[S.epoch] = true; setTimeout(() => { const t = document.getElementById('toss'); if (t) t.classList.add('on'); }, 3500); }
+  function drawPool() {
+    const g = $('pool');
+    const k = S.epoch + '|' + S.pool.map((m) => m.id).join(',');
+    if (poolKey !== k) { // built once per veto; afterwards only classes change
+      poolKey = k; seenBans = -1;
+      g.style.setProperty('--cols', S.pool.length <= 4 ? S.pool.length : S.pool.length <= 6 ? 3 : 4);
+      g.innerHTML = S.pool.map((m, i) => '<div class="mp" data-m="' + esc(m.id) + '" role="button" tabindex="-1" aria-label="' + esc(m.name) + '"><div class="img"' + (m.image ? ' style="background-image:url(\'' + esc(m.image) + '\')"' : '') + '></div><span class="no">' + String(i + 1).padStart(2, '0') + '</span><span class="slash"></span><span class="tag"></span><div class="n">' + esc(m.name) + '</div></div>').join('');
+      g.onclick = (e) => { const el = e.target.closest('.mp.can'); if (el) hover(el.dataset.m); };
+      g.ondblclick = (e) => { const el = e.target.closest('.mp.can'); if (el) banNow(el.dataset.m); };
+      g.onkeydown = (e) => { const el = e.target.closest('.mp.can'); if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); hover(el.dataset.m); } };
     }
-    const sp = document.getElementById('sidepick');
-    if (S.phase !== 'side') { sp.innerHTML = ''; return; }
-    if (S.you === S.coin) {
-      if (!sp.dataset.mine) {
-        sp.dataset.mine = '1';
-        sp.innerHTML = '<div class="msg"><span class="pill ' + side(S.you) + '">You won! Pick your starting side</span></div><div class="sides">' +
-          '<button class="sbtn atk" data-side="attack">' + ICON.swords + ' Attack<small>You start on attack</small></button><button class="sbtn def" data-side="defense">' + ICON.shield + ' Defense<small>You start on defense</small></button></div>';
-        sp.querySelectorAll('[data-side]').forEach((el) => el.onclick = () => act('side', { side: el.dataset.side }));
+    const mine = S.phase === 'ban' && S.you && S.turn === S.you;
+    const fresh = seenBans >= 0 && S.banned.length > seenBans ? S.banned[S.banned.length - 1] : null;
+    for (const el of g.children) {
+      const id = el.dataset.m; const bi = S.banned.indexOf(id); const banned = bi >= 0;
+      const hov = !banned && S.phase === 'ban' && S.hover === id;
+      const pick = S.phase === 'done' && S.map === id;
+      const can = mine && !banned;
+      const w = [banned ? 'b' + S.banBy[bi] : '', hov ? 'h' + S.turn : '', can ? 'c' : '', pick ? 'p' : '', fresh === id ? 'f' : ''].join('|');
+      if (el._w === w) continue; el._w = w;
+      el.className = 'mp' + (banned ? ' ban by' + S.banBy[bi] : '') + (hov ? ' hov ' + side(S.turn) : '') + (can ? ' can' : '') + (pick ? ' pick' : '') + (fresh === id ? ' fresh' : '');
+      el.tabIndex = can ? 0 : -1;
+      el.querySelector('.tag').textContent = banned ? 'Banned · ' + Side(S.banBy[bi]) + (S.banAuto && S.banAuto[bi] ? ' · time' : '') : hov ? Side(S.turn) + ' banning…' : '';
+    }
+    if (fresh && seenEpoch === S.epoch) flash(Side(S.banBy[S.banned.length - 1]) + ' bans ' + mapOf(fresh).name, S.banBy[S.banned.length - 1]);
+    seenBans = S.banned.length; seenEpoch = S.epoch;
+  }
+  function flash(text, team) {
+    if (document.body.classList.contains('lite')) return;
+    const f = document.createElement('div'); f.className = 'flash'; f.style.setProperty('--fc', team === 1 ? '#1d4ed8' : '#b91c1c');
+    f.innerHTML = '<b>' + esc(text) + '</b>'; document.body.appendChild(f); setTimeout(() => f.remove(), 1350);
+  }
+
+  function hover(id) {
+    if (!(S.phase === 'ban' && S.you && S.turn === S.you) || S.hover === id) return;
+    S.hover = id; localHover = { id: id, at: Date.now() }; lastJson = '';
+    drawPool(); drawBand();
+    sendHover(id);
+  }
+  async function sendHover(id) { // one request at a time; fast clicking only sends the latest map
+    if (hoverBusy) { hoverNext = id; return; }
+    hoverBusy = true;
+    try { await act('hover', { map: id, n: S.step }); } finally { hoverBusy = false; }
+    if (hoverNext && hoverNext !== id) { const n = hoverNext; hoverNext = null; if (S.hover === n) sendHover(n); } else hoverNext = null;
+  }
+  function banNow(id) {
+    if (!(S.phase === 'ban' && S.you && S.turn === S.you)) return;
+    const b = $('banbtn'); if (b) b.disabled = true;
+    act('ban', { map: id || S.hover, n: S.step });
+  }
+
+  function seatAllowed(t) { // may this visitor take the seat of team t?
+    if (!S.live || S.phase === 'done') return false;
+    if (S.test) return S.you !== t && S.seats[t] !== 'bot';
+    return !!(S.me && S.me.team === t) && S.you !== t;
+  }
+  function drawTeam(t) {
+    const st = S.seats[t]; const mine = S.you === t;
+    const cap = S.captains && S.captains[t];
+    let status = '<span class="st open">Seat open</span>';
+    if (st === 'bot') status = '<span class="st ok">🤖 Bot</span>';
+    else if (st) status = S.phase === 'ready' ? (S.ready[t] ? '<span class="st ok">' + ICON.check + ' Ready</span>' : '<span class="st">Planning…</span>') : '<span class="st ok">' + ICON.check + ' Seated</span>';
+    let acts = '';
+    const myCap = S.me && S.me.captain && S.me.team === t; // the match captain on a new device: their seat comes back without a takeover
+    if (seatAllowed(t)) acts += '<button class="btn ' + (st && !myCap ? 'ghost' : side(t)) + '" data-seat="' + t + '" data-take="' + (st && !myCap ? 1 : 0) + '">' + (myCap && st ? 'That\'s you — take your seat back' : st ? 'Take over seat' : 'Take the ' + Side(t) + ' seat') + '</button>';
+    if (S.test && !st && S.live && S.phase !== 'done') acts += '<button class="btn ghost" data-bot="' + t + '">🤖 Let a bot play</button>';
+    if (mine && S.phase === 'ready') acts += '<button class="link" data-leave="1">Leave seat</button>';
+    const who = mine ? 'You' : st === 'bot' ? 'Bot' : st ? (cap ? esc(cap) : 'Captain') : '—';
+    const roster = (S.players && S.players[t] ? S.players[t] : []).map((p) => '<li class="' + (p.name && p.name === cap ? 'c' : '') + '">' + (p.name && p.name === cap ? '<span class="k">C</span>' : '') + esc(p.name || 'Player') + '</li>').join('');
+    const myBans = S.banned.map((b, i) => ({ b: b, i: i })).filter((x) => S.banBy[x.i] === t);
+    const bans = myBans.length ? myBans.map((x) => { const m = mapOf(x.b); return '<div class="b"><div class="th"' + (m.image ? ' style="background-image:url(\'' + esc(m.image) + '\')"' : '') + '></div><div><div class="n">' + esc(m.name) + '</div><div class="x">Ban ' + (x.i + 1) + (S.banAuto && S.banAuto[x.i] ? ' · time ran out' : '') + '</div></div></div>'; }).join('') : '<div class="empty">No bans yet</div>';
+    const last = S.banned.length - 1;
+    const canUndo = mine && !S.fix && last >= 0 && S.banBy[last] === t && (S.phase === 'ban' || (S.phase === 'done' && S.fixUntil));
+    const undo = canUndo ? '<button class="link undo" data-undo="1">' + ICON.undo + ' Undo my last ban (asks ' + Side(t === 1 ? 2 : 1) + ')</button>' : '';
+    const h = '<div class="card seat"><div class="lbl">Captain</div><div class="who">' + who + '</div>' + status + (acts ? '<div class="acts">' + acts + '</div>' : '') + '</div>' +
+      '<div class="card"><div class="lbl">Bans</div><div class="bans">' + bans + '</div>' + undo + '</div>' +
+      (roster ? '<div class="card"><div class="lbl">Team</div><ul class="roster">' + roster + '</ul></div>' : '');
+    const el = $('team' + t);
+    if (put(el, h)) {
+      el.querySelectorAll('[data-seat]').forEach((b) => b.onclick = () => { const take = b.dataset.take === '1'; if (take && !confirm('Take over the ' + Side(t) + ' captain seat for the rest of this veto?')) return; act(take ? 'takeover' : 'join', { team: t }); });
+      el.querySelectorAll('[data-bot]').forEach((b) => b.onclick = () => act('bot', { team: t }));
+      el.querySelectorAll('[data-leave]').forEach((b) => b.onclick = () => act('leave'));
+      el.querySelectorAll('[data-undo]').forEach((b) => b.onclick = () => { if (confirm('Ask ' + Side(t === 1 ? 2 : 1) + ' to let you undo your ban of ' + mapOf(S.banned[S.banned.length - 1]).name + '?')) act('fixask'); });
+    }
+  }
+
+  function drawBand() {
+    const you = S.you; let h = '';
+    if (S.phase === 'ready') {
+      const chips = '<div class="chips">' + [1, 2].map((t) => '<span class="chip' + (S.ready[t] ? ' ok' : '') + '">' + Side(t) + (S.ready[t] ? ' ready' : S.seats[t] ? ' planning' : ' — seat open') + '</span>').join('') + '</div>';
+      const intro = '<div class="msg"><b>The map pool is out.</b> Plan your bans — the coin toss starts when both captains are ready.</div>';
+      if (you) h = intro + chips + (S.ready[you] ? '<button class="go ghost" id="unready">Not ready yet</button>' : '<button class="go" id="ready">Ready</button>');
+      else h = intro + chips;
+    } else if (S.phase === 'coin') h = '<div class="big">Coin toss…</div>';
+    else if (S.phase === 'side') h = '<div class="msg"><b>' + Side(S.coin) + ' won the toss</b> and picks the starting side. ' + Side(S.firstBan || (S.coin === 1 ? 2 : 1)) + ' bans first.</div>';
+    else if (S.phase === 'ban') {
+      const leftN = S.pool.length - S.banned.length;
+      if (you && S.turn === you) {
+        const nm = S.hover ? mapOf(S.hover).name : '';
+        h = '<button class="go" id="banbtn"' + (S.hover ? '' : ' disabled') + '>' + (nm ? 'Ban ' + esc(nm) : 'Pick a map to ban') + '</button><div class="msg">Click a map, then confirm · double-click bans straight away</div>';
+      } else h = '<div class="msg"><b>' + Side(S.turn) + '</b> is banning · ' + leftN + ' maps left · the last one standing is played</div>';
+    } else if (S.phase === 'done') h = '<div class="msg"><b>' + esc(mapOf(S.map).name) + '</b> it is — the map and sides are posted in your Discord lobby. Good luck, have fun!</div>';
+    const el = $('band');
+    const key2 = h + '|' + (S.hover || '');
+    if (el._k !== key2) {
+      el._k = key2; el.innerHTML = h;
+      if ($('ready')) $('ready').onclick = () => act('ready');
+      if ($('unready')) $('unready').onclick = () => act('unready');
+      if ($('banbtn')) $('banbtn').onclick = () => banNow();
+    }
+  }
+
+  function drawLayer() {
+    const mid = $('mid');
+    let layer = mid.querySelector('.layer'); let rv = mid.querySelector('.reveal');
+    if (S.phase === 'coin' || S.phase === 'side') {
+      if (rv) rv.remove();
+      const animate = S.phase === 'coin' && !coinDone[S.epoch];
+      if (!layer) {
+        layer = document.createElement('div'); layer.className = 'layer';
+        layer.innerHTML = '<div class="coin ' + (animate ? 'spin' + S.coin : (S.coin === 2 ? 'show2' : '')) + '"><div class="f b">BLUE</div><div class="f r">RED</div></div><div class="toss ' + side(S.coin) + (animate ? '' : ' on') + '">' + Side(S.coin) + ' wins the toss</div><div class="pick"></div>';
+        mid.appendChild(layer);
+        if (animate) { coinDone[S.epoch] = true; setTimeout(() => { const t = layer.querySelector('.toss'); if (t) t.classList.add('on'); }, document.body.classList.contains('lite') ? 0 : 3500); }
+        else coinDone[S.epoch] = true;
       }
-    } else {
-      sp.dataset.mine = '';
-      sp.innerHTML = '<div class="muted">' + Side(S.coin) + ' is choosing Attack or Defense…' + (S.you ? ' Then ' + Side(S.coin === 1 ? 2 : 1) + ' bans first.' : '') + '</div>';
+      const p = layer.querySelector('.pick');
+      let h = '';
+      if (S.phase === 'side') h = S.you === S.coin
+        ? '<div class="sides"><button class="sbtn atk" data-side="attack">' + ICON.swords + ' Attack<small>You start on attack</small></button><button class="sbtn def" data-side="defense">' + ICON.shield + ' Defense<small>You start on defense</small></button></div>'
+        : '<div class="wait">' + Side(S.coin) + ' is choosing Attack or Defense…</div>';
+      if (put(p, h)) p.querySelectorAll('[data-side]').forEach((b) => b.onclick = () => { p.querySelectorAll('button').forEach((x) => { x.disabled = true; }); act('side', { side: b.dataset.side }); });
+      return;
     }
+    if (layer) layer.remove();
+    if (S.phase === 'done' && S.map) {
+      const k = S.epoch + '|' + S.map;
+      if (rv && rv.dataset.k === k) return;
+      if (rv) rv.remove();
+      const m = mapOf(S.map);
+      rv = document.createElement('div');
+      rv.className = 'reveal' + (revealKey === k ? '' : ' anim'); // the cinematic plays once per result
+      rv.dataset.k = k;
+      rv.innerHTML = '<div class="img"' + (m.image ? ' style="background-image:url(\'' + esc(m.image) + '\')"' : '') + '></div><div class="k">Veto complete · you\'re playing</div><div class="big">' + esc(m.name) + '</div>' +
+        '<div class="who"><span class="b">Blue · ' + (S.sides[1] === 'attack' ? ICON.swords + ' Attack' : ICON.shield + ' Defense') + '</span><span class="r">Red · ' + (S.sides[2] === 'attack' ? ICON.swords + ' Attack' : ICON.shield + ' Defense') + '</span></div>';
+      mid.appendChild(rv);
+      revealKey = k;
+    } else if (rv) rv.remove();
   }
 
-  function renderMaps(st) {
-    const mine = S.you && S.turn === S.you;
-    if (view !== 'maps') {
-      view = 'maps';
-      st.innerHTML = '<div class="msg" id="msg"></div><div class="maps" id="maps"></div><div class="actions" id="acts"></div>';
+  function drawProg() {
+    const total = S.pool.length - 1; let h = '';
+    const first = S.firstBan;
+    for (let i = 0; i < total; i++) {
+      const team = i < S.banned.length ? S.banBy[i] : first ? (i % 2 === 0 ? first : (first === 1 ? 2 : 1)) : 0;
+      const done = i < S.banned.length; const now = S.phase === 'ban' && i === S.banned.length;
+      h += '<div class="stp t' + team + (now ? ' now' : '') + (done ? '' : ' todo') + '"><div class="s1">Ban ' + (i + 1) + (team ? ' · ' + Side(team) : '') + '</div><div class="s2">' + (done ? esc(mapOf(S.banned[i]).name) : now ? 'Banning…' : '—') + '</div></div>';
     }
-    const left = S.pool.length - S.banned.length;
-    document.getElementById('msg').innerHTML = mine
-      ? '<span class="pill ' + side(S.you) + '">Your turn — ban a map</span>'
-      : '<span class="muted">' + Side(S.turn) + ' is banning · ' + left + ' maps left · the last one standing is played</span>';
-    const g = document.getElementById('maps');
-    g.innerHTML = S.pool.map((m) => {
-      const k = S.banned.indexOf(m.id);
-      const banned = k >= 0;
-      const hov = !banned && S.hover === m.id;
-      let tag = '';
-      if (banned) tag = '<span class="tag ' + side(S.banBy[k]) + '">BANNED · ' + Side(S.banBy[k]).toUpperCase() + '</span>';
-      else if (hov) tag = '<span class="tag h' + side(S.turn) + '">' + Side(S.turn).toUpperCase() + ' BANNING…</span>';
-      const cls = 'mp' + (banned ? ' ban' : '') + (hov ? ' hov ' + side(S.turn) : '') + (mine && !banned ? ' can' : '');
-      return '<div class="' + cls + '" data-m="' + esc(m.id) + '" style="' + (m.image ? 'background-image:url(\'' + esc(m.image) + '\')' : '') + '">' + tag + '<div class="n">' + esc(m.name) + '</div></div>';
-    }).join('');
-    g.querySelectorAll('.mp.can').forEach((el) => {
-      el.onclick = () => { S.hover = el.dataset.m; renderMaps(st); act('hover', { map: el.dataset.m }); };
-      el.ondblclick = () => act('ban', { map: el.dataset.m });
-    });
-    const acts = document.getElementById('acts');
-    if (mine) {
-      const name = S.hover ? (S.pool.find((m) => m.id === S.hover) || {}).name : '';
-      acts.innerHTML = '<button class="lock ' + side(S.you) + '" id="ban"' + (S.hover ? '' : ' disabled') + '>' + (name ? 'Ban ' + esc(name) : 'Pick a map to ban') + '</button><div class="muted small">Click a map, then confirm · a random map is banned if time runs out</div>';
-      document.getElementById('ban').onclick = () => act('ban', { map: S.hover });
-    } else acts.innerHTML = S.you ? '<div class="muted small">You\'re ' + Side(S.you) + ' captain — wait for your turn.</div>' : '';
+    h += '<div class="stp dec"><div class="s1">Decider</div><div class="s2">' + (S.phase === 'done' ? esc(mapOf(S.map).name) : 'Last map standing') + '</div></div>';
+    put($('prog'), h);
+  }
+  function drawWanted() {
+    const bl = S.phase === 'done' ? (S.bounties || []) : [];
+    put($('wanted'), bl.length ? '<div class="wanted"><div class="h">💰 Wanted</div><div style="color:var(--muted);font-size:13px">Beat their team to collect the bounty</div><div class="wcards">' +
+      bl.map((b) => '<div class="wcard"><img src="' + esc(b.avatar) + '" alt="" onerror="this.style.visibility=\'hidden\'"><div class="n">' + esc(b.name) + '</div><div class="s">' + Side(b.team) + ' side</div>' + (b.streak ? '<div class="s">🔥 ' + b.streak + '-win streak</div>' : '') + '<div class="r">⭐ ' + esc(b.reward) + ' Studiepoeng</div></div>').join('') + '</div></div>' : '');
+  }
+  function drawFoot() {
+    let f = '';
+    if (S.live && (S.you || S.test) && (S.phase !== 'done' || S.test)) f += '<button class="link" id="restart">' + ICON.restart + ' Restart veto</button>';
+    if (!S.you && !(S.me && S.me.team) && S.phase !== 'done') f += '<span style="color:var(--muted);font-size:13px">' + ICON.eye + ' You\'re watching' + (S.me ? '' : ' · players: open 🔑 My Veto Link from the Discord lobby to take your seat') + '</span>';
+    const el = $('foot');
+    if (put(el, f) && $('restart')) $('restart').onclick = () => { if (confirm('Start the veto over? A new map pool is drawn, the coin is tossed again and both captain seats open up.')) act('restart'); };
+  }
+  function drawFixBar() {
+    let el = $('fixbar'); const f = S.fix;
+    if (!f || !S.you) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'fixbar'; el.className = 'fixbar'; document.body.appendChild(el); }
+    const nm = esc(mapOf(f.map).name);
+    const h = f.team === S.you
+      ? '<div class="t">Waiting for ' + Side(f.team === 1 ? 2 : 1) + ' to allow undoing your ban of <b>' + nm + '</b>…</div><button class="btn ghost" data-fx="cancel">Cancel</button>'
+      : '<div class="t"><b>' + Side(f.team) + '</b> asks to undo their ban of <b>' + nm + '</b> (a misclick?). Their turn comes back.</div><button class="btn ' + side(S.you) + '" data-fx="yes">Allow</button><button class="btn ghost" data-fx="no">Deny</button>';
+    if (put(el, h)) el.querySelectorAll('[data-fx]').forEach((b) => b.onclick = () => { const x = b.dataset.fx; if (x === 'cancel') act('fixcancel'); else act('fixanswer', { yes: x === 'yes' }); });
   }
 
-  function renderDone(st) {
-    const k = 'done|' + (S.bounties || []).length;
-    if (view === k) return;
-    view = k;
-    const m = S.pool.find((x) => x.id === S.map) || { name: S.map };
-    const bans = S.banned.map((b, i) => (S.banBy[i] === 1 ? '🔵 ' : '🔴 ') + esc((S.pool.find((x) => x.id === b) || { name: b }).name)).join(' · ');
-    const bl = S.bounties || [];
-    st.innerHTML = '<div class="reveal" style="' + (m.image ? 'background-image:url(\'' + esc(m.image) + '\')' : '') + '"><div class="k">VETO COMPLETE · YOU\'RE PLAYING</div><div class="big">' + esc(m.name) + '</div>' +
-      '<div class="who"><span class="b">BLUE · ' + SIDEU(S.sides[1]) + '</span><span class="r">RED · ' + SIDEU(S.sides[2]) + '</span></div></div>' +
-      (bans ? '<div class="bannedrow">❌ Banned: ' + bans + '</div>' : '') +
-      '<div class="center muted small" style="margin-top:6px">Good luck, have fun! The map is posted in your Discord lobby.</div>' +
-      (bl.length ? '<div class="wanted"><h3>💰 WANTED</h3><div class="muted small">Beat their team to collect the bounty</div><div class="wcards">' +
-        bl.map((b) => '<div class="wcard"><img src="' + esc(b.avatar) + '" alt="" onerror="this.style.visibility=\'hidden\'"><div class="n">' + esc(b.name) + '</div><div class="s">' + Side(b.team) + ' side</div>' + (b.streak ? '<div class="s">🔥 ' + b.streak + '-win streak</div>' : '') + '<div class="r">⭐ ' + esc(b.reward) + ' Studiepoeng</div></div>').join('') + '</div></div>' : '');
+  let lastSaid = '';
+  function announce() { // for screen readers: say whose move it is when it changes
+    const s = S.phase === 'ban' ? (S.turn === S.you ? 'Your turn to ban a map.' : Side(S.turn) + ' is banning.') : S.phase === 'side' ? Side(S.coin) + ' won the toss.' : S.phase === 'done' ? 'The map is ' + mapOf(S.map).name + '.' : '';
+    if (s && s !== lastSaid) { lastSaid = s; say(s); }
   }
 
   function tickClock() {
-    const el = document.getElementById('clock'); if (!el || !S) return;
-    if (S.phase === 'done') { el.innerHTML = '<div class="ph">Veto complete</div><div class="gg">GG</div>'; return; }
+    const el = $('clock'); if (!el || !S) return;
+    const ph = el.querySelector('.ph'); const sec = el.querySelector('.sec'); const bar = el.querySelector('.bar i');
+    const set = (n, k, v) => { if (n[k] !== v) n[k] = v; };
     const ms = S.endsAt ? Math.max(0, S.endsAt - (Date.now() + offset)) : 0;
     const left = Math.ceil(ms / 1000);
-    const frac = Math.max(0, Math.min(1, ms / (S.turnMs || 30000)));
-    const team = S.phase === 'side' ? S.coin : S.turn;
-    const col = S.phase === 'coin' ? 'var(--gold)' : left <= 10 ? 'var(--red)' : team ? (team === 1 ? 'var(--blue)' : 'var(--red)') : 'var(--brand)';
-    if (!el.querySelector('.bar')) el.innerHTML = '<div class="ph"></div><div class="sec"></div><div class="bar"><i></i></div>';
-    const ph = el.querySelector('.ph');
-    ph.className = 'ph ' + (S.phase !== 'coin' && team ? side(team) : '');
-    ph.textContent = S.phase === 'coin' ? 'Coin flip' : S.phase === 'side' ? 'Side pick · ' + Side(S.coin) : 'Ban phase · ' + Side(S.turn);
-    const sec = el.querySelector('.sec');
-    sec.className = 'sec' + (left <= 10 && S.phase !== 'coin' ? ' low' : '');
-    sec.textContent = S.phase === 'coin' ? '🪙' : left;
-    const bar = el.querySelector('.bar i');
-    bar.style.transform = 'scaleX(' + frac.toFixed(4) + ')';
-    bar.style.background = col;
-    bar.style.boxShadow = '0 0 10px ' + col;
+    const label = S.phase === 'ready' ? 'Strategy time' : S.phase === 'coin' ? 'Coin toss' : S.phase === 'side' ? 'Side pick · ' + Side(S.coin) : S.phase === 'ban' ? 'Ban ' + (S.step + 1) + ' of ' + S.total + ' · ' + Side(S.turn) : S.phase === 'done' ? 'Map locked' : '';
+    set(ph, 'textContent', label);
+    const timed = S.phase === 'side' || S.phase === 'ban';
+    const word = S.phase === 'ready' ? 'No timer' : S.phase === 'coin' ? 'Flipping' : S.phase === 'done' ? mapOf(S.map).name : null;
+    set(sec, 'className', 'sec' + (word ? ' word' : '') + (timed && left <= 10 ? ' low' : ''));
+    set(sec, 'textContent', word || String(left));
+    const tf = 'scaleX(' + (timed ? Math.max(0, Math.min(1, ms / (S.turnMs || 30000))) : S.phase === 'done' ? 1 : 0).toFixed(3) + ')';
+    if (bar._tf !== tf) { bar._tf = tf; bar.style.transform = tf; }
+    const urgent = timed && left <= 10; if (bar.classList.contains('urgent') !== urgent) bar.classList.toggle('urgent', urgent);
   }
-  setInterval(() => { if (S && ['coin', 'side', 'ban'].includes(S.phase)) tickClock(); }, 250);
+  setInterval(() => { if (S && (S.phase === 'side' || S.phase === 'ban' || S.phase === 'coin')) tickClock(); }, 250);
+
+  // ⌨️ on your turn: Enter bans the selected map
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && S && S.phase === 'ban' && S.you === S.turn && S.hover && document.activeElement === document.body) banNow(); });
+
+  // ⚡ Lite mode (shared with the League draft): switched on by itself when the browser draws without the graphics card
+  const LITE = 'ntnui-lite';
+  function softwareGpu() {
+    try { const gl = document.createElement('canvas').getContext('webgl'); if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info'); const r = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+      return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(r); } catch (e) { return false; }
+  }
+  const pref = store.get(LITE);
+  const setLite = (on, why) => { document.body.classList.toggle('lite', on); document.body.dataset.liteWhy = why || ''; liteNote(); };
+  function liteNote() {
+    let el = $('litenote');
+    if (!el) { el = document.createElement('button'); el.id = 'litenote'; el.className = 'litenote'; el.onclick = () => { const on = !document.body.classList.contains('lite'); store.set(LITE, on ? '1' : '0'); setLite(on, 'you'); }; document.body.appendChild(el); }
+    const on = document.body.classList.contains('lite');
+    el.textContent = on ? (document.body.dataset.liteWhy === 'gpu' ? '⚡ Lite mode (graphics acceleration is off in this browser) · turn off' : '⚡ Lite mode · turn off') : '⚡ Lite mode';
+  }
+  if (pref === '1') setLite(true, 'you'); else if (pref !== '0' && softwareGpu()) setLite(true, 'gpu'); else liteNote();
+
   poll();
 })();
 </script>
