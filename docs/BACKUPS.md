@@ -63,6 +63,14 @@ Every update comes as a zip. To go back to the previous version:
 The data file has a layout version (`meta.schemaVersion`). An older bot can still read a newer file; it prints a
 warning but loads it. Upgrades only ever add things, and a safety copy is taken before each one.
 
+## Getting old matches back from the Discord backups
+
+Before version 1.1.0 the bot deleted match records 30 days after they were played (wins and losses were always kept).
+Board panel → 🎮 Inhouse General Settings → 🎛️ Staff Control Centre → 🏁 Season → **Recover Old Matches** reads
+every nightly backup the bot posted in the backup channel and adds the missing matches back. It only adds, never
+changes stats or Studiepoeng, takes a safety copy first, and can be run again safely. Keep the old backup messages
+in the channel: they are the only copy of those matches.
+
 ## Keep backups private
 
 Backups contain everyone's registrations. Keep the backup channel staff-only, never post backups elsewhere, and never

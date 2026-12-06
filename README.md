@@ -26,6 +26,7 @@ The bot is written in JavaScript with [discord.js](https://discord.js.org/) and 
 - `docs/ARCHITECTURE.md`: how the code is organised (start here); `CONTRIBUTING.md`: how to work on it and release
 - `docs/BACKUPS.md`: how the data is protected, and how to restore a backup or roll back an update
 - `CHANGELOG.md`: what changed in each version
+- `docs/BOT-2.0-REPORT.md`: the Bot 2.0 overhaul (issues fixed, tests, data safety, deployment, what is still open)
 - `assets/`: images and fonts used in the bot's cards
 - `bot.env.example`: the settings the bot needs. Copy it to `bot.env` and fill it in. `bot.env` holds the bot's secrets and is never committed.
 

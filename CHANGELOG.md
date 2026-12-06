@@ -3,6 +3,40 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.4.0 · Bot 2.0, phase 4: Season 2 readiness (December 2026)
+
+Needs `npm run deploy` (new `season` option on `/leaderboard`). No `npm install` needed.
+
+### Earlier seasons and all-time stats
+- `/leaderboard game:… season:1` shows an earlier season's final standings; `season:all` shows the **all-time**
+  leaderboard (every season added up, same score rule).
+- `/stats` has a new **📚 All Time** section: all-time W/L, MVPs, best streak, and the last four seasons with where
+  the player finished. `/profile` shows the all-time line under each game.
+- Built from what End Season (`seasonStats`) and leaderboard resets (`statResets`) already keep, so every game is
+  counted exactly once. Nothing is changed or moved.
+
+### Season tools for staff (Staff Control Centre → 🏁 Season)
+- What season it is, when it started, ranked matches/players/hours so far, and which seasons are saved.
+- **"If the season ended now"** preview: who would get the champion roles, what happens to Studiepoeng and the boards.
+  (End Season itself stays in the board panel, board only, with its 24-hour undo.)
+- **Offseason:** one button. Queues keep working, but games are just for fun: no leaderboard changes, no hidden
+  rating changes, no bounties; players still get Studiepoeng for playing and bets work. The queue panel and the
+  match-history post say "Offseason". **Start Season N** ends it and restarts the season clock, so the recap and
+  Wrapped count from that moment.
+
+### ♻️ Getting deleted matches back
+- Before 1.1.0 the bot deleted match records after 30 days (the wins and losses were always kept). **Recover Old
+  Matches** (Season screen, board only) reads every nightly backup the bot posted in Discord and puts back the
+  missing finished matches (teams, roles, map, MVP) so they show in profiles, Wrapped and recaps again.
+- Only adds what is missing (newest copy wins); never changes stats, ratings or Studiepoeng; skips test and cancelled
+  matches and files someone else posted; safety copy first; running it twice adds nothing.
+
+### Tests
+- All-time sums and earlier-season rankings, the season/all-time boards and `/leaderboard season:`, `/stats` and
+  `/profile`, offseason games leaving stats and rating alone (but paying +20), starting the season, and recovery
+  (old and new backup layouts, gzip, only missing matches, newest copy, other people's files ignored, nothing else
+  changed, idempotent, shows in history).
+
 ## 1.3.0 · Bot 2.0, phase 3: staff tools and user experience (December 2026)
 
 Needs `npm run deploy` (new `/studiepoeng history`). No `npm install` needed.
