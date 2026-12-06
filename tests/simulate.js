@@ -9,6 +9,7 @@ const ROOT = path.join(__dirname, '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ntnui-sim-'));
 process.env.BOT_DATA_DIR = TMP;
 process.env.RIOT_API_KEY = 'RGAPI-test';
+process.env.HTTP_BACKOFF_MS = '5'; // retries happen fast in tests
 
 const errors = []; const warns = []; const report = []; const headings = new Set();
 console.error = (...a) => errors.push(a.map((x) => x?.stack ?? String(x)).join(' ').slice(0, 500));
@@ -296,7 +297,15 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
     await step('tick', () => ih.tick(client));
     const rc = Object.entries(d.ready).find(([, r]) => r.game === g);
     if (!rc) { errors.push(`no ready check for ${g}`); continue; }
-    await step('force', () => ih.onButton(I('S', { customId: 'ih:forcestart:' + rc[0], message: { id: rc[1].messageId } })));
+    const liveBefore = Object.values(d.matches).filter((x) => x.game === g).length;
+    if (g === 'ow') { // the last player double-clicks Ready → exactly one match
+      const ids10 = rc[1].entries.map((e) => e.userId);
+      for (const u of ids10.slice(0, 9)) await step('ready-' + g, () => ih.onButton(I(u, { customId: 'ih:ready:' + rc[0], message: { id: rc[1].messageId } })));
+      await step('ready-double', () => Promise.all([0, 1].map(() => ih.onButton(I(ids10[9], { customId: 'ih:ready:' + rc[0], message: { id: rc[1].messageId } })))));
+    } else { // staff double-click Force start → exactly one match
+      await step('force', () => Promise.all([0, 1].map(() => ih.onButton(I('S', { customId: 'ih:forcestart:' + rc[0], message: { id: rc[1].messageId } })))));
+    }
+    if (Object.values(d.matches).filter((x) => x.game === g).length !== liveBefore + 1) errors.push(`${g}: a double click on the ready check made ${Object.values(d.matches).filter((x) => x.game === g).length - liveBefore} matches`);
     const m = Object.values(d.matches).filter((x) => x.game === g && x.status === 'live').pop();
     if (!m) { errors.push('no match for ' + g); continue; }
     await step('captains-' + g, async () => {
@@ -624,10 +633,15 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     if ((await get('/api/d/nope/state')).status !== 404) errors.push('unknown draft link did not give 404');
     let st = (await get(`/api/d/${m.draft.key}/state?v=-1&c=spec1`)).body;
     if (st.phase !== 'ready' || st.you !== 0) errors.push('new website draft is not in the "choose your side" state');
-    const blue = await post({ action: 'join', team: 1 }); const tB = blue.token;
+    const meOf = (u) => new URL(web.personalUrl(m.draft.key, u)).searchParams.get('me');
+    // real match: a seat needs a signed personal link from a player on that team
+    if (!(await post({ action: 'join', team: 1 })).error) errors.push('draft: an anonymous visitor took a captain seat in a real match');
+    if (!(await post({ action: 'join', team: 1, me: meOf(P[5]) })).error) errors.push('draft: a Red player could sit on Blue');
+    if (!(await post({ action: 'join', team: 1, me: meOf(P[20]) })).error) errors.push('draft: someone outside the match took a seat');
+    const blue = await post({ action: 'join', team: 1, me: meOf(P[0]) }); const tB = blue.token;
     if (!tB || blue.state.you !== 1) errors.push('joining as Blue captain failed');
-    const steal = await post({ action: 'join', team: 1 }); if (!steal.error) errors.push('a second person could take a taken Blue spot');
-    const red = await post({ action: 'join', team: 2 }); const tR = red.token;
+    const steal = await post({ action: 'join', team: 1, me: meOf(P[1]) }); if (!steal.error) errors.push('a second person could take a taken Blue spot');
+    const red = await post({ action: 'join', team: 2, me: meOf(P[5]) }); const tR = red.token;
     if (!tR || red.state.you !== 2) errors.push('joining as Red captain failed');
     await post({ action: 'ready', token: tB }); if (m.draft.phase !== 'ready') errors.push('draft started with only one captain ready');
     await post({ action: 'unready', token: tB }); if (m.draft.ready[1]) errors.push('Not ready anymore did not work');
@@ -651,7 +665,6 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     const dbl = await Promise.all([post({ action: 'hover', token: tB, champ: 'Zed' }).then(() => post({ action: 'lock', token: tB })), post({ action: 'lock', token: tB })]);
     if (m.draft.bans[1].length !== 2) errors.push(`double lock on the website counted wrong (${m.draft.bans[1].length})`);
     // takeover (captain's phone died): only someone on that team (proved by their personal link)
-    const meOf = (u) => new URL(web.personalUrl(m.draft.key, u)).searchParams.get('me');
     if (!(await post({ action: 'takeover', team: 2 })).error) errors.push('an anonymous visitor could take over Red');
     if (!(await post({ action: 'takeover', team: 2, me: meOf(P[1]) })).error) errors.push('a Blue player could take over Red');
     if (!(await post({ action: 'takeover', team: 2, me: meOf(P[1]).replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')) })).error) errors.push('a forged personal link was accepted');
@@ -1223,6 +1236,25 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     delete process.env.NTNUI_API_KEY; delete process.env.NTNUI_API_URL;
     report.push('membership: auto-verify ✓ · wrong name / not in group / expired / double link refused ✓ · NTNUI down → ticket ✓ · guess limit ✓ · 6-hourly re-check ✓');
   });
+  // ── Match results are paid once, and old matches are archived (never deleted) ──
+  await step('finalize-twice-archive', async () => {
+    const g = store.guild('G').inhouse;
+    const m = Object.values(g.matches).find((x) => x.status === 'done' && !x.test && x.game === 'lol');
+    if (!m) { errors.push('no finished League match to check'); return; }
+    const u = m.teams[0].find((p) => g.players[p.userId]?.sp !== undefined).userId;
+    const sp0 = g.players[u].sp; const st0 = JSON.stringify(g.stats.lol[u]);
+    await ih.finalizeMatch(client, 'G', m, 3 - m.winner, 'S');
+    if (g.players[u].sp !== sp0 || JSON.stringify(g.stats.lol[u]) !== st0 || m.winner === 3 - m.winner) errors.push('finishing a match a second time changed rewards or stats');
+    if (!(g.spLedger ?? []).some((x) => x.ref === `match:${m.id}` && x.why === 'played a match')) errors.push('the Studiepoeng ledger has no match reward line');
+    if (!m.settlement?.stats) errors.push('a finished match has no settlement record (needed to correct results)');
+    const hist0 = ih.playerHistory('G', u, 'lol').length;
+    m.endedAt -= 31 * 86_400_000; m.createdAt -= 31 * 86_400_000; delete m.deleteAt;
+    await ih.tick(client);
+    if (g.matches[m.id]) errors.push('a 30-day-old match was not moved to the archive');
+    if (!g.matchArchive?.[m.id] || g.matchArchive[m.id].settlement) errors.push('the match archive is missing or not compact');
+    if (ih.playerHistory('G', u, 'lol').length !== hist0) errors.push('an archived match disappeared from the player\'s history');
+    report.push(`results: paid once ✓ · ledger ✓ · 30-day-old match archived, still in history ✓`);
+  });
   await wait(1500);
   await step('db', () => { store.flush(); return JSON.parse(fs.readFileSync(path.join(TMP, 'db.json'), 'utf8')); });
   await step('db-restore', () => {
@@ -1236,7 +1268,7 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
 
   out(report.join('\n'));
   if (process.argv.includes('--titles')) out('\nTITLES & HEADINGS:\n' + [...headings].sort().join('\n'));
-  const realWarns = warns.filter((w) => !/map pictures|role icons|Overwatch .* icon|custom emojis|Manage Events permission|restored data from the backup/.test(w));
+  const realWarns = warns.filter((w) => !/map pictures|role icons|Overwatch .* icon|custom emojis|Manage Events permission|restored data from the backup|^\[http\] (riot|ntnui): (outage|rate_limited)/.test(w));
   out('\nWARNINGS:', realWarns.length ? '\n' + realWarns.join('\n') : 'none');
   out('ERRORS:', errors.length ? '\n' + [...new Set(errors)].join('\n') : 'none');
   fs.rmSync(TMP, { recursive: true, force: true });
