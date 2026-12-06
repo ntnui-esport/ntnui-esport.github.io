@@ -204,16 +204,42 @@ const studiepoengCommand = new SlashCommandBuilder()
   .addSubcommand((s) => s.setName('balance').setDescription('How many Studiepoeng you (or someone) have')
     .addUserOption((o) => o.setName('user').setDescription('Whose balance (default: yours)')))
   .addSubcommand((s) => s.setName('top').setDescription('The richest players'))
+  .addSubcommand((s) => s.setName('history').setDescription('Where your Studiepoeng came from and went (the last 25 changes)')
+    .addUserOption((o) => o.setName('user').setDescription('Staff: someone else\'s history')))
   .addSubcommand((s) => s.setName('give').setDescription('Staff: give (or take, with a minus) Studiepoeng')
     .addUserOption((o) => o.setName('user').setDescription('Who').setRequired(true))
     .addIntegerOption((o) => o.setName('amount').setDescription('How many (negative to take away)').setRequired(true).setMinValue(-100000).setMaxValue(100000))
     .addStringOption((o) => o.setName('reason').setDescription('Why (shown in the staff log)').setMaxLength(200)));
+
+/** 📒 A player's Studiepoeng history: the last 25 changes, newest first, with what they were for. */
+function historyEmbed(gid, user, bal) {
+  const ui = require('../../util/ui');
+  const rows = ledgerOf(gid, user.id, 25);
+  const pretty = (why) => String(why).replace(/^staff: <@\d+>/, 'staff');
+  return ui.card({
+    title: `📒 Studiepoeng History`, kind: 'money',
+    lines: [
+      `${user.id ? `<@${user.id}> · ` : ''}now ${sp(bal)}`, '',
+      ...(rows.length ? rows.map((x) => `${ui.ts(x.t, 'd')} \`${ui.signed(x.n).padStart(6)}\` → ${spNum(x.bal)} · ${ui.fit(pretty(x.why), 70)}${x.ref?.startsWith('match:') ? ` (#${x.ref.slice(6)})` : ''}`)
+        : ['No changes recorded yet. Changes are written down from bot version 1.1.0 on.']),
+    ],
+    note: 'Studiepoeng are just for fun: they can\'t be bought, sold or swapped for money.',
+  });
+}
 
 async function onStudiepoeng(i) {
   const gid = i.guildId;
   const sub = i.options.getSubcommand();
   if (sub === 'top') {
     return i.reply({ embeds: [richestEmbed(gid)], allowedMentions: { parse: [] }, flags: MessageFlags.Ephemeral });
+  }
+  if (sub === 'history') {
+    const user = i.options.getUser('user') ?? i.user;
+    if (user.id !== i.user.id && !Core.isStaff(i.member, gid)) return fail(i, 'You can only see your own Studiepoeng history.');
+    const bal = balanceOf(gid, user.id);
+    store.save();
+    if (bal === null) return fail(i, user.id === i.user.id ? `You don't have Studiepoeng yet — register for any inhouse and you get ${sp(START_SP())}!` : `${user} isn't registered for any inhouse yet.`);
+    return i.reply({ embeds: [historyEmbed(gid, user, bal)], allowedMentions: { parse: [] }, flags: MessageFlags.Ephemeral });
   }
   if (sub === 'balance') {
     const user = i.options.getUser('user') ?? i.user;
@@ -238,6 +264,7 @@ async function onStudiepoeng(i) {
   if (balanceOf(gid, user.id) === null) return fail(i, `${user} isn't registered for any inhouse, so they have no wallet yet.`);
   const reason = i.options.getString('reason');
   const now = addSP(gid, user.id, amount, `staff: <@${i.user.id}>${reason ? ` — ${reason.slice(0, 100)}` : ''}`, 'staff');
+  Core.audit(gid, i.user.id, amount >= 0 ? 'Studiepoeng given' : 'Studiepoeng taken', { target: user.id, before: now - amount, after: now, reason: reason ?? undefined });
   store.save();
   Core.log(i.client, gid, `🛠️ <@${i.user.id}> ${amount >= 0 ? 'gave' : 'took'} ${sp(Math.abs(amount))} ${amount >= 0 ? 'to' : 'from'} <@${user.id}> → now ${sp(now)}${reason ? ` — ${reason}` : ''}`);
   return ok(i, `${user} now has ${sp(now)}.`, `${SP} Studiepoeng ${amount >= 0 ? 'given' : 'taken'}`);
@@ -313,5 +340,5 @@ function refreshPredictionBoard(client, gid) {
 }
 
 Object.assign(module.exports, {
-  BOUNTY_AT, bountiesFor, bountyValue, SP, START_SP, MIN_BET, spNum, sp, isRegistered, ensureWallet, balanceOf, LEDGER_MAX, ledger, addSP, ledgerOf, spStats, bountyWorth, betPot, refundBets, settleBets, payBounties, betModal, onBetModal, claimedPoster, richest, richestEmbed, studiepoengCommand, onStudiepoeng, predictionOpen, scorePredictions, predictionBoard, refreshPredictionBoard,
+  BOUNTY_AT, bountiesFor, bountyValue, SP, START_SP, MIN_BET, spNum, sp, isRegistered, ensureWallet, balanceOf, LEDGER_MAX, ledger, addSP, ledgerOf, spStats, bountyWorth, betPot, refundBets, settleBets, payBounties, betModal, onBetModal, claimedPoster, richest, richestEmbed, studiepoengCommand, onStudiepoeng, historyEmbed, predictionOpen, scorePredictions, predictionBoard, refreshPredictionBoard,
 });

@@ -232,7 +232,7 @@ function state(m, token, who = null) {
     you: teamOf(d, token), watching: watching(d.key), bounties: bountiesOf(m),
     me: who ? { team: teamOfPlayer(m, who), captain: m.captains?.[teamOfPlayer(m, who) - 1] === who } : null,
     confirm: d.confirm ?? null,
-    players: playersOf(m),
+    players: d.phase === 'done' ? playersOf(m) : null, // 🙈 names stay hidden until role selection (after the last pick)
     fix: d.fix && Date.now() - d.fix.at < FIX_MS ? { team: d.fix.team, kind: d.fix.kind, index: d.fix.index, from: d.fix.from, to: d.fix.to, left: FIX_MS - (Date.now() - d.fix.at) } : null,
   };
 }

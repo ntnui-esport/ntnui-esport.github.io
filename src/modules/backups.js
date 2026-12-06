@@ -70,6 +70,7 @@ async function onButton(i) {
     const r = store.requestRestore(id);
     if (r.error) return fail(i, r.error);
     console.warn(`[backups] ${i.user.tag ?? i.user.id} asked to restore ${id} on the next start`);
+    try { require('./inhouse')._.audit(i.guildId, i.user.id, 'backup restore requested', { after: id }); store.save(); } catch { /* */ }
     try { require('./inhouse')._.log(i.client, i.guildId, `♻️ <@${i.user.id}> asked to restore the backup **${id}**. It's put back the next time the bot starts.`); } catch { /* no log channel */ }
     return i.update({
       embeds: [new EmbedBuilder().setColor(colors.success).setTitle('♻️ Restore ready')

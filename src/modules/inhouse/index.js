@@ -154,7 +154,7 @@ module.exports = {
 
 // Internals shared with the Studiepoeng market (shop.js) and End Season (season.js)
 module.exports._ = { lobbyPayload: Lobby.lobbyPayload, afterCaptains: Lobby.afterCaptains, bountyCards: Lobby.bountyCards, refreshVeto: Lobby.refreshVeto, splitRealPlayers: Live.splitRealPlayers,
-  ih: Core.ih, allMatches: Core.allMatches, archiveRecord: Core.archiveRecord, store, settings, GAMES, SP: Economy.SP, sp: Economy.sp, spNum: Economy.spNum, addSP: Economy.addSP, ledgerOf: Economy.ledgerOf, spLedger: Economy.ledger, balanceOf: Economy.balanceOf, ensureWallet: Economy.ensureWallet, isStaff: Core.isStaff, log: Core.log, gameCfg: Core.gameCfg, statsOf: Core.statsOf, profileOf: Core.profileOf,
+  ih: Core.ih, allMatches: Core.allMatches, archiveRecord: Core.archiveRecord, store, settings, GAMES, SP: Economy.SP, sp: Economy.sp, spNum: Economy.spNum, addSP: Economy.addSP, ledgerOf: Economy.ledgerOf, spLedger: Economy.ledger, balanceOf: Economy.balanceOf, ensureWallet: Economy.ensureWallet, isStaff: Core.isStaff, log: Core.log, audit: Core.audit, gameCfg: Core.gameCfg, statsOf: Core.statsOf, profileOf: Core.profileOf,
   accountName, hasLeft: Members.hasLeft, isDummy: Core.isDummy, wantsDm: Core.wantsDm, leaderboardEntries: Leaderboard.leaderboardEntries, wrappedMessage: Profile.wrappedMessage, hallOfFame: Leaderboard.hallOfFame, refreshLeaderboard: Leaderboard.refreshLeaderboard, refreshPanel: Panel.refreshPanel,
   postBackup: Core.postBackup, deleteLater: Core.deleteLater, spStats: Economy.spStats, richest: Economy.richest, hasAsset,
 };

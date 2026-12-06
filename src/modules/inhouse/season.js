@@ -139,6 +139,7 @@ async function endSeason(client, gid, byUserId) {
   d.lastSeasonEnd = { name, at: Date.now(), by: byUserId, undoUntil: Date.now() + UNDO_MS, snapshot, roleIds, posted, champions };
   x.store.save();
   for (const game of Object.keys(x.GAMES)) x.refreshLeaderboard(client, gid, game).catch(() => {});
+  x.audit(gid, byUserId, 'season ended', { after: name }); x.store.save();
   x.log(client, gid, `🏁 <@${byUserId}> ended **${name}** — recap posted, ${roleIds.length} champion role(s) given, leaderboards reset. Can be undone until <t:${Math.floor(d.lastSeasonEnd.undoUntil / 1000)}:f>.`);
   return { name, matches: facts.ms.length, players: facts.players.size, roles: roleIds.length, dms: players.length, recapUrl: recapMsg?.url ?? null, undoUntil: d.lastSeasonEnd.undoUntil };
 }
@@ -168,6 +169,7 @@ async function undoSeason(client, gid, byUserId) {
   delete d.lastSeasonEnd;
   x.store.save();
   for (const game of Object.keys(x.GAMES)) x.refreshLeaderboard(client, gid, game).catch(() => {});
+  x.audit(gid, byUserId, 'season end undone', { before: last.name }); x.store.save();
   x.log(client, gid, `↩️ <@${byUserId}> **undid** the end of ${last.name} — stats, Studiepoeng and leaderboards are back.`);
   return { name: last.name };
 }

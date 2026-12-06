@@ -133,7 +133,7 @@ function balance(def, entries, profiles, opts = {}) {
   let teams = [order(chosen.A), order(chosen.B)];
   if (Math.random() < 0.5) teams = [teams[1], teams[0]]; // random sides
   const total = (t) => t.reduce((s, p) => s + p.rating, 0);
-  return { teams, score: chosen.s, totals: teams.map(total) };
+  return { teams, score: chosen.s, totals: teams.map(total), considered: candidates.length, fair: pool.length, best };
 }
 
 module.exports = { balance, combinations, score };

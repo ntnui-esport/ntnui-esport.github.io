@@ -236,6 +236,24 @@ async function castVote(i, m, team) {
   return i.update(voteMessage(m));
 }
 
+/** One player's stats line gets this match's result (used when a match ends and when staff correct a result). */
+function addResult(s, m, p, won) {
+  if (won) { s.w++; s.streak = s.streak > 0 ? s.streak + 1 : 1; } else { s.l++; s.streak = s.streak < 0 ? s.streak - 1 : -1; }
+  s.best = Math.max(s.best ?? 0, s.streak);
+  s.worstLoss = Math.max(s.worstLoss ?? 0, -s.streak);
+  s.first ??= m.endedAt;
+  s.last = m.endedAt;
+  if (p.role) { s.roles ??= {}; s.roles[p.role] = (s.roles[p.role] ?? 0) + 1; }
+  s.recent = [{ id: m.id, won, role: p.role ?? null, map: m.map ?? null, at: m.endedAt }, ...(s.recent ?? [])].slice(0, 10);
+}
+/** How much each team's hidden rating moves for this winner (Elo-style). */
+function learnDeltas(m, winner) {
+  const avg = m.teams.map((t) => t.reduce((sum, p) => sum + p.rating, 0) / Math.max(1, t.length));
+  const expect1 = 1 / (1 + 10 ** ((avg[1] - avg[0]) / 400));
+  return [0, 1].map((t) => Math.round((settings.learnK ?? 40) * ((winner === t + 1 ? 1 : 0) - (t === 0 ? expect1 : 1 - expect1))));
+}
+const clampLearned = (n) => { const limit = settings.learnCap ?? 600; return Math.max(-limit, Math.min(limit, n)); };
+
 async function finalizeMatch(client, gid, m, winner, byUserId = null) {
   if (m.status !== 'live') return;
   m.status = 'done';
@@ -251,6 +269,7 @@ async function finalizeMatch(client, gid, m, winner, byUserId = null) {
     at: Date.now(),
     stats: Object.fromEntries(m.teams.flat().map((p) => [p.userId, stats0[p.userId] ? JSON.parse(JSON.stringify(stats0[p.userId])) : null])),
     learned: Object.fromEntries(m.teams.flat().map((p) => [p.userId, Core.profileOf(gid, p.userId, m.game)?.learned ?? 0])),
+    bestWin: Object.fromEntries(Object.keys(m.bets ?? {}).map((u) => [u, Core.ih(gid).players[u]?.spStats?.bestWin ?? 0])),
   };
   m.bountyClaims = (m.bounties ?? []).filter((b) => !m.teams[winner - 1].some((p) => p.userId === b.userId) && m.teams.flat().some((p) => p.userId === b.userId))
     .map((b) => ({ ...b, by: winner }));
@@ -259,28 +278,14 @@ async function finalizeMatch(client, gid, m, winner, byUserId = null) {
   Economy.payBounties(gid, m); // ⭐ bounty hunters get paid
   const stats = Core.statsOf(gid, m.game);
   m.teams.forEach((team, idx) => {
-    const won = idx + 1 === winner;
-    for (const p of team) {
-      const s = (stats[p.userId] ??= { w: 0, l: 0, streak: 0 });
-      if (won) { s.w++; s.streak = s.streak > 0 ? s.streak + 1 : 1; } else { s.l++; s.streak = s.streak < 0 ? s.streak - 1 : -1; }
-      s.best = Math.max(s.best ?? 0, s.streak);
-      s.worstLoss = Math.max(s.worstLoss ?? 0, -s.streak);
-      s.first ??= m.endedAt;
-      s.last = m.endedAt;
-      if (p.role) { s.roles ??= {}; s.roles[p.role] = (s.roles[p.role] ?? 0) + 1; }
-      s.recent = [{ id: m.id, won, role: p.role ?? null, map: m.map ?? null, at: m.endedAt }, ...(s.recent ?? [])].slice(0, 10);
-    }
+    for (const p of team) addResult((stats[p.userId] ??= { w: 0, l: 0, streak: 0 }), m, p, idx + 1 === winner);
   });
   // Hidden rating learns from the result (Elo-style): beating a stronger team moves you more
-  const avg = m.teams.map((t) => t.reduce((sum, p) => sum + p.rating, 0) / Math.max(1, t.length));
-  const expect1 = 1 / (1 + 10 ** ((avg[1] - avg[0]) / 400));
-  m.learnDelta = [0, 1].map((t) => Math.round((settings.learnK ?? 40) * ((winner === t + 1 ? 1 : 0) - (t === 0 ? expect1 : 1 - expect1))));
+  m.learnDelta = learnDeltas(m, winner);
   m.teams.forEach((team, t) => {
     for (const p of team) {
       const prof = Core.profileOf(gid, p.userId, m.game);
-      if (!prof) continue;
-      const limit = settings.learnCap ?? 600;
-      prof.learned = Math.max(-limit, Math.min(limit, (prof.learned ?? 0) + m.learnDelta[t]));
+      if (prof) prof.learned = clampLearned((prof.learned ?? 0) + m.learnDelta[t]);
     }
   });
   // ⭐ +20 Studiepoeng to everyone who played (here, together with the stats — not after the Discord posts)
@@ -439,6 +444,8 @@ function historyMessage(gid, m) {
   if (np) e.addFields({ name: '🔮 Predictions', value: `${m.predRight ?? 0}/${np} spectators called it${m.betResult?.pot ? ` · ${Economy.sp(m.betResult.pot)} pot${m.betResult.results[0]?.profit > 0 ? ` · <@${m.betResult.results[0].u}> won **+${Economy.spNum(m.betResult.results[0].profit)}**` : ''}` : ''}` });
   const mf = mvpField(m);
   if (mf) e.addFields(mf);
+  const fix = m.corrections?.at(-1);
+  if (fix) e.addFields({ name: '🛠️ Result corrected by staff', value: `${teamLabel(m, fix.to)} won (first recorded as ${sideName(fix.from)}) · <t:${Math.floor(fix.at / 1000)}:R>${fix.reason ? `\n-# ${fix.reason.slice(0, 200)}` : ''}` });
   return { content, embeds: [e], components: [mvpRow(gid, m), row].filter(Boolean), keepEmbeds: true, allowedMentions: { parse: [] } };
 }
 
@@ -462,5 +469,5 @@ async function cancelMatch(client, gid, m, byUserId) {
 }
 
 Object.assign(module.exports, {
-  MVP_MINUTES, mvpRow, mvpDmMessage, sendMvpDms, castMvpVote, mvpField, refreshHistory, decideMvp, reportButton, reportModal, teamMessage, VOTES_NEEDED, votesNeeded, sideName, teamLabel, inMatch, voteMessage, refreshVote, startVote, castVote, finalizeMatch, finalizeTestMatch, removeIdleDummies, autoVeto, dummyVotes, historyMessage, cancelMatch,
+  MVP_MINUTES, mvpRow, mvpDmMessage, sendMvpDms, castMvpVote, mvpField, refreshHistory, decideMvp, reportButton, reportModal, teamMessage, VOTES_NEEDED, votesNeeded, sideName, teamLabel, inMatch, voteMessage, refreshVote, startVote, castVote, finalizeMatch, finalizeTestMatch, removeIdleDummies, autoVeto, dummyVotes, historyMessage, cancelMatch, addResult, learnDeltas, clampLearned,
 });

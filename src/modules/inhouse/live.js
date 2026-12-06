@@ -97,6 +97,7 @@ function splitRealPlayers(teams) {
 }
 function recalcMatch(m) {
   m.totals = m.teams.map((t) => t.reduce((sum, p) => sum + p.rating, 0));
+  if (m.mm) m.mm.changes = (m.mm.changes ?? 0) + 1; // teams changed after matchmaking (sub / swap / rebalance)
   m.captains = pickCaptains(m.teams, m.captains, m.gid, m.game);
   m.lobby.hostId = m.captains[0];
   m.reports = { 1: null, 2: null };
