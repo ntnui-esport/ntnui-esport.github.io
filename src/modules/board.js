@@ -28,18 +28,54 @@ const IH = () => require('./inhouse')._;
 /** Commands members keep in the / menu. Everything else lives in this panel. */
 const MEMBER_COMMANDS = new Set(['stats', 'leaderboard', 'profile', 'win', 'settings', 'wrapped', 'duo', 'studiepoeng', 'feedback', 'ticket', 'panel', 'verify']);
 
+/**
+ * Every private screen behind the posted panels. Three panels share this code:
+ *   board   — the Board Panel (/panel): board-wide work, plus shortcuts to the feature panels
+ *   inhouse — the Inhouse Staff Panel (posted in the staff channel, see panels.js)
+ *   aktiv   — the aktivHverdag Panel (posted in the organisers' channel, see panels.js)
+ * access: who may open the screen — board · inhouse (board + inhouse staff) · aktiv (board + Manage Events).
+ * menus: one dropdown each; the actions are built from the commands (see actionsFor). Every admin action lives in exactly one menu.
+ * Day-to-day things come first; one-time setup lives in each panel's own 🧰 Setup screen.
+ */
 const SECTIONS = [
-  { id: 'ihgen', emoji: '🎮', label: 'Inhouse General Settings', blurb: 'Staff Control Centre (health, live matches, fix a result, audit history), queues, subs, test matches, rank checks, bans, Studiepoeng',
-    commands: ['inhouse:open,close,clear,dequeue,schedule,matches,test,sub,swap,rebalance,result,cancel,rankcheck,ban,unban', 'studiepoeng:give'], staffOk: true, extra: ['control', 'draftmode', 'valveto', 'bounties'] },
-  { id: 'ihadv', emoji: '🔧', label: 'Inhouse Advanced Settings', blurb: 'Game setup, staff role, channels, map pool, ratings and registrations, backups, End Season',
-    commands: ['inhouse:setup,staffrole,registerpanel,logchannel,maps,spectators,adjust,unregister,resetstats,backup', 'inhousesettings'], staffOk: true, extra: ['general', 'inhousechat', 'market', 'season'] },
-  { id: 'aktiv', emoji: '🏃', label: 'aktivHverdag', blurb: 'Semester, team sign-ups, game approvals, shifts, Discord events and covers', commands: ['aktivhverdag'] },
-  { id: 'events', emoji: '🏐', label: 'EVOLLEY & Events', blurb: 'EVOLLEY boards and event reminders', commands: ['volleyball', 'event'] },
-  { id: 'members', emoji: '🛡️', label: 'Members & Support', blurb: 'Board messages and warnings, member lookup, the board inbox, the ticket panel, automatic membership checks', commands: ['ticketsetup:panel', 'membership'], extra: ['inbox', 'dm', 'warn', 'warnings', 'lookup'] },
-  { id: 'server', emoji: '📣', label: 'Server & Posts', blurb: 'Embeds, guidelines, Twitch alerts, the weekly digest', commands: ['embed', 'guidelines', 'twitch'], extra: ['digest'] },
-  { id: 'setup', emoji: '⚙️', label: 'Setup', blurb: 'One-time things: board role, tickets, feedback, moderation log, spam trap, member counters, join-to-create voice',
-    commands: ['ticketsetup:config', 'feedback-setup', 'modlog', 'honeypot', 'serverstats', 'tempvoice'], extra: ['boardrole'], quiet: true },
+  // ── Board Panel ──
+  { id: 'members', panel: 'board', access: 'board', emoji: '🛡️', label: 'Members & Support', blurb: 'Board messages and warnings, member lookup, the board inbox, membership checks',
+    menus: [{ commands: ['membership:status,check,unlink,sync'] }], extra: ['inbox', 'dm', 'warn', 'warnings', 'lookup'] },
+  { id: 'events', panel: 'board', access: 'board', emoji: '🏐', label: 'Events & EVOLLEY', blurb: 'EVOLLEY sign-up boards and event reminders',
+    menus: [{ placeholder: '🏐 EVOLLEY — choose what to do', commands: ['volleyball'] }, { placeholder: '📅 Event reminders — choose what to do', commands: ['event'] }], extra: ['vbcancel'] },
+  { id: 'server', panel: 'board', access: 'board', emoji: '📣', label: 'Server & Posts', blurb: 'Announcements and embeds, Twitch streamers, the weekly digest',
+    menus: [{ commands: ['embed', 'twitch:add,remove,list'] }], extra: ['announce', 'digest'] },
+  { id: 'health', panel: 'board', access: 'board', emoji: '🩺', label: 'Bot Health & Backups', blurb: 'Is the bot healthy? Data file, backups, outside services, errors',
+    menus: [{ commands: ['inhouse:backup'] }], extra: ['cchealth', 'backups'] },
+  { id: 'setup', panel: 'board', access: 'board', emoji: '🧰', label: 'Setup', blurb: 'One-time things: board role, tickets, feedback, guidelines, moderation log, spam trap, member counters, join-to-create voice, Twitch alerts, posting the feature panels',
+    menus: [{ placeholder: '🧰 Setup — choose what to set up', commands: ['ticketsetup', 'feedback-setup', 'guidelines', 'membership:autoremove', 'twitch:setup', 'modlog', 'honeypot', 'serverstats', 'tempvoice'] }],
+    extra: ['boardrole', 'postinhouse', 'postaktiv'], quiet: true },
+  // ── Inhouse Staff Panel ──
+  { id: 'ihlive', panel: 'inhouse', access: 'inhouse', emoji: '🔴', label: 'Live Matches', blurb: 'Live matches with their teams, subs, swaps, rebalancing, setting a winner, cancelling',
+    menus: [{ commands: ['inhouse:matches,result,sub,swap,rebalance,cancel'] }], extra: ['cclive'] },
+  { id: 'ihqueue', panel: 'inhouse', access: 'inhouse', emoji: '🕹️', label: 'Queues', blurb: 'Pick a game to open ⚙️ Manage Queue, or use the menu: open, close, clear, schedules, test matches',
+    menus: [{ commands: ['inhouse:open,close,clear,dequeue,schedule,test'] }] },
+  { id: 'ihplayers', panel: 'inhouse', access: 'inhouse', emoji: '🧾', label: 'Results & Players', blurb: 'Fix a result, player lookup, audit history, Studiepoeng, bans, rank checks, ratings',
+    menus: [{ commands: ['studiepoeng:give', 'inhouse:rankcheck,ban,unban,adjust,unregister'] }], extra: ['ccrecent', 'ccplayer', 'ccaudit', 'bounties'] },
+  { id: 'ihset', panel: 'inhouse', access: 'inhouse', emoji: '⚙️', label: 'Inhouse Settings', blurb: 'League draft, Valorant veto, map pools, spectating, queue pings, the season',
+    menus: [{ commands: ['inhouse:maps,spectators,resetstats', 'inhousesettings:almostfull,autoclose'] }], extra: ['draftmode', 'valveto', 'ccseason', 'season'] },
+  { id: 'ihsetup', panel: 'inhouse', access: 'inhouse', emoji: '🧰', label: 'Inhouse Setup', blurb: 'One-time things: games and their channels, staff role, registration panel, log and recap channels, the market, this panel',
+    menus: [{ placeholder: '🧰 Setup — choose what to set up', commands: ['inhouse:setup,staffrole,registerpanel,logchannel', 'inhousesettings:predictions,recap,rankups'] }],
+    extra: ['general', 'inhousechat', 'market', 'postinhouse'], quiet: true },
+  // ── aktivHverdag Panel ──
+  { id: 'akteams', panel: 'aktiv', access: 'aktiv', emoji: '👥', label: 'Teams & Sign-Ups', blurb: 'Which teams signed up, their captains, games and dates; add, remove or un-sign a team',
+    menus: [{ commands: ['aktivhverdag:teams,team,unsign'] }] },
+  { id: 'akshifts', panel: 'aktiv', access: 'aktiv', emoji: '🗓️', label: 'Shifts', blurb: 'Upcoming shifts and staffing; add, edit or delete a shift',
+    menus: [{ commands: ['aktivhverdag:list,add,edit,remove,syncevents'] }], extra: ['aksync'] },
+  { id: 'akgames', panel: 'aktiv', access: 'aktiv', emoji: '🎮', label: 'Game Approvals', blurb: 'Games teams want to host, and the event pictures per game',
+    menus: [{ commands: ['aktivhverdag:picture'] }] },
+  { id: 'aksetup', panel: 'aktiv', access: 'aktiv', emoji: '🧰', label: 'aktivHverdag Setup', blurb: 'Once a semester: start a new semester, the sign-up panel (post, open, close), defaults and channels, this panel',
+    menus: [{ placeholder: '🧰 Setup — choose what to set up', commands: ['aktivhverdag:semester,signup,settings'] }], extra: ['postaktiv'], quiet: true },
 ];
+for (const s of SECTIONS) s.commands = s.menus.flatMap((m) => m.commands); // every command spec of a screen, in order
+/** Old buttons on panels posted before 1.5.0 still work: they open the screen that replaced them. */
+const LEGACY_SECTIONS = { ihgen: 'ihlive', ihadv: 'ihset', aktiv: 'akteams' };
+const sectionById = (id) => SECTIONS.find((x) => x.id === (LEGACY_SECTIONS[id] ?? id));
 /** Quick actions on the panel itself — the things the board does most. */
 const QUICK = [
   ['inbox', '📥', 'Board Inbox', ButtonStyle.Primary], ['dm', '📨', 'Message Someone', ButtonStyle.Secondary],
@@ -80,7 +116,15 @@ const board = (gid) => (store.guild(gid).board ??= { warnings: {} });
 const hasPerm = (i, bits) => { try { return !bits || i.member?.permissions?.has?.(BigInt(bits)); } catch { return false; } };
 const isBoard = (i) => hasPerm(i, PF.ManageGuild) || hasPerm(i, PF.Administrator) || (board(i.guildId).roleId && i.member?.roles?.cache?.has?.(board(i.guildId).roleId));
 const isInhouseStaff = (i) => { try { return IH().isStaff(i.member, i.guildId); } catch { return false; } };
-const canOpen = (i, section) => isBoard(i) || (section.staffOk && isInhouseStaff(i));
+/** aktivHverdag organisers: the board, or anyone with Manage Events (the same check aktivhverdag.js uses). */
+const isOrganizer = (i) => isBoard(i) || hasPerm(i, PF.ManageEvents) || hasPerm(i, PF.Administrator);
+const ACCESS = { board: isBoard, inhouse: (i) => isBoard(i) || isInhouseStaff(i), aktiv: isOrganizer };
+const DENIED = { board: 'Only the board can use this panel.', inhouse: 'Only inhouse staff and the board can use this panel.', aktiv: 'Only aktivHverdag organisers (Manage Events) and the board can use this panel.' };
+const canOpen = (i, section) => Boolean(ACCESS[section.access ?? 'board']?.(i));
+const canPanel = (i, panel) => Boolean(ACCESS[panel]?.(i));
+/** May this person run this action from this screen? Screen access first, then the action's own Discord permission. */
+const canRun = (i, s, act) => canOpen(i, s) && (hasPerm(i, act.perm) || isBoard(i) || (s.access === 'inhouse' && isInhouseStaff(i)));
+const sectionHas = (s, key) => s.commands.some((spec) => actionsFor(spec).some((a) => a.key === key));
 
 // ── Turning commands into panel actions ────────────────────
 const words = (s) => titleCase(String(s).replace(/[-_]/g, ' '));
@@ -124,7 +168,7 @@ const safe = (fn) => { try { return fn(); } catch { return null; } };
 function statusOf(gid, id) {
   const g = store.guild(gid);
   return safe(() => {
-    if (id === 'ihgen') {
+    if (id === 'ihgen' || id === 'inhouse') {
       const ih = g.inhouse ?? {};
       const open = Object.entries(ih.games ?? {}).filter(([, c]) => c?.open);
       const waiting = open.reduce((n, [k]) => n + (ih.queues?.[k]?.length ?? 0), 0);
@@ -135,7 +179,7 @@ function statusOf(gid, id) {
       if (stuck) bits.push(`🟡 ${stuck} open for 3 h+`);
       return bits.join(' · ');
     }
-    if (id === 'aktiv') {
+    if (id === 'aktiv' || id === 'akteams') {
       const a = g.aktiv ?? {};
       if (!a.semester) return '⚪ No semester started yet';
       const teams = Object.keys(a.teamRoles ?? {}).length;
@@ -147,6 +191,31 @@ function statusOf(gid, id) {
       const next = Object.values(g.volleyball ?? {}).filter((x) => !x.finished && !x.cancelled && x.start > Date.now()).sort((x, y) => x.start - y.start)[0];
       if (!next) return '⚪ No EVOLLEY coming up';
       return `🏐 Next: ${next.title} <t:${Math.floor(next.start / 1000)}:f>${next.scheduled ? ' · board not posted yet' : ` · ${next.in?.length ?? 0}/${next.spots} signed up`}`;
+    }
+    if (id === 'ihlive') {
+      const live = Object.values(g.inhouse?.matches ?? {}).filter((m) => m.status === 'live' && !m.test);
+      const stuck = live.filter((m) => Date.now() - m.createdAt > 3 * 3_600_000).length;
+      if (!live.length) return '⚪ No live matches right now';
+      return `${stuck ? '🟡' : '🔴'} ${live.length} live match${live.length > 1 ? 'es' : ''}: ${live.map((m) => `#${m.id ?? m.number ?? '?'}`).join(', ')}${stuck ? ` · ${stuck} open for 3 h+` : ''}`;
+    }
+    if (id === 'ihqueue') {
+      const ih = g.inhouse ?? {};
+      const GAMES = require('./inhouse/games').GAMES;
+      const set = Object.keys(GAMES).filter((k) => ih.games?.[k]?.queueChannelId);
+      if (!set.length) return '⚪ No game is set up yet (🧰 Inhouse Setup → Set Up a Game)';
+      return set.map((k) => `${ih.games[k].open ? '🟢' : '🔒'} ${GAMES[k].short} ${ih.games[k].open ? `open · ${ih.queues?.[k]?.length ?? 0} waiting` : 'closed'}`).join(' · ');
+    }
+    if (id === 'ihset') {
+      const st = require('./inhouse/season').status(gid);
+      return `${g.inhouse?.offseason ? '🌙 Offseason' : `🏁 ${st.name}`}${st.canUndo ? ' · ↩️ the last season end can still be undone' : ''}`;
+    }
+    if (id === 'akgames') {
+      const pending = Object.entries(g.aktiv?.teams ?? {}).filter(([, t]) => t.game && t.gameStatus === 'pending');
+      return pending.length ? `🟡 ${pending.length} game${pending.length > 1 ? 's' : ''} to approve: ${pending.map(([r, t]) => `<@&${r}> **${t.game}**`).join(', ')}` : '🟢 No games waiting for approval';
+    }
+    if (id === 'akshifts') {
+      const next = Object.values(g.aktiv?.shifts ?? {}).filter((x) => !x.finished && x.date >= new Date().toISOString().slice(0, 10)).sort((x, y) => x.date.localeCompare(y.date))[0];
+      return next ? `🗓️ Next shift: ${next.date.split('-').reverse().slice(0, 2).join('.')} · <@&${next.roleId}> · ${next.joining?.length ?? 0} joining` : '⚪ No upcoming shifts';
     }
     if (id === 'members') {
       const tickets = Object.keys(g.tickets?.open ?? {}).length;
@@ -171,13 +240,16 @@ function panelMessage(gid) {
     .addActionRowComponents(new ActionRowBuilder().addComponents(q(0), q(1), q(2), q(3)))
     .addActionRowComponents(new ActionRowBuilder().addComponents(q(4), q(5)))
     .addSeparatorComponents(sep());
-  for (const s of SECTIONS) {
-    if (s.quiet) c.addSeparatorComponents(sep());
-    const st = statusOf(gid, s.id);
-    c.addSectionComponents(new SectionBuilder()
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${s.emoji} ${s.label}**\n-# ${st ?? s.blurb}`))
-      .setButtonAccessory(new ButtonBuilder().setCustomId(`bd:open:${s.id}`).setLabel('Open').setStyle(s.quiet ? ButtonStyle.Secondary : ButtonStyle.Primary)));
-  }
+  const row = (emoji, label, text, id, style = ButtonStyle.Primary, button = 'Open') => c.addSectionComponents(new SectionBuilder()
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${emoji} ${label}**\n-# ${text}`))
+    .setButtonAccessory(new ButtonBuilder().setCustomId(id).setLabel(button).setStyle(style)));
+  const board = SECTIONS.filter((s) => s.panel === 'board');
+  for (const s of board.filter((x) => !x.quiet)) row(s.emoji, s.label, statusOf(gid, s.id) ?? s.blurb, `bd:open:${s.id}`);
+  // Shortcuts to the feature panels (their staff use them from their own channel; the board can jump in from here)
+  c.addSeparatorComponents(sep());
+  row('🎮', 'Inhouse Staff Panel', statusOf(gid, 'inhouse') ?? 'Live matches, queues, results, players, settings', 'pn:hub:inhouse', ButtonStyle.Secondary, 'Go');
+  row('🏃', 'aktivHverdag Panel', statusOf(gid, 'aktiv') ?? 'Semester, teams, sign-ups, game approvals, shifts', 'pn:hub:aktiv', ButtonStyle.Secondary, 'Go');
+  for (const s of board.filter((x) => x.quiet)) { c.addSeparatorComponents(sep()); row(s.emoji, s.label, s.blurb, `bd:open:${s.id}`, ButtonStyle.Secondary); }
   if (season) c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent(season));
   return { components: [c], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
@@ -207,25 +279,61 @@ const EXTRA = {
   },
   digest: () => new ButtonBuilder().setCustomId('dg:menu').setLabel('Weekly Digest').setEmoji('📊').setStyle(ButtonStyle.Primary),
   boardrole: () => new ButtonBuilder().setCustomId('bd:boardrole').setLabel('Set Board Role').setEmoji('🛡️').setStyle(ButtonStyle.Secondary),
+  announce: () => new ButtonBuilder().setCustomId('bd:announce').setLabel('Post an Announcement').setEmoji('📢').setStyle(ButtonStyle.Primary),
+  vbcancel: () => new ButtonBuilder().setCustomId('bd:vbcancel').setLabel('Cancel Next EVOLLEY').setEmoji('❌').setStyle(ButtonStyle.Danger),
+  // Staff Control Centre screens (they open in place of this private screen; "Back" goes to the Control Centre)
+  cclive: () => new ButtonBuilder().setCustomId('cc:live').setLabel('See Live Matches').setEmoji('🔴').setStyle(ButtonStyle.Success),
+  ccrecent: () => new ButtonBuilder().setCustomId('cc:recent').setLabel('Fix a Result').setEmoji('🛠️').setStyle(ButtonStyle.Primary),
+  ccplayer: () => new ButtonBuilder().setCustomId('cc:player').setLabel('Player Lookup').setEmoji('🔎').setStyle(ButtonStyle.Primary),
+  ccaudit: () => new ButtonBuilder().setCustomId('cc:audit').setLabel('Audit History').setEmoji('📜').setStyle(ButtonStyle.Secondary),
+  ccseason: () => new ButtonBuilder().setCustomId('cc:season').setLabel('Season & Offseason').setEmoji('🌙').setStyle(ButtonStyle.Primary),
+  cchealth: () => new ButtonBuilder().setCustomId('cc:health').setLabel('Health Check').setEmoji('🩺').setStyle(ButtonStyle.Primary),
+  backups: () => new ButtonBuilder().setCustomId('bk:list').setLabel('Backups & Restore').setEmoji('🗂️').setStyle(ButtonStyle.Secondary),
+  // Feature panels (see panels.js)
+  postinhouse: () => new ButtonBuilder().setCustomId('pn:post:inhouse').setLabel('Post or Move the Inhouse Panel').setEmoji('🎮').setStyle(ButtonStyle.Secondary),
+  postaktiv: () => new ButtonBuilder().setCustomId('pn:post:aktiv').setLabel('Post or Move the aktivHverdag Panel').setEmoji('🏃').setStyle(ButtonStyle.Secondary),
+  aksync: () => new ButtonBuilder().setCustomId('pn:sync').setLabel('Sync Discord Events Now').setEmoji('🔄').setStyle(ButtonStyle.Primary),
+};
+
+/** Extra button rows a screen builds from live data (a game picker for the queues, links to approvals). */
+const LIVE_ROWS = {
+  ihqueue: (i) => {
+    const { GAMES } = require('./inhouse/games');
+    const games = store.guild(i.guildId).inhouse?.games ?? {};
+    const set = Object.keys(GAMES).filter((k) => games[k]?.queueChannelId).slice(0, 5);
+    return set.length ? [new ActionRowBuilder().addComponents(set.map((k) => new ButtonBuilder().setCustomId(`ih:manage:${k}`)
+      .setLabel(`Manage ${GAMES[k].short} Queue`).setEmoji(games[k].open ? '🟢' : '🔒').setStyle(ButtonStyle.Primary)))] : [];
+  },
+  akgames: (i) => {
+    const links = Object.entries(store.guild(i.guildId).aktiv?.teams ?? {}).filter(([, t]) => t.game && t.gameStatus === 'pending' && t.approvalUrl).slice(0, 5);
+    return links.length ? [new ActionRowBuilder().addComponents(links.map(([, t]) => new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(t.approvalUrl)
+      .setLabel(`Approve: ${t.game}`.slice(0, 80)).setEmoji('🎮')))] : [];
+  },
 };
 
 function sectionMessage(i, s) {
-  const rows = [];
-  const extras = (s.extra ?? []).filter((x) => x !== 'season' || isBoard(i) || isInhouseStaff(i)).map((x) => EXTRA[x](i));
+  const extras = (s.extra ?? []).map((x) => EXTRA[x](i));
   if (s.extra?.includes('season')) {
     try { if (require('./inhouse/season').status(i.guildId).canUndo) extras.push(new ButtonBuilder().setCustomId('bd:undo').setLabel('Undo Season End').setEmoji('↩️').setStyle(ButtonStyle.Secondary)); } catch { /* */ }
   }
-  for (let k = 0; k < extras.length && rows.length < 4; k += 5) rows.push(new ActionRowBuilder().addComponents(extras.slice(k, k + 5)));
-  // Everything else in ONE menu, in the order written above
-  const acts = s.commands.flatMap((spec) => actionsFor(spec)).filter((a) => hasPerm(i, a.perm) || isBoard(i) || (s.staffOk && isInhouseStaff(i)));
-  if (acts.length) {
-    rows.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`bd:act:${s.id}:all`)
-      .setPlaceholder('More — choose what to do')
+  // One dropdown per menu (only the actions this person may run), in the order written above
+  const menus = [];
+  s.menus.forEach((m, k) => {
+    const acts = m.commands.flatMap((spec) => actionsFor(spec)).filter((a) => canRun(i, s, a));
+    if (!acts.length) return;
+    menus.push(new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`bd:act:${s.id}:${k}`)
+      .setPlaceholder(m.placeholder ?? (extras.length ? 'More — choose what to do' : 'Choose what to do'))
       .addOptions(acts.slice(0, 25).map((a) => ({ label: a.label.slice(0, 100), value: a.key.slice(0, 100), description: a.description || undefined })))));
-  }
+  });
+  const live = safe(() => LIVE_ROWS[s.id]?.(i)) ?? [];
+  const rows = [...live];
+  for (let k = 0; k < extras.length; k += 5) rows.push(new ActionRowBuilder().addComponents(extras.slice(k, k + 5)));
+  rows.splice(5 - menus.length); // menus always fit
+  rows.push(...menus);
   const st = statusOf(i.guildId, s.id);
-  return { flags: MessageFlags.Ephemeral, components: rows.slice(0, 5),
-    embeds: [new EmbedBuilder().setColor(colors.primary).setTitle(`${s.emoji} ${s.label}`).setDescription(`${s.blurb}.${st ? `\n\n${st}` : ''}\n\nPick a button or an action below — I'll ask for what I need step by step.`)] };
+  const tip = s.quiet ? 'One-time setup: you only need these when something changes.' : 'Pick a button or an action below — I\'ll ask for what I need step by step.';
+  return { flags: MessageFlags.Ephemeral, components: rows.slice(0, 5), allowedMentions: { parse: [] },
+    embeds: [new EmbedBuilder().setColor(colors.primary).setTitle(`${s.emoji} ${s.label}`).setDescription(`${s.blurb}.${st ? `\n\n${st}` : ''}\n\n${tip}`)] };
 }
 
 // ── Step-by-step actions ───────────────────────────────────
@@ -404,12 +512,14 @@ const commands = [new SlashCommandBuilder().setName('panel').setDescription('Pos
   .setDefaultMemberPermissions(PF.ManageGuild)];
 
 async function onCommand(i) {
-  const msg = await i.channel?.send(panelMessage(i.guildId)).catch(() => null);
-  if (!msg) return fail(i, 'I couldn\'t post here — check that I can send messages in this channel.');
-  Object.assign(board(i.guildId), { channelId: i.channelId, panelChannelId: i.channelId, panelMessageId: msg.id });
+  // Posting again in the same channel refreshes the panel in place; posting somewhere else moves it (never two panels)
+  const b = board(i.guildId);
+  const res = await require('./panels').placeMessage(i.client, b.panelChannelId ? { channelId: b.panelChannelId, messageId: b.panelMessageId } : null, i.channel, panelMessage(i.guildId));
+  if (!res) return fail(i, 'I couldn\'t post here — check that I can send messages in this channel.');
+  Object.assign(b, { channelId: i.channelId, panelChannelId: i.channelId, panelMessageId: res.message.id });
   store.save();
-  await msg.pin().catch(() => {});
-  return ok(i, `The board panel is posted and pinned. **Keep this channel private to the board.**\nReplies to "Message Someone as the Board" also arrive here.`, '🛠️ Board Panel Posted');
+  if (res.how === 'refreshed') return ok(i, 'The board panel in this channel is refreshed with the newest buttons. Nothing else was changed.', '🛠️ Board Panel Refreshed');
+  return ok(i, `The board panel is ${res.how === 'moved' ? 'moved here (the old one was removed)' : 'posted'} and pinned. **Keep this channel private to the board.**\nReplies to "Message Someone as the Board" also arrive here.`, '🛠️ Board Panel Posted');
 }
 
 async function refreshPanel(client, gid) {
@@ -420,6 +530,14 @@ async function refreshPanel(client, gid) {
 }
 
 // ── Buttons & menus ────────────────────────────────────────
+/** Start a step-by-step action. Callers check permissions first (canRun / canPanel). */
+function startAction(i, act) {
+  sweepWiz();
+  const st = { token: newToken(), userId: i.user.id, gid: i.guildId, action: withDynamic(act, i.guildId), values: {}, members: {}, step: 0, at: Date.now() };
+  wiz.set(st.token, st);
+  return advance(i, st, true);
+}
+
 async function onButton(i) {
   const [, action, a, b] = i.customId.split(':');
 
@@ -434,16 +552,13 @@ async function onButton(i) {
   sweepWiz();
 
   if (action === 'open') {
-    const s = SECTIONS.find((x) => x.id === a);
-    if (!s) return fail(i, 'That part of the panel no longer exists.');
-    if (!canOpen(i, s)) return fail(i, 'Only the board can use this panel.');
+    const s = sectionById(a);
+    if (!s) return fail(i, 'That part of the panel no longer exists. Ask the board to refresh the panel with /panel.');
+    if (!canOpen(i, s)) return fail(i, DENIED[s.access] ?? DENIED.board);
     return i.reply(sectionMessage(i, s));
   }
 
-  // Everything below is board-only (inhouse staff may use the inhouse parts)
-  const staffish = isBoard(i) || isInhouseStaff(i);
-  if (!staffish) return fail(i, 'Only the board can use this panel.');
-
+  // Step-by-step actions: only the person who started one (after the checks in "act") can continue it
   if (action === 'wmore' || action === 'wdone') {
     const st = wiz.get(a);
     if (!st || st.userId !== i.user.id) return fail(i, 'This menu expired — open the action again from the panel.');
@@ -453,13 +568,11 @@ async function onButton(i) {
   }
 
   if (action === 'act') {
-    const s = SECTIONS.find((x) => x.id === a);
+    const s = sectionById(a);
     const act = findAction(i.values?.[0]);
-    if (!s || !act) return fail(i, 'That action no longer exists — the panel may need reposting with /panel.');
-    if (!(hasPerm(i, act.perm) || isBoard(i) || (s.staffOk && isInhouseStaff(i)))) return fail(i, 'You don\'t have access to that.');
-    const st = { token: newToken(), userId: i.user.id, gid, action: withDynamic(act, gid), values: {}, members: {}, step: 0, at: Date.now() };
-    wiz.set(st.token, st);
-    return advance(i, st, true);
+    if (!s || !act || !sectionHas(s, act.key)) return fail(i, 'That action no longer exists — the panel may need refreshing.');
+    if (!canRun(i, s, act)) return fail(i, 'You don\'t have access to that.');
+    return startAction(i, act);
   }
 
   if (action === 'w' || action === 'ws' || action === 'wc') {
@@ -479,13 +592,15 @@ async function onButton(i) {
     return advance(i, st);
   }
 
+  // Everything below is board-only (inhouse staff may use the inhouse parts)
+  const staffish = isBoard(i) || isInhouseStaff(i);
+  if (!staffish) return fail(i, 'Only the board can use this panel.');
+
   // ⚡ Quick actions that start a normal panel action
   if ((action === 'vbcancel' || action === 'announce') && isBoard(i)) {
     const act = findAction(action === 'vbcancel' ? 'volleyball cancel' : 'embed post');
     if (!act) return fail(i, 'That part of the bot isn\'t loaded.');
-    const st = { token: newToken(), userId: i.user.id, gid, action: withDynamic(act, gid), values: {}, members: {}, step: 0, at: Date.now() };
-    wiz.set(st.token, st);
-    return advance(i, st, true);
+    return startAction(i, act);
   }
 
   if (!isBoard(i) && !['season', 'season2', 'undo', 'undo2', 'draftmode', 'draftset', 'valveto', 'valvetoset', 'market', 'general', 'inhousechat', 'marketpick', 'generalpick', 'inhousechatpick', 'bounties', 'bountyrm'].includes(action)) return fail(i, 'Only the board can do that.');
@@ -786,4 +901,4 @@ async function tick(client) {
   for (const gid of store.guildIds()) if (board(gid).panelMessageId) await refreshPanel(client, gid).catch(() => {});
 }
 
-module.exports = { name: 'board', prefix: 'bd', commands, commandNames: ['panel'], onCommand, onButton, onModal, tick, statusOf, inboxMessage, lookupMessage, isBoard, MEMBER_COMMANDS, panelMessage, sectionMessage, actionsFor, SECTIONS, findAction };
+module.exports = { name: 'board', prefix: 'bd', commands, commandNames: ['panel'], onCommand, onButton, onModal, tick, statusOf, inboxMessage, lookupMessage, isBoard, isOrganizer, canPanel, DENIED, MEMBER_COMMANDS, panelMessage, sectionMessage, sectionById, actionsFor, SECTIONS, findAction, startAction, refreshPanel };

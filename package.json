@@ -1,6 +1,6 @@
 {
   "name": "ntnui-esport-bot",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "All-in-one Discord bot: Twitch live alerts, tickets, role panels, embed posts, team event reminders and volleyball sign-ups \u2014 all via embeds.",
   "main": "src/index.js",
   "scripts": {

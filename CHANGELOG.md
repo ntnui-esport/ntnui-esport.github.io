@@ -3,6 +3,42 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.5.0 · Admin panels reorganised (December 2026)
+
+No `npm install` and no `npm run deploy` needed. Panels already posted keep working (old buttons open the screen that
+replaced them) and the Board Panel refreshes itself within 5 minutes.
+
+### 🎮 Inhouse Staff Panel (new, posted in the staff channel)
+- Inhouse staff no longer go through the Board Panel. Buttons: **🔴 Live Matches** · **🕹️ Queues** · **🧾 Results & Players**
+  · **🎛️ Control Centre** · **⚙️ Settings** · **🧰 Setup**.
+- Queues has one **Manage ⟨game⟩ Queue** button per set-up game (the existing ⚙️ Manage Queue screen) plus open, close,
+  clear, schedules and test matches. The queue messages themselves are unchanged.
+- Results & Players: Fix a Result, Player Lookup, Audit History, Remove a Bounty, give Studiepoeng, bans, rank checks, ratings.
+- Settings: League draft, Valorant veto, map pools, spectating, queue pings, Season & Offseason, End Season, leaderboard reset.
+- Setup (one-time): games and their channels, staff role, registration panel, log/recap/prediction/rank-up channels,
+  general and inhouse chat, the Studiepoeng market, and posting this panel.
+
+### 🏃 aktivHverdag Panel (new, for organisers with Manage Events and the board)
+- **👥 Teams & Sign-Ups** · **🗓️ Shifts** · **🎮 Game Approvals** (with links to each waiting approval) · **🔄 Sync Discord
+  Events** · **🧰 Setup** (new semester, sign-up panel, defaults and channels, posting this panel).
+
+### 🛠️ Board Panel
+- Keeps board-wide work: Members & Support, **Events & EVOLLEY** (its own EVOLLEY menu and a **Cancel Next EVOLLEY**
+  button, plus the quick action), Server & Posts, and the new **🩺 Bot Health & Backups** (health check, backups, make a backup now).
+- Shortcuts to the Inhouse and aktivHverdag panels, with their live status.
+- **🧰 Setup** now holds every one-time board thing: board role, tickets (settings + ticket panel), anonymous feedback,
+  guidelines, membership auto-remove, Twitch alert settings, moderation log, spam trap, member counters,
+  join-to-create voice, and posting the feature panels.
+- `/panel` in the channel the panel is already in now refreshes it instead of posting a second one; in another
+  channel it moves it.
+
+### Safety
+- A panel action now only runs from the screen it belongs to. Before, someone who could open one screen could, with a
+  hand-made button, start an action from another screen.
+- Posting or refreshing a panel only edits that message: never any settings or data, and never two copies.
+- New simulation test: every screen, crafted buttons and forms, checked for a board member, inhouse-only staff, an
+  aktivHverdag organiser and a regular member.
+
 ## 1.4.0 · Bot 2.0, phase 4: Season 2 readiness (December 2026)
 
 Needs `npm run deploy` (new `season` option on `/leaderboard`). No `npm install` needed.

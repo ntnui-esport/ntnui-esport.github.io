@@ -26,7 +26,7 @@ copy of everyone's stats.
 
 You need **Manage Server**.
 
-1. Board panel → **🔧 Inhouse Advanced Settings** → **Make a Backup Now**.
+1. Board panel → **🩺 Bot Health & Backups** → **Make a Backup Now**.
 2. Under the answer, press **🗂️ Backups & Restore**.
 3. Pick the backup from the list and press **Yes, restore on the next start**.
 4. Right away: SparkedHost → your server → **Console** → **Restart**.
@@ -66,7 +66,7 @@ warning but loads it. Upgrades only ever add things, and a safety copy is taken 
 ## Getting old matches back from the Discord backups
 
 Before version 1.1.0 the bot deleted match records 30 days after they were played (wins and losses were always kept).
-Board panel → 🎮 Inhouse General Settings → 🎛️ Staff Control Centre → 🏁 Season → **Recover Old Matches** reads
+Inhouse Staff Panel → ⚙️ Settings → 🌙 Season & Offseason → **Recover Old Matches** reads
 every nightly backup the bot posted in the backup channel and adds the missing matches back. It only adds, never
 changes stats or Studiepoeng, takes a safety copy first, and can be run again safely. Keep the old backup messages
 in the channel: they are the only copy of those matches.
