@@ -23,4 +23,5 @@ module.exports = [
   require('./backups'),
   require('./control'),
   require('./panels'),
+  require('./tryouts'),
 ];

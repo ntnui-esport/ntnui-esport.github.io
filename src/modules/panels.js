@@ -3,6 +3,7 @@
 //
 //   🎮 Inhouse Staff Panel   (inhouse staff + the board)   live matches, queues, results & players, Control Centre, ⚙️ Settings, 🧰 Setup
 //   🏃 aktivHverdag Panel    (Manage Events + the board)   teams & sign-ups, shifts, game approvals, event sync, 🧰 Setup
+//   🏆 Tryouts Panel         (Tryout Managers + the board) team recruitment: rounds, applications, sessions, team formation
 //
 // The buttons open the same private screens and step-by-step actions as the Board Panel (they live in board.js,
 // SECTIONS with panel 'inhouse' / 'aktiv'), so every permission check, audit log and confirmation stays the same.
@@ -46,6 +47,16 @@ const PANELS = {
       [btn('bd:open:aksetup', 'Setup', '🧰', ButtonStyle.Secondary)],
     ],
     foot: () => '-# Wednesdays at Arkaden · every team hosts one night per semester',
+  },
+  tryouts: {
+    title: '🏆 Tryouts Panel',
+    who: 'For Tryout Managers and the board',
+    status: ['tryouts'],
+    rows: () => [
+      [btn('to:dash', 'Dashboard', '📊'), btn('to:rounds', 'Recruitment Rounds', '📋'), btn('to:newtest', 'Test Mode', '🧪', ButtonStyle.Secondary)],
+      [btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary)],
+    ],
+    foot: () => '-# Team Recruitment: applications, tryout sessions, trial games, team formation and the joint announcement',
   },
 };
 
