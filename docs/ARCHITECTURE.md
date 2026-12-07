@@ -110,13 +110,21 @@ Three posted panels share one set of private screens (`SECTIONS` in `board.js`):
 - `panels.placeMessage` posts a panel: same channel → edit in place, other channel → post and delete the old one. It
   never touches feature data. Old screen ids (`ihgen`, `ihadv`, `aktiv`) still open their replacements.
 
+## Team Recruitment (`src/modules/tryouts/`)
+
+Recruitment rounds, applications, tryout sessions, the manual trial lobby builder, team formation, the joint announcement
+and test mode. Prefix `to:` (DM buttons `to:dm…`, they carry the server id). Posted as the 🏆 Tryouts Panel (`panels.js`,
+kind `tryouts`) plus a public recruitment panel. `state.js` is the leaf every other file uses (data + permissions);
+`games.js` holds everything game-specific. Trial games live only in `recruitment` data, never in `inhouse`.
+Full guide for managers and developers: `docs/RECRUITMENT.md`.
+
 ## The data (`data/db.json`)
 
 ```
 { meta: { schemaVersion, createdAt, savedAt },
   guilds: { <server id>: {
       inhouse: { players, stats, queues, ready, matches, matchArchive, counter, spLedger, audit, offseason, seasonStats, seasons, statResets, … },
-      tickets, twitch, events, volleyball, aktiv, membership, board, … } } }
+      tickets, twitch, events, volleyball, aktiv, membership, board, recruitment, … } } }
 ```
 
 - Change data in memory, then call `store.save()` (bundled, written in the background) — never write the file yourself.

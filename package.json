@@ -1,14 +1,15 @@
 {
   "name": "ntnui-esport-bot",
-  "version": "1.5.0",
-  "description": "All-in-one Discord bot: Twitch live alerts, tickets, role panels, embed posts, team event reminders and volleyball sign-ups \u2014 all via embeds.",
+  "version": "1.6.0",
+  "description": "All-in-one Discord bot: Twitch live alerts, tickets, role panels, embed posts, team event reminders and volleyball sign-ups — all via embeds.",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
     "deploy": "node src/deploy-commands.js",
-    "test": "node tests/simulate.js && npm run test:unit",
+    "test": "node tests/simulate.js && node tests/tryouts-sim.js && npm run test:unit",
     "test:unit": "node --test tests/unit/*.test.js",
-    "test:sim": "node tests/simulate.js"
+    "test:sim": "node tests/simulate.js",
+    "test:tryouts": "node tests/tryouts-sim.js"
   },
   "engines": {
     "node": ">=18.17"
