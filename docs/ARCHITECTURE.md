@@ -87,11 +87,28 @@ The biggest feature. `index.js` is only the entry point (start-up, routing, publ
 loads), files may refer to each other freely. Rule: don't *use* another inhouse file's exports at the top level of a
 file (only inside functions). `core.js` and `options.js` are the exceptions: they depend on nothing, so anyone can.
 
-Outside `inhouse/`, `src/modules/control.js` is the **Staff Control Centre** (prefix `cc`, opened from the board panel):
+Outside `inhouse/`, `src/modules/control.js` is the **Staff Control Centre** (prefix `cc`, opened from the Inhouse Staff Panel):
 health, live matches with the matchmaking explanation, result correction, player lookup and the audit history.
 
 Other modules use the inhouse API through `require('./inhouse')` (public) or `require('./inhouse')._` (internals
 shared with shop, season, board, draft).
+
+## Admin panels (`board.js` + `panels.js`)
+
+Three posted panels share one set of private screens (`SECTIONS` in `board.js`):
+
+| Panel | Who | Posted with | Screens |
+|---|---|---|---|
+| 🛠️ Board Panel | the board (board role or Manage Server) | `/panel` | Members & Support · Events & EVOLLEY · Server & Posts · Bot Health & Backups · 🧰 Setup, plus shortcuts to the two below |
+| 🎮 Inhouse Staff Panel | inhouse staff + the board | Setup → "Post or Move the Inhouse Panel" | Live Matches · Queues · Results & Players · Control Centre · ⚙️ Settings · 🧰 Setup |
+| 🏃 aktivHverdag Panel | Manage Events + the board | Setup → "Post or Move the aktivHverdag Panel" | Teams & Sign-Ups · Shifts · Game Approvals · Sync Discord Events · 🧰 Setup |
+
+- A screen has `access` (board / inhouse / aktiv) and `menus` of command specs; every admin action is in exactly one menu
+  (the simulation checks this). Day-to-day things first; one-time setup in each panel's 🧰 Setup screen.
+- `bd:act:<screen>:<menu>` only runs an action that belongs to that screen, and only if the person may open the screen
+  and has the action's permission. The command code still makes its own checks (e.g. staff role, Manage Server).
+- `panels.placeMessage` posts a panel: same channel → edit in place, other channel → post and delete the old one. It
+  never touches feature data. Old screen ids (`ihgen`, `ihadv`, `aktiv`) still open their replacements.
 
 ## The data (`data/db.json`)
 

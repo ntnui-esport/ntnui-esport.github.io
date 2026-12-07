@@ -51,7 +51,7 @@ function inhouseFrom(buf, name, gid) {
 async function recoverMatches(client, gid, byUserId, opts = {}) {
   const d = Core.ih(gid);
   const chId = d.backupChannelId ?? d.logChannelId;
-  if (!chId) return { error: 'There is no backup channel set (Inhouse Advanced Settings → Make a Backup Now picks one).' };
+  if (!chId) return { error: 'There is no backup channel set (Board Panel → 🩺 Bot Health & Backups → Make a Backup Now picks one).' };
   const ch = await client.channels.fetch(chId).catch(() => null);
   if (!ch?.messages?.fetch) return { error: 'I can\'t read the backup channel. Check that I can see it and read its message history.' };
   const files = await listBackupFiles(client, ch, opts.maxMessages);

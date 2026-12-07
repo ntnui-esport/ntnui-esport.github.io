@@ -1,6 +1,6 @@
 // ─── 🎛️ Staff Control Centre ─────────────────────────────────
-// One place for inhouse staff and the board to see what's going on and fix things, opened from the board panel
-// (🎮 Inhouse General Settings → 🎛️ Staff Control Centre). Everything is private (only the person who opened it sees it).
+// One place for inhouse staff and the board to see what's going on and fix things, opened from the Inhouse Staff Panel
+// (🎛️ Control Centre; the Live Matches, Results & Players and Settings screens link straight to its parts). Everything is private (only the person who opened it sees it).
 //
 //   Overview      health at a glance: data file, backups, outside services, background jobs, recent errors, live matches
 //   Live matches  teams, ratings, why these teams were made, set the winner, cancel
@@ -333,7 +333,7 @@ function seasonMessage(i) {
       champs.length ? `🏆 Champion roles: ${champs.join(' · ')}` : '🏆 Nobody is ranked yet, so no champion roles.',
       `⭐ ${wallets} wallets: everyone keeps ${I().settings.seasonKeepPercent ?? 20}% + ${I().settings.seasonFreshSP ?? 500}`,
       '📊 Leaderboards start fresh; this season\'s stats are saved for all-time stats and `/leaderboard season:`',
-      '-# End Season is in the board panel → Inhouse Advanced Settings (board only, can be undone for 24 hours).',
+      '-# End Season is in the Inhouse Staff Panel → ⚙️ Settings (can be undone for 24 hours).',
     ].join('\n'),
   }];
   return {

@@ -159,7 +159,8 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
     for (const sec of board.SECTIONS) { const n = sec.commands.flatMap((sp) => board.actionsFor(sp)).length; if (n > 25) errors.push(`panel section ${sec.id} has ${n} actions (max 25)`); }
     const pj = JSON.stringify(board.panelMessage('G'));
     for (const id of ['inbox', 'dm', 'warn', 'lookup', 'vbcancel', 'announce']) if (!pj.includes(`"bd:${id}"`)) errors.push(`panel: quick action ${id} missing`);
-    if (!/Inhouse General Settings/.test(pj) || !/Inhouse Advanced Settings/.test(pj)) errors.push('panel: inhouse sections not split');
+    if (!/pn:hub:inhouse/.test(pj) || !/pn:hub:aktiv/.test(pj)) errors.push('board panel: shortcuts to the Inhouse / aktivHverdag panels missing');
+    if (/bd:open:ih|bd:open:ak/.test(pj)) errors.push('board panel still shows inhouse / aktivHverdag screens itself');
     // quick actions
     await board.onButton(I('S', { customId: 'bd:inbox' })); if (!/Board Inbox/.test(msgText('S'))) errors.push('board inbox did not open: ' + msgText('S').slice(0, 100));
     await board.onButton(I('S', { customId: 'bd:lookuppick', users: coll([{ id: P[0], username: 'p0', createdTimestamp: Date.now() - 1e10, displayAvatarURL: () => null }]) }));
@@ -171,10 +172,93 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
     await board.onButton(I(P[5], { customId: 'bd:inbox' })); if (!/Only the board/.test(last[P[5]] ?? '')) errors.push('a normal member could open the board inbox');
   });
   await step('panel-nonboard', async () => { await board.onButton(I(P[5], { customId: 'bd:open:members' })); if (!/Only the board/.test(last[P[5]])) errors.push('a normal member could open the board panel'); });
+  // ── 2b. Feature panels + who can use what (board · inhouse-only staff · aktivHverdag organiser · regular member) ──
+  await step('feature-panels', async () => {
+    const { PermissionFlagsBits: PF } = require('discord.js');
+    const pn = mod('panels'); const cc = mod('control');
+    const as = {
+      board: (x) => I('S', x),
+      staff: (x) => I('ST', { member: { displayName: 'ST', roles: { cache: new Map([['STAFF', 1]]) }, permissions: { has: () => false } }, ...x }),
+      org: (x) => I('OR', { member: { displayName: 'OR', roles: { cache: new Map() }, permissions: { has: (p) => BigInt(p) === PF.ManageEvents } }, ...x }),
+      member: (x) => I(P[5], x),
+    };
+    const key = { board: 'S', staff: 'ST', org: 'OR', member: P[5] };
+    const DENY = /Only (the board|inhouse staff|aktivHverdag organisers|\*\*inhouse staff\*\*|people with)|You don't have access|Staff Control Centre is for|menu expired|form expired|no longer exists/;
+    const press = async (w, customId, x = {}, modal = false) => {
+      last[key[w]] = '';
+      const m = customId.startsWith('pn:') ? pn : customId.startsWith('cc:') ? cc : customId.startsWith('ih:') ? ih : board;
+      await (modal ? m.onModal : m.onButton)(as[w]({ customId, ...x }));
+      return !DENY.test(msgText(key[w]));
+    };
+    const expect = async (w, customId, allowed, x, modal) => { const got = await press(w, customId, x, modal); if (got !== allowed) errors.push(`access: ${w} ${allowed ? 'could not' : 'could'} use ${customId}${x?.values ? ' ' + x.values : ''} → ${msgText(key[w]).slice(0, 140)}`); };
+    // every private screen
+    for (const sec of board.SECTIONS) {
+      await expect('board', `bd:open:${sec.id}`, true);
+      await expect('staff', `bd:open:${sec.id}`, sec.access === 'inhouse');
+      await expect('org', `bd:open:${sec.id}`, sec.access === 'aktiv');
+      await expect('member', `bd:open:${sec.id}`, false);
+    }
+    // old Board Panel buttons still open the screen that replaced them
+    await expect('staff', 'bd:open:ihgen', true); await expect('staff', 'bd:open:ihadv', true); await expect('org', 'bd:open:aktiv', true); await expect('member', 'bd:open:ihgen', false);
+    // the hubs behind the Board Panel shortcuts
+    await expect('staff', 'pn:hub:inhouse', true); await expect('org', 'pn:hub:inhouse', false); await expect('member', 'pn:hub:inhouse', false);
+    await expect('org', 'pn:hub:aktiv', true); await expect('staff', 'pn:hub:aktiv', false); await expect('member', 'pn:hub:aktiv', false);
+    // direct attempts at actions from another screen (crafted buttons)
+    await expect('staff', 'bd:act:ihlive:0', false, { values: ['membership sync'] });
+    await expect('staff', 'bd:act:members:0', false, { values: ['membership sync'] });
+    await expect('org', 'bd:act:ihplayers:0', false, { values: ['studiepoeng give'] });
+    await expect('org', 'bd:act:akshifts:0', false, { values: ['studiepoeng give'] });
+    await expect('member', 'bd:act:akshifts:0', false, { values: ['aktivhverdag list'] });
+    await expect('member', 'bd:act:ihqueue:0', false, { values: ['inhouse close'] });
+    await expect('staff', 'bd:act:ihqueue:0', true, { values: ['inhouse close'] });
+    if (!/bd:w:/.test(last.ST)) errors.push('inhouse staff could not start Close a Queue from the Inhouse panel');
+    await expect('org', 'bd:act:akshifts:0', true, { values: ['aktivhverdag list'] });
+    // someone else's step-by-step action can't be continued
+    await board.onButton(as.board({ customId: 'bd:act:ihqueue:0', values: ['inhouse close'] }));
+    const tok = (last.S.match(/bd:w:(\w+)/) ?? [])[1];
+    await expect('staff', `bd:w:${tok}`, false, { values: ['val'] });
+    await board.onButton(as.board({ customId: `bd:wc:${tok}` }));
+    // board-only and sensitive buttons / forms
+    await expect('staff', 'bd:boardrolepick', false, { roles: coll([{ id: 'X' }]) });
+    await expect('staff', 'bd:inbox', false); await expect('org', 'bd:inbox', false);
+    await expect('staff', 'bd:dmform:' + P[3] + ':warning', false, { fields: fields({ title: 't', text: 't' }) }, true);
+    await expect('member', 'bd:seasonform', false, { fields: fields({ confirm: 'END' }) }, true);
+    await expect('org', 'bd:season', false);
+    await expect('staff', 'cc:recover', false); await expect('org', 'cc:audit', false); await expect('member', 'cc:live', false);
+    await expect('staff', 'cc:audit', true);
+    await expect('member', 'ih:manage:lol', false); await expect('org', 'ih:manage:lol', false); await expect('staff', 'ih:manage:lol', true);
+    await expect('member', 'bk:list', false); await expect('staff', 'bk:list', false);
+    await expect('staff', 'pn:post:aktiv', false); await expect('org', 'pn:post:inhouse', false); await expect('member', 'pn:sync', false);
+    await expect('staff', 'pn:post:inhouse', true); await expect('org', 'pn:post:aktiv', true); await expect('org', 'pn:sync', true);
+    // posting: once, refresh in place, move — never two panels, never any data changed
+    const g = store.guild('G'); const snap = () => JSON.stringify([g.inhouse, g.aktiv, g.volleyball, g.board?.warnings]);
+    const before = snap();
+    await pn.onButton(as.staff({ customId: 'pn:postpick:inhouse', channels: coll([{ id: 'STAFFCH' }]) }));
+    await pn.onButton(as.staff({ customId: 'pn:postpick:inhouse', channels: coll([{ id: 'STAFFCH' }]) }));
+    if ((sent.STAFFCH ?? []).length !== 1) errors.push(`inhouse panel: posted ${(sent.STAFFCH ?? []).length} times in the same channel (should be 1, then refreshed)`);
+    if (!(edited.STAFFCH ?? []).length) errors.push('inhouse panel: posting again did not refresh it in place');
+    await pn.onButton(as.board({ customId: 'pn:postpick:inhouse', channels: coll([{ id: 'STAFF2' }]) }));
+    if ((sent.STAFF2 ?? []).length !== 1 || g.panels.inhouse.channelId !== 'STAFF2') errors.push('inhouse panel: moving it to another channel did not work');
+    await pn.onButton(as.org({ customId: 'pn:postpick:aktiv', channels: coll([{ id: 'AKCH' }]) }));
+    if ((sent.AKCH ?? []).length !== 1) errors.push('aktivHverdag panel was not posted');
+    const pj = JSON.stringify(sent.STAFF2[0]) + JSON.stringify(sent.AKCH[0]);
+    for (const id of ['bd:open:ihlive', 'bd:open:ihqueue', 'bd:open:ihplayers', 'cc:open', 'bd:open:ihset', 'bd:open:ihsetup', 'bd:open:akteams', 'bd:open:akshifts', 'bd:open:akgames', 'pn:sync', 'bd:open:aksetup']) if (!pj.includes(`"${id}"`)) errors.push(`feature panels: button ${id} missing`);
+    const nBoard = (sent.BOARD ?? []).length;
+    await board.onCommand(I('S', { commandName: 'panel', channel: getCh('BOARD'), channelId: 'BOARD' }));
+    if ((sent.BOARD ?? []).length !== nBoard) errors.push('/panel in the same channel posted a second Board Panel instead of refreshing it');
+    await pn.refresh(client, 'G');
+    if (snap() !== before) errors.push('posting or refreshing a panel changed feature data');
+    // the Manage Queue workflow is reachable from the Queues screen
+    await board.onButton(as.staff({ customId: 'bd:open:ihqueue' }));
+    if (!/ih:manage:lol/.test(last.ST)) errors.push('Queues screen has no Manage Queue button');
+    await board.onButton(as.board({ customId: 'bd:open:events' }));
+    if (!/bd:vbcancel/.test(last.S)) errors.push('Events screen has no Cancel Next EVOLLEY button');
+    report.push('feature panels: inhouse + aktivHverdag posted once, refreshed in place, moved ✓ · access checked for board, inhouse staff, organiser, member (screens, crafted buttons, forms) ✓');
+  });
   // Generic step-by-step action: Set Up Anonymous Feedback (channel → channel → role → run)
   const wizard = async (key, picks, form) => {
     const a = board.findAction(key); if (!a) { errors.push('panel action missing: ' + key); return; }
-    const sec = board.SECTIONS.find((x) => x.commands.some((c) => c.split(':')[0] === a.cmd));
+    const sec = board.SECTIONS.find((x) => x.commands.some((sp) => board.actionsFor(sp).some((y) => y.key === key)));
     await board.onButton(I('S', { customId: `bd:act:${sec.id}:all`, values: [key] }));
     for (const pk of picks) {
       const tok = (last.S.match(/bd:w:(\w+)/) ?? [])[1];

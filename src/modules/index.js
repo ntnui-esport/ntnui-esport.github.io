@@ -22,4 +22,5 @@ module.exports = [
   require('./membership'),
   require('./backups'),
   require('./control'),
+  require('./panels'),
 ];
