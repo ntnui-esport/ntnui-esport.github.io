@@ -1,0 +1,589 @@
+// Team Recruitment: the Tryout Managers' side (everything here is private and checked on every click).
+//   • Dashboard per recruitment round (the numbers, what needs attention, shortcuts)
+//   • Recruitment rounds: create, edit dates and texts, open / close, archive, copy as a template, delete personal data
+//   • 🧰 Setup: manager roles (all games or per game), channels, categories, reminders, posting the panels
+//   • Applications: filters, sorting, pages, and each applicant's private profile (links, ranks with their source,
+//     invitations, trial games, observations, recommendation)
+// Managers only ever see the games they manage. Admins (the board, or the recruitment admin role) see all.
+
+const {
+  ActionRowBuilder, ButtonStyle, RoleSelectMenuBuilder, ChannelSelectMenuBuilder, ChannelType,
+} = require('discord.js');
+const store = require('../../store');
+const { parseWhen, parseOffsets, humanOffset } = require('../../util/time');
+const { GAMES, ORDER, rankBands, roleLabel } = require('./games');
+const S = require('./state');
+const U = require('./ui');
+
+const Apply = () => require('./apply');
+const Sessions = () => require('./sessions');
+const Test = () => require('./testmode');
+
+const DENY = 'Only Tryout Managers can use this.';
+const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : '—');
+const fmtInput = (ms) => (ms ? Sessions().fmtInput(ms) : '');
+
+// ── Staff panel status (for the posted 🏆 Tryouts Panel) ──────
+function statusLine(gid) {
+  const live = S.campaigns(gid, { live: true, test: false }).filter((c) => c.status !== 'completed');
+  if (!live.length) return '⚪ No recruitment round running';
+  return live.slice(0, 3).map((c) => {
+    const n = S.counts(c);
+    const st = S.CAMPAIGN_STATUS[c.status];
+    const attention = [n.review ? `${n.review} to review` : null, n.reschedule ? `${n.reschedule} asking for another time` : null].filter(Boolean).join(' · ');
+    return `${attention ? '🟡' : st.dot} ${GAMES[c.game].short} · ${c.name}: ${n.total} applicant${n.total === 1 ? '' : 's'}${attention ? ` · ${attention}` : ''}`;
+  }).join('\n');
+}
+let staffTimer = null;
+function refreshStaffPanel(client, gid) {
+  clearTimeout(staffTimer);
+  staffTimer = setTimeout(() => require('../panels').refresh(client, gid).catch(() => {}), 2000);
+  staffTimer.unref?.();
+}
+
+// ── Choosing a round ─────────────────────────────────────────
+function visibleCampaigns(i, { archived = false } = {}) {
+  const games = new Set(S.managedGames(i));
+  return S.campaigns(i.guildId).filter((c) => games.has(c.game) && (archived || c.status !== 'archived'));
+}
+function campaignOption(c) {
+  const st = S.CAMPAIGN_STATUS[c.status];
+  return { label: `${GAMES[c.game].short} · ${c.name}${c.test ? ' (test)' : ''}`, value: c.id, description: `${st.label} · ${S.activeApps(c).length} applicants`, emoji: GAMES[c.game].emoji };
+}
+function roundsScreen(i, top) {
+  const list = visibleCampaigns(i, { archived: true });
+  const lines = [];
+  if (top) lines.push(top, '');
+  if (!list.length) lines.push('There are no recruitment rounds yet. Start one with **New Recruitment Round**. Want to try everything first? **New Test Round** fills a private round with fake applicants.');
+  for (const c of list.slice(0, 15)) lines.push(`${S.CAMPAIGN_STATUS[c.status].dot} **${GAMES[c.game].short} · ${c.name}**${c.test ? ' `TEST`' : ''} · ${S.CAMPAIGN_STATUS[c.status].label} · ${S.activeApps(c).length} applicants`);
+  return U.screen(U.note('🏆 Recruitment Rounds', lines, 'info', 'One round = one game, one semester. Archived rounds keep their rosters and records.'), [
+    list.length ? U.menu('to:dashpick', 'Open a round', list.slice(0, 25).map(campaignOption)) : null,
+    U.buttons([['to:new', 'New Recruitment Round', '➕', ButtonStyle.Success], ['to:newtest', 'New Test Round', '🧪', ButtonStyle.Secondary], ['to:setup', 'Setup', '🧰', ButtonStyle.Secondary]]),
+  ]);
+}
+
+// ── Dashboard ────────────────────────────────────────────────
+function dashboard(i, c, top) {
+  const g = GAMES[c.game];
+  const n = S.counts(c);
+  const st = S.CAMPAIGN_STATUS[c.status];
+  const lines = [];
+  if (top) lines.push(top, '');
+  if (c.test) lines.push('🧪 **Test round.** Fake applicants, no real DMs, nothing public. Clean it up from **Test Tools** when you\'re done.', '');
+  lines.push(`${st.dot} **${st.label}**${c.status === 'open' && c.deadline ? ` · deadline ${d(c.deadline, 'f')} (${d(c.deadline, 'R')})` : ''}${c.announceAt ? ` · teams announced ${d(c.announceAt)}` : ''}`);
+  const todo = [];
+  if (n.review) todo.push(`🟡 **${n.review}** application${n.review > 1 ? 's' : ''} awaiting review`);
+  if (n.toInvite) todo.push(`📨 **${n.toInvite}** reviewed competitive applicant${n.toInvite > 1 ? 's' : ''} without an invitation`);
+  if (n.reschedule) todo.push(`🔁 **${n.reschedule}** asked for another time`);
+  if (todo.length) lines.push('', ...todo);
+  const fields = [
+    { name: 'Applicants', value: `**${n.total}** total\n🏆 ${n.competitive} competitive only\n🤝 ${n.community} community only\n🔀 ${n.both} open to both${n.withdrawn ? `\n-# ${n.withdrawn} withdrawn` : ''}`, inline: true },
+    { name: 'Tryouts', value: `🟡 ${n.review} awaiting review\n📨 ${n.toInvite} awaiting invitation\n⏳ ${n.pending} pending confirmation\n✅ ${n.confirmed} confirmed\n🔁 ${n.reschedule} want another time`, inline: true },
+    { name: 'Placement', value: `🤝 ${n.direct} direct Community candidates\n📅 ${n.upcoming} upcoming · ${n.done} completed sessions\n🧩 ${n.awaitingPlacement} awaiting placement\n👥 ${Object.keys(c.teams ?? {}).length} draft teams`, inline: true },
+  ];
+  const next = S.sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status));
+  if (next.length) fields.push({ name: 'Sessions', value: next.slice(0, 4).map((s) => `${s.status === 'live' ? '🔴' : '📅'} **#${s.no}** ${d(s.start, 'f')} · ${Sessions().inviteSummary(s)}`).join('\n') });
+  const e = U.card({ title: `${g.emoji} ${g.name} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, fields, note: 'Every screen here is private. Applicants are never told about drafts or notes.' });
+  const others = visibleCampaigns(i).filter((x) => x.id !== c.id);
+  return U.screen(e, [
+    U.buttons([[`to:apps:${c.id}`, 'Applications', '🗂️', ButtonStyle.Primary], [`to:sess:${c.id}`, 'Sessions', '📅', ButtonStyle.Primary], [`to:rs:${c.id}`, `Another Time${n.reschedule ? ` (${n.reschedule})` : ''}`, '🔁', n.reschedule ? ButtonStyle.Primary : ButtonStyle.Secondary], [`to:rot:${c.id}`, 'Player Overview', '🔄', ButtonStyle.Secondary], [`to:tf:${c.id}`, 'Team Formation', '🧩', ButtonStyle.Success]]),
+    U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Secondary], [`to:cset:${c.id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary]]),
+    others.length ? U.menu('to:dashpick', 'Switch to another round', others.slice(0, 25).map(campaignOption)) : null,
+  ]);
+}
+
+// ── Round settings ───────────────────────────────────────────
+function roundScreen(i, c, top) {
+  const g = GAMES[c.game];
+  const lines = [];
+  if (top) lines.push(top, '');
+  lines.push(`**Status:** ${S.CAMPAIGN_STATUS[c.status].dot} ${S.CAMPAIGN_STATUS[c.status].label}`,
+    `**Applications:** ${c.opensAt ? `open ${d(c.opensAt, 'f')}` : 'open as soon as you press Open Applications'} · deadline ${d(c.deadline, 'f')}`,
+    `**Teams announced:** ${d(c.announceAt)}`,
+    `**Tracks:** ${c.tracks.map((t) => `${S.TRACKS[t].emoji} ${S.TRACKS[t].label}`).join(' · ')}`,
+    `**Requirements:** ${c.requirements || '—'}`, `**Contact:** ${c.contact || '—'}`, `**Extra FAQ:** ${c.faq ? U.fit(c.faq, 200) : '—'}`);
+  const admin = S.isAdmin(i);
+  const row1 = [[`to:cedit:${c.id}`, 'Edit Dates & Texts', '✏️', ButtonStyle.Primary], [`to:cfaq:${c.id}`, 'Contact & FAQ', '❔', ButtonStyle.Secondary]];
+  if (c.status === 'draft' || c.status === 'closed') row1.push([`to:copen:${c.id}`, 'Open Applications', '🟢', ButtonStyle.Success]);
+  if (c.status === 'open') row1.push([`to:cclose:${c.id}`, 'Close Applications', '🟡', ButtonStyle.Secondary]);
+  const row2 = [[`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary], [`to:ccopy:${c.id}`, 'Copy as New Round', '📄', ButtonStyle.Secondary]];
+  if (admin && c.status !== 'archived') row2.push([`to:carch:${c.id}`, 'Archive', '🗄️', ButtonStyle.Secondary]);
+  if (admin && c.status === 'archived' && !c.purged) row2.push([`to:cpurge:${c.id}`, 'Delete Personal Data', '🧹', ButtonStyle.Danger]);
+  return U.screen(U.note(`⚙️ Round Settings · ${g.short} · ${c.name}`, lines, 'info', 'Applications close by themselves at the deadline. Copy as New Round keeps the texts and settings, not the applicants.'), [
+    U.menu(`to:ctracks:${c.id}`, 'Which teams does this round recruit for?', [
+      { label: 'Competitive and Community Teams', value: 'competitive,community', default: c.tracks.length === 2 },
+      { label: 'Competitive Teams only', value: 'competitive', default: c.tracks.length === 1 && c.tracks[0] === 'competitive' },
+      { label: 'Community Teams only', value: 'community', default: c.tracks.length === 1 && c.tracks[0] === 'community' }]),
+    U.buttons(row1), U.buttons(row2),
+  ]);
+}
+function roundModal(c, { create = false, test = false } = {}) {
+  const fields = [];
+  fields.push(U.textField('name', 'Name', { value: c?.name, placeholder: 'e.g. Spring 2027', max: 60 }));
+  if (create) fields.push(U.selectField('game', 'Game', ORDER.map((k) => ({ label: GAMES[k].name, value: k, emoji: GAMES[k].emoji })), { selected: [c?.game ?? 'lol'] }));
+  fields.push(U.textField('deadline', 'Application deadline', { value: fmtInput(c?.deadline), placeholder: 'DD.MM.YYYY HH:MM, e.g. 20.01.2027 23:59', max: 20, required: !test }));
+  fields.push(U.textField('announce', 'Expected team announcement date', { value: fmtInput(c?.announceAt), placeholder: 'DD.MM.YYYY HH:MM (optional)', max: 20, required: false }));
+  if (!create) fields.push(U.textField('opens', 'Applications open (optional)', { value: fmtInput(c?.opensAt), placeholder: 'DD.MM.YYYY HH:MM. Empty = when you press Open', max: 20, required: false }));
+  fields.push(U.textField('req', 'Eligibility & membership requirements', { value: c?.requirements ?? 'NTNUI membership and the NTNUI E-Sport kontingent (team players also need a SiT training membership).', long: true, max: 500, required: false }));
+  return U.modal(create ? `to:m:${test ? 'newtest' : 'new'}` : `to:m:cedit:${c.id}`, create ? (test ? 'New Test Round' : 'New Recruitment Round') : 'Edit Dates & Texts', fields);
+}
+/** Read dates from the round form. Returns an error or null. */
+function readRound(i, c, { create = false } = {}) {
+  const when = (id) => { const t = U.text(i, id); if (!t) return { v: null }; const v = parseWhen(t); return v ? { v } : { err: `I couldn't read the date "${U.fit(t, 30)}". Write it like 20.01.2027 18:00.` }; };
+  const dl = when('deadline'); const an = when('announce'); const op = create ? { v: null } : when('opens');
+  for (const x of [dl, an, op]) if (x.err) return x.err;
+  c.name = U.text(i, 'name') || c.name;
+  if (create) c.game = U.picks(i, 'game')[0] ?? c.game;
+  c.deadline = dl.v; c.announceAt = an.v; c.opensAt = op.v;
+  c.requirements = U.text(i, 'req');
+  if (c.deadline && c.opensAt && c.opensAt >= c.deadline) return 'Applications must open before the deadline.';
+  return null;
+}
+
+// ── Setup ────────────────────────────────────────────────────
+const SETUP = [
+  { id: 'adminRoleId', type: 'role', label: 'Recruitment Admin role', why: 'Full recruitment control and final publication (the board always has it)' },
+  { id: 'managerRoleId', type: 'role', label: 'Tryout Manager role (all games)', why: 'Manages every game\'s recruitment' },
+  { id: 'gamerole', type: 'gamerole', label: 'Tryout Manager role for one game', why: 'e.g. a CS2 manager only sees CS2 applications' },
+  { id: 'staffChannelId', type: 'channel', label: 'Managers\' channel', why: 'New applications, messages from applicants, problems' },
+  { id: 'announceChannelId', type: 'channel', label: 'Team announcement channel', why: 'Where the joint team announcement is posted' },
+  { id: 'categoryId', type: 'category', label: 'Category for tryout sessions', why: 'Session chat, waiting room and team voice channels go here' },
+  { id: 'teamCategoryId', type: 'category', label: 'Category for permanent teams', why: 'Each team\'s private text and voice channel go here' },
+  { id: 'reminders', type: 'text', label: 'Session reminders', why: 'When confirmed players get a reminder DM' },
+  { id: 'teamNaming', type: 'text', label: 'Team channel naming', why: 'e.g. {game}-{team} → lol-ntnui-blue' },
+  { id: 'panel', type: 'panel', label: 'Post or move the public recruitment panel', why: 'The panel members apply from (one per server)' },
+];
+function setupScreen(i, top) {
+  const s = S.settings(i.guildId);
+  const show = (x) => {
+    if (x.id === 'gamerole') return Object.entries(s.gameRoles ?? {}).filter(([, r]) => r).map(([g, r]) => `${GAMES[g]?.short} <@&${r}>`).join(' · ') || '—';
+    if (x.id === 'reminders') return (s.reminders ?? [86_400_000, 3_600_000]).map(humanOffset).join(' and ') + ' before';
+    if (x.id === 'teamNaming') return `\`${s.teamNaming ?? '{game}-{team}'}\``;
+    if (x.id === 'panel') { const p = S.rec(i.guildId).panel; return p?.channelId ? `in <#${p.channelId}>` : 'not posted'; }
+    const v = s[x.id];
+    return v ? (x.type === 'role' ? `<@&${v}>` : `<#${v}>`) : '—';
+  };
+  const lines = [];
+  if (top) lines.push(top, '');
+  for (const x of SETUP) lines.push(`**${x.label}:** ${show(x)}`);
+  return U.screen(U.note('🧰 Tryouts Setup', lines, 'info', 'One-time things. The board can always manage recruitment, even without these roles.'), [
+    U.menu('to:setpick', 'Choose what to set up', SETUP.map((x) => ({ label: x.label, value: x.id, description: x.why }))),
+    U.buttons([['pn:post:tryouts', 'Post or Move the Tryouts Panel', '🏆', ButtonStyle.Secondary], ['to:rounds', 'Recruitment Rounds', '📋', ButtonStyle.Secondary]]),
+  ]);
+}
+function setupPicker(i, key, game) {
+  const x = SETUP.find((y) => y.id === key);
+  const back = U.buttons([['to:setup', 'Back', null, ButtonStyle.Secondary]]);
+  if (!x) return setupScreen(i);
+  if (x.type === 'gamerole' && !game) {
+    return U.screen(U.note(`🧰 ${x.label}`, 'Which game?'), [U.menu('to:setgame', 'Pick a game', ORDER.map((k) => ({ label: GAMES[k].name, value: k, emoji: GAMES[k].emoji }))), back]);
+  }
+  if (x.type === 'role' || x.type === 'gamerole') {
+    const id = x.type === 'gamerole' ? `to:setv:gamerole:${game}` : `to:setv:${key}`;
+    return U.screen(U.note(`🧰 ${x.label}${game ? ` · ${GAMES[game].name}` : ''}`, `${x.why}.`), [new ActionRowBuilder().addComponents(new RoleSelectMenuBuilder().setCustomId(id).setPlaceholder('Pick a role')), U.buttons([['to:setup', 'Back', null, ButtonStyle.Secondary], [`to:setclear:${x.type === 'gamerole' ? `gamerole:${game}` : key}`, 'Remove', null, ButtonStyle.Danger]])]);
+  }
+  if (x.type === 'channel' || x.type === 'category' || x.type === 'panel') {
+    const menu = new ChannelSelectMenuBuilder().setCustomId(x.type === 'panel' ? 'to:postpanel' : `to:setv:${key}`).setPlaceholder(x.type === 'category' ? 'Pick a category' : 'Pick a channel')
+      .setChannelTypes(x.type === 'category' ? ChannelType.GuildCategory : ChannelType.GuildText);
+    const extra = x.type === 'panel' ? 'Pick the same channel again to refresh it, or another one to move it. There is only ever one.' : `${x.why}.`;
+    return U.screen(U.note(`🧰 ${x.label}`, extra), [new ActionRowBuilder().addComponents(menu), back]);
+  }
+  return null; // text settings open a form
+}
+
+// ── Applications: filters, sorting, pages ───────────────────
+const browse = new Map(); // userId → { cid, filters: [], sort, page }
+const SORTS = { newest: 'Newest first', rank: 'Current rank', peak: 'Season peak', name: 'Name' };
+function filterOptions(c) {
+  const g = GAMES[c.game];
+  const o = [
+    ...['competitive', 'community', 'both'].filter((t) => t === 'both' ? c.tracks.length > 1 : c.tracks.includes(t)).map((t) => ({ label: `Track: ${S.TRACKS[t].short}`, value: `track:${t}` })),
+    { label: 'Status: Awaiting review', value: 'st:review' }, { label: 'Status: Reviewed', value: 'st:reviewed' }, { label: 'Status: Invited (pending)', value: 'st:invited' },
+    { label: 'Status: Confirmed', value: 'st:confirmed' }, { label: 'Status: Wants another time', value: 'st:reschedule' }, { label: 'Direct Community candidate', value: 'st:direct' },
+    ...g.roles.map((r) => ({ label: `Role: ${r.label} (primary)`, value: `role:${r.id}` })),
+    ...g.roles.slice(0, 4).map((r) => ({ label: `Role: ${r.label} (secondary)`, value: `sec:${r.id}` })),
+    ...rankBands(c.game).slice(1, 4).map((b) => ({ label: `Rank: ${b.label}`, value: `rank:${b.min}` })),
+    ...rankBands(c.game).slice(2, 4).map((b) => ({ label: `Peak: ${b.label}`, value: `peak:${b.min}` })),
+    { label: 'Has played trial games', value: 'tr:yes' }, { label: 'Has not played yet', value: 'tr:no' },
+    { label: 'On a draft team', value: 'pl:yes' }, { label: 'Not on a team yet', value: 'pl:no' },
+    { label: 'Withdrawn', value: 'st:withdrawn' },
+  ];
+  for (const s of S.sessionsSorted(c).filter((x) => x.status !== 'cancelled').slice(0, 3)) {
+    o.push({ label: `Invited to Session #${s.no}`, value: `sess:${s.id}` }, { label: `Can attend Session #${s.no}`, value: `avail:${s.id}` });
+  }
+  return o.slice(0, 25);
+}
+function applyFilters(c, filters, sort) {
+  const groups = {};
+  for (const f of filters) { const [k, v] = f.split(':'); (groups[k] ??= []).push(v); }
+  const withdrawn = groups.st?.includes('withdrawn');
+  let list = Object.values(c.apps).filter((a) => (withdrawn ? true : a.status !== 'withdrawn'));
+  const test = {
+    track: (a, v) => a.track === v,
+    st: (a, v) => (v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : S.stage(c, a).id === v || (v === 'reviewed' && a.status === 'reviewed')),
+    role: (a, v) => a.primary === v,
+    sec: (a, v) => a.secondary === v,
+    rank: (a, v) => (a.current?.score ?? -1) >= Number(v),
+    peak: (a, v) => (a.peak?.score ?? -1) >= Number(v),
+    tr: (a, v) => (S.trialsOf(c, a.uid).some((t) => t.done) ? v === 'yes' : v === 'no'),
+    pl: (a, v) => (S.teamOf(c, a.uid) ? v === 'yes' : v === 'no'),
+    sess: (a, v) => Boolean(c.sessions[v]?.invites?.[a.uid] && !['replaced', 'withdrawn'].includes(c.sessions[v].invites[a.uid].status)),
+    avail: (a, v) => (a.sessionAvail ?? []).includes(v),
+  };
+  for (const [k, vals] of Object.entries(groups)) list = list.filter((a) => vals.some((v) => test[k]?.(a, v) ?? true)); // OR inside a group, AND between groups
+  const by = {
+    newest: (a, b) => b.submittedAt - a.submittedAt,
+    rank: (a, b) => (b.current?.score ?? -1) - (a.current?.score ?? -1),
+    peak: (a, b) => (b.peak?.score ?? -1) - (a.peak?.score ?? -1),
+    name: (a, b) => String(a.name).localeCompare(String(b.name)),
+  }[sort] ?? (() => 0);
+  return list.sort(by);
+}
+const PER_PAGE = 10;
+function appsScreen(i, c) {
+  const st = browse.get(i.user.id)?.cid === c.id ? browse.get(i.user.id) : { cid: c.id, filters: [], sort: 'newest', page: 0 };
+  browse.set(i.user.id, st);
+  const g = GAMES[c.game];
+  const list = applyFilters(c, st.filters, st.sort);
+  const pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+  st.page = Math.min(st.page, pages - 1);
+  const page = list.slice(st.page * PER_PAGE, (st.page + 1) * PER_PAGE);
+  const opts = filterOptions(c);
+  const lines = [];
+  lines.push(st.filters.length ? `**Filters:** ${st.filters.map((f) => opts.find((o) => o.value === f)?.label ?? f).join(' · ')}` : '**All applicants** (use the filter menu to narrow it down)');
+  lines.push(`**Sorted by:** ${SORTS[st.sort]} · **${list.length}** found`, '');
+  if (!page.length) lines.push(Object.keys(c.apps).length ? 'Nobody matches these filters.' : 'No applications yet. They show up here as soon as people apply.');
+  for (const a of page) {
+    const stg = S.stage(c, a);
+    const trials = S.trialsOf(c, a.uid).filter((t) => t.done).length;
+    lines.push(`${stg.dot} **${a.name}** · ${S.TRACKS[a.track]?.emoji} · ${roleLabel(c.game, a.primary)}/${roleLabel(c.game, a.secondary)} · ${S.shortRank(a.current)} (peak ${S.shortRank(a.peak)})${trials ? ` · ${trials} trial game${trials > 1 ? 's' : ''}` : ''}${a.rec ? ` · ${S.REC[a.rec].emoji}` : ''}`);
+  }
+  return U.screen(U.note(`🗂️ Applications · ${g.short} · ${c.name}`, lines, 'info', `Page ${st.page + 1} of ${pages}`), [
+    U.menu(`to:afilter:${c.id}`, 'Filter (pick several, then click away)', opts.map((o) => ({ ...o, default: st.filters.includes(o.value) })), { min: 0, max: opts.length }),
+    page.length ? U.menu(`to:aopen:${c.id}`, 'Open an applicant', page.map((a) => ({ label: a.name, value: a.uid, description: `${S.stage(c, a).label} · ${S.shortRank(a.current)} · ${roleLabel(c.game, a.primary)}`, emoji: S.stage(c, a).dot }))) : null,
+    U.buttons([[`to:apage:${c.id}:${st.page - 1}`, 'Previous', '◀️', ButtonStyle.Secondary, st.page <= 0], [`to:apage:${c.id}:${st.page + 1}`, 'Next', '▶️', ButtonStyle.Secondary, st.page >= pages - 1],
+      [`to:asort:${c.id}`, `Sort: ${SORTS[st.sort]}`, '↕️', ButtonStyle.Secondary], [`to:aclear:${c.id}`, 'Clear Filters', null, ButtonStyle.Secondary, !st.filters.length], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+  ]);
+}
+
+// ── One applicant (private, managers only) ───────────────────
+function applicantScreen(i, c, uid, top) {
+  const g = GAMES[c.game];
+  const a = c.apps[uid];
+  if (!a) return U.screen(U.note('⚠️ Not Found', 'That application no longer exists.', 'bad'), [U.buttons([[`to:apps:${c.id}`, 'Back', null, ButtonStyle.Secondary]])]);
+  const stg = S.stage(c, a);
+  const lines = [];
+  if (top) lines.push(top, '');
+  lines.push(`${stg.dot} **${stg.label}**${a.rec ? ` · ${S.REC[a.rec].emoji} ${S.REC[a.rec].label}` : ''}${a.direct ? ' · 🤝 Direct Community candidate' : ''}`);
+  lines.push(`${S.userLabel(a)} · @${a.username ?? a.name} · applied ${d(a.submittedAt)}${a.updatedAt && a.updatedAt !== a.submittedAt ? ` · edited ${d(a.updatedAt)}` : ''}`);
+  const links = g.links(a.account).map((l) => `[${l.label}](${l.url})`);
+  let inhouse = null;
+  try {
+    const IH = require('../inhouse')._;
+    if (IH.GAMES[c.game] && IH.profileOf(i.guildId, uid, c.game)) {
+      const stt = IH.statsOf(i.guildId, c.game)[uid] ?? { w: 0, l: 0 };
+      inhouse = `🎮 Registered for inhouses · ${stt.w}W ${stt.l}L (open /profile for more)`;
+    }
+  } catch { /* inhouse not loaded */ }
+  const ver = a.verified ? `\nRiot API: ${a.verified.text}${a.verified.missing ? ' ⚠️' : ' ✅'} · checked ${d(a.verified.at)}` : '';
+  const trials = S.trialsOf(c, uid);
+  const invs = S.invitesOf(c, uid);
+  const team = S.teamOf(c, uid);
+  const fields = [
+    { name: 'Game', value: `**${g.ign(a.account)}** · ${links.join(' · ') || '—'}${a.account.agents ? `\nAgents: ${a.account.agents}` : ''}${a.account.heroes ? `\nHeroes: ${a.account.heroes}` : ''}${inhouse ? `\n${inhouse}` : ''}` },
+    { name: 'Rank', value: `Current: ${S.rankLine(a.current)}\nSeason peak: ${S.rankLine(a.peak)}${ver}` },
+    { name: 'Preferences', value: `${S.TRACKS[a.track]?.emoji} ${S.TRACKS[a.track]?.label}\n${roleLabel(c.game, a.primary)} (primary) · ${roleLabel(c.game, a.secondary)} (secondary)`, inline: true },
+    { name: 'Availability', value: `${(a.days ?? []).map((x) => S.DAYS.find((y) => y[0] === x)?.[1].slice(0, 3)).join(', ') || '—'}\n${S.COMMITMENT.find((x) => x.id === a.commitment)?.label ?? '—'}${a.sessionAvail?.length ? `\nCan attend: ${a.sessionAvail.map((sid) => c.sessions[sid] ? `#${c.sessions[sid].no}` : null).filter(Boolean).join(', ')}` : ''}`, inline: true },
+  ];
+  if (a.experience || a.extra) fields.push({ name: 'From the applicant', value: [a.experience ? `**Experience:** ${a.experience}` : null, a.extra ? `**Other:** ${a.extra}` : null].filter(Boolean).join('\n') });
+  if (invs.length) fields.push({ name: 'Invitations', value: invs.slice(0, 5).map(({ session: s, invite: v }) => `${Sessions().INVITE_LABEL[v.status] ?? v.status} · #${s.no} ${d(s.start)}${v.dm === 'failed' ? ' · ⚠️ DM failed (sees it in My Application)' : ''}${s.checkedIn?.[uid] ? ' · checked in' : ''}`).join('\n') });
+  if (trials.length) fields.push({ name: `Trial Games (${trials.filter((t) => t.done).length} played)`, value: trials.slice(-8).map((t) => `${t.done ? '✓' : '○'} #${t.session.no}·G${t.game.no} ${GAMES[c.game].sides[t.side]} ${slotLabel(c, t.slot)}`).join('\n') });
+  const notes = a.notes ?? [];
+  if (notes.length) fields.push({ name: `Observations (${notes.length})`, value: notes.slice(-3).reverse().map((x) => `${d(x.at)} <@${x.by}>${x.where ? ` · ${x.where}` : ''}: ${U.fit(x.text, 200)}`).join('\n') });
+  if (team) fields.push({ name: 'Team Formation (private)', value: `${team.name} · ${S.TRACKS[team.track]?.short}${c.announcement?.publishedAt ? ' · announced' : ' · draft'}` });
+  const e = U.card({ title: `👤 ${a.name}`, lines, fields, note: 'Private to Tryout Managers. The applicant never sees observations, recommendations or drafts.' });
+  const final = c.status === 'completed' || c.status === 'archived' || a.status === 'withdrawn';
+  return U.screen(e, [
+    U.menu(`to:arec:${c.id}:${uid}`, 'Recommendation (internal, not a decision)', [{ label: 'No recommendation', value: 'none', default: !a.rec }, ...Object.entries(S.REC).map(([k, v]) => ({ label: v.label, value: k, emoji: v.emoji, default: a.rec === k }))]),
+    U.buttons([
+      [`to:arev:${c.id}:${uid}`, a.status === 'submitted' ? 'Mark Reviewed' : 'Mark Unreviewed', a.status === 'submitted' ? '✅' : '↩️', a.status === 'submitted' ? ButtonStyle.Success : ButtonStyle.Secondary, final],
+      [`to:ainv:${c.id}:${uid}`, 'Invite to Session', '📨', ButtonStyle.Primary, final || !Object.values(c.sessions).some((s) => s.status === 'planned' || s.status === 'live')],
+      [`to:adir:${c.id}:${uid}`, a.direct ? 'Not a Direct Community Pick' : 'Direct Community Candidate', '🤝', ButtonStyle.Secondary, final || !S.wantsCommunity(a)],
+      [`to:anote:${c.id}:${uid}`, 'Add Observation', '📝', ButtonStyle.Secondary],
+      [`to:ahist:${c.id}:${uid}`, 'History', '🕓', ButtonStyle.Secondary]]),
+    U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary]]),
+  ]);
+}
+const slotLabel = (c, slot) => GAMES[c.game].slots.find((s) => s.id === slot)?.label ?? slot;
+
+/** Full trial history, teammates and every observation for one applicant. */
+function historyScreen(i, c, uid) {
+  const a = c.apps[uid];
+  const trials = S.trialsOf(c, uid);
+  const mates = {};
+  for (const t of trials.filter((x) => x.done)) for (const who of Object.values(t.game.teams[t.side] ?? {})) if (who && who !== uid) mates[who] = (mates[who] ?? 0) + 1;
+  const lines = [];
+  lines.push('**Trial games**');
+  lines.push(trials.length ? trials.map((t) => `${t.done ? '✓ played' : '○ upcoming'} · Session #${t.session.no} Game ${t.game.no} · ${GAMES[c.game].sides[t.side]} · ${slotLabel(c, t.slot)}`).join('\n') : '—');
+  const top = Object.entries(mates).sort((x, y) => y[1] - x[1]).slice(0, 10);
+  lines.push('', '**Played with**', top.length ? top.map(([u, n]) => `${c.apps[u]?.name ?? u} ×${n}`).join(' · ') : '—');
+  lines.push('', '**Observations**');
+  lines.push((a?.notes ?? []).length ? a.notes.slice(-15).map((x) => `${d(x.at, 'f')} <@${x.by}>${x.where ? ` · ${x.where}` : ''}\n> ${U.fit(x.text, 300)}`).join('\n') : '—');
+  return U.screen(U.note(`🕓 ${a?.name ?? uid} · History`, lines, 'info', 'Private to Tryout Managers.'), [U.buttons([[`to:a:${c.id}:${uid}`, 'Back', null, ButtonStyle.Secondary], [`to:anote:${c.id}:${uid}`, 'Add Observation', '📝', ButtonStyle.Secondary]])]);
+}
+
+/** Save an observation. where = "Session #01 · Game 2" etc. */
+function addNote(c, uid, by, textValue, where) {
+  const a = c.apps[uid];
+  if (!a || !textValue) return false;
+  (a.notes ??= []).push({ id: Date.now().toString(36), by, at: Date.now(), text: String(textValue).slice(0, 500), where: where ?? null });
+  S.history(c, by, `added an observation on ${a.name}`);
+  store.save();
+  return true;
+}
+
+// ── Buttons ──────────────────────────────────────────────────
+/** The campaign in a button, checked: the person must manage that game. */
+function guard(i, cid) {
+  const c = S.campaign(i.guildId, cid);
+  if (!c) return { error: 'That recruitment round no longer exists.' };
+  if (!S.canManageCampaign(i, c)) return { error: `Only Tryout Managers for ${GAMES[c.game]?.name ?? 'this game'} can open this.` };
+  return { c };
+}
+
+async function onButton(i, parts) {
+  const [, action, a1, a2] = parts;
+  const gid = i.guildId;
+  if (!S.isManager(i)) return U.sayNew(i, '⚠️ Hold up', DENY, 'bad');
+
+  if (action === 'rounds' || action === 'hub') return U.show(i, roundsScreen(i));
+  if (action === 'dash' && !a1) {
+    const list = visibleCampaigns(i).filter((c) => !c.test);
+    const pick = list.length === 1 ? list[0] : null;
+    return U.show(i, pick ? dashboard(i, pick) : roundsScreen(i));
+  }
+  if (action === 'dashpick') { const r = guard(i, i.values?.[0]); return r.error ? U.say(i, '⚠️ Hold up', r.error, 'bad') : U.show(i, dashboard(i, r.c)); }
+  if (action === 'setup') { if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad'); return U.show(i, setupScreen(i)); }
+  if (action === 'setpick' || action === 'setgame') {
+    if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad');
+    const key = action === 'setgame' ? 'gamerole' : i.values?.[0];
+    const s = S.settings(gid);
+    if (key === 'reminders') return i.showModal(U.modal('to:m:setrem', 'Session reminders', [U.textField('v', 'When to remind confirmed players', { value: (s.reminders ?? [86_400_000, 3_600_000]).map((ms) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : `${ms / 60_000}m`)).join(', '), hint: 'Before the session, e.g. "1d, 1h". Empty = no reminders', required: false, max: 40 })]));
+    if (key === 'teamNaming') return i.showModal(U.modal('to:m:setname', 'Team channel naming', [U.textField('v', 'Channel name pattern', { value: s.teamNaming ?? '{game}-{team}', hint: '{game} = lol, val, cs2, ow, dl · {team} = the team name', max: 40 })]));
+    return U.show(i, setupPicker(i, key, action === 'setgame' ? i.values?.[0] : null));
+  }
+  if (action === 'setv' || action === 'setclear') {
+    if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad');
+    const s = S.settings(gid);
+    const v = action === 'setclear' ? null : i.values?.[0] ?? i.roles?.first?.()?.id ?? i.channels?.first?.()?.id ?? null;
+    if (a1 === 'gamerole') s.gameRoles[a2] = v; else s[a1] = v;
+    store.save();
+    return U.show(i, setupScreen(i, `✅ ${SETUP.find((x) => x.id === a1)?.label ?? 'Setting'} ${v ? 'saved' : 'removed'}.`));
+  }
+  if (action === 'postpanel') {
+    if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can post the public panel.', 'bad');
+    const id = i.values?.[0] ?? i.channels?.first?.()?.id;
+    const ch = id ? await i.client.channels.fetch(id).catch(() => null) : null;
+    if (!ch) return U.say(i, '⚠️ Hold up', 'I can\'t see that channel.', 'bad');
+    const r = S.rec(gid);
+    const res = await require('../panels').placeMessage(i.client, r.panel, ch, Apply().panelMessage(gid));
+    if (!res) return U.say(i, '⚠️ Hold up', `I couldn't post in ${ch}. Check that I can send messages there.`, 'bad');
+    r.panel = { channelId: ch.id, messageId: res.message.id };
+    store.save();
+    return U.show(i, setupScreen(i, `✅ The recruitment panel is ${res.how === 'refreshed' ? 'refreshed' : res.how === 'moved' ? 'moved to' : 'posted in'} ${ch}.`));
+  }
+  if (action === 'new') return i.showModal(roundModal(null, { create: true }));
+  if (action === 'newtest') return i.showModal(U.modal('to:m:newtest', 'New Test Round', [
+    U.selectField('game', 'Game', ORDER.map((k) => ({ label: GAMES[k].name, value: k, emoji: GAMES[k].emoji })), { selected: ['lol'] }),
+    U.selectField('size', 'How many fake applicants?', [12, 20, 30, 40].map((n) => ({ label: `${n} applicants`, value: String(n) })), { selected: ['30'] }),
+  ]));
+
+  // Everything below is about one round, and checked for that round's game
+  const r = guard(i, a1);
+  if (r.error) return U.say(i, '⚠️ Hold up', r.error, 'bad');
+  const c = r.c;
+  if (action === 'dash') return U.show(i, dashboard(i, c));
+  if (action === 'cset') return U.show(i, roundScreen(i, c));
+  if (action === 'cedit') return i.showModal(roundModal(c));
+  if (action === 'cfaq') return i.showModal(U.modal(`to:m:cfaq:${c.id}`, 'Contact & FAQ', [
+    U.textField('contact', 'How to reach the Tryout Managers', { value: c.contact, placeholder: 'e.g. DM @Emil or use Contact Tryout Managers', max: 200, required: false }),
+    U.textField('faq', 'Extra FAQ text (optional)', { value: c.faq, long: true, max: 1500, required: false, hint: 'Shown under the standard FAQ' }),
+  ]));
+  if (action === 'ctracks') {
+    c.tracks = String(i.values?.[0] ?? 'competitive,community').split(',');
+    store.save();
+    Apply().refreshPanel(i.client, gid);
+    return U.show(i, roundScreen(i, c, '✅ Tracks saved.'));
+  }
+  if (action === 'copen') {
+    if (!c.deadline && !c.test) return U.show(i, roundScreen(i, c, '⚠️ Set an application deadline first (Edit Dates & Texts).'));
+    if (c.deadline && c.deadline < Date.now()) return U.show(i, roundScreen(i, c, '⚠️ The deadline has passed. Set a new one first.'));
+    c.status = 'open';
+    S.history(c, i.user.id, 'opened applications');
+    store.save();
+    Apply().refreshPanel(i.client, gid);
+    refreshStaffPanel(i.client, gid);
+    return U.show(i, roundScreen(i, c, `✅ Applications are open${c.opensAt && c.opensAt > Date.now() ? ` from ${d(c.opensAt, 'f')}` : ''}.${S.rec(gid).panel?.channelId || c.test ? '' : ' Post the public panel from 🧰 Setup so members can apply.'}`));
+  }
+  if (action === 'cclose') {
+    c.status = 'closed';
+    S.history(c, i.user.id, 'closed applications');
+    store.save();
+    Apply().refreshPanel(i.client, gid);
+    return U.show(i, roundScreen(i, c, '✅ Applications are closed. Applicants can still see their application, confirm sessions and update availability.'));
+  }
+  if (action === 'carch') {
+    if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins can archive a round.', 'bad');
+    if (Object.values(c.sessions).some((s) => s.status === 'live')) return U.show(i, roundScreen(i, c, '⚠️ End the live tryout session first.'));
+    c.status = 'archived';
+    c.archivedAt = Date.now();
+    c.drafts = {};
+    S.history(c, i.user.id, 'archived the round');
+    store.save();
+    Apply().refreshPanel(i.client, gid);
+    return U.show(i, roundScreen(i, c, '🗄️ Archived. Rosters and records are kept; it no longer shows on the public panel.'));
+  }
+  if (action === 'cpurge') {
+    if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins can do this.', 'bad');
+    return U.say(i, '🧹 Delete Personal Data?', ['This removes, for every applicant in this archived round: profile links, account names, availability, written answers and observations.', 'Kept: who applied, their track, and the final team rosters.', '', 'This can\'t be undone.'], 'warn',
+      [U.buttons([[`to:cpurgeyes:${c.id}`, 'Delete Personal Data', null, ButtonStyle.Danger], [`to:cset:${c.id}`, 'Cancel', null, ButtonStyle.Secondary]])]);
+  }
+  if (action === 'cpurgeyes') {
+    if (!S.isAdmin(i) || c.status !== 'archived') return U.say(i, '⚠️ Hold up', 'Only archived rounds, and only Recruitment Admins.', 'bad');
+    for (const a of Object.values(c.apps)) {
+      for (const k of ['account', 'experience', 'extra', 'days', 'sessionAvail', 'notes', 'updates', 'verified', 'current', 'peak', 'commitment', 'username']) delete a[k];
+      a.account = {};
+    }
+    c.purged = Date.now();
+    S.history(c, i.user.id, 'deleted personal data');
+    store.save();
+    return U.show(i, roundScreen(i, c, '🧹 Personal data deleted. Rosters are kept.'));
+  }
+  if (action === 'ccopy') {
+    const n = S.newCampaign(gid, { name: `${c.name} (copy)`, game: c.game, tracks: [...c.tracks], requirements: c.requirements, contact: c.contact, faq: c.faq, by: i.user.id, test: false });
+    return U.show(i, roundScreen(i, n, '📄 New round created from the template. Set its dates (Edit Dates & Texts), then Open Applications.'));
+  }
+  if (action === 'preview') return U.show(i, { ...Apply().panelMessage(gid, { only: c }), flags: (1 << 15) | (1 << 6) }, { fresh: true });
+  if (action === 'apps') return U.show(i, appsScreen(i, c));
+  if (action === 'afilter') { const st = browse.get(i.user.id) ?? { cid: c.id, sort: 'newest' }; Object.assign(st, { cid: c.id, filters: i.values ?? [], page: 0 }); browse.set(i.user.id, st); return U.show(i, appsScreen(i, c)); }
+  if (action === 'aclear') { const st = browse.get(i.user.id); if (st) st.filters = []; return U.show(i, appsScreen(i, c)); }
+  if (action === 'apage') { const st = browse.get(i.user.id) ?? { cid: c.id, filters: [], sort: 'newest' }; st.page = Math.max(0, Number(a2) || 0); browse.set(i.user.id, st); return U.show(i, appsScreen(i, c)); }
+  if (action === 'asort') { const st = browse.get(i.user.id) ?? { cid: c.id, filters: [], page: 0 }; const keys = Object.keys(SORTS); st.sort = keys[(keys.indexOf(st.sort ?? 'newest') + 1) % keys.length]; browse.set(i.user.id, st); return U.show(i, appsScreen(i, c)); }
+  if (action === 'aopen') return U.show(i, applicantScreen(i, c, i.values?.[0]));
+  if (action === 'a') return U.show(i, applicantScreen(i, c, a2));
+  if (action === 'ahist') return U.show(i, historyScreen(i, c, a2));
+  if (action === 'arev') {
+    const a = c.apps[a2];
+    if (!a || a.status === 'withdrawn') return U.show(i, applicantScreen(i, c, a2));
+    a.status = a.status === 'submitted' ? 'reviewed' : 'submitted';
+    S.history(c, i.user.id, `${a.status === 'reviewed' ? 'reviewed' : 'un-reviewed'} ${a.name}`);
+    store.save();
+    refreshStaffPanel(i.client, gid);
+    return U.show(i, applicantScreen(i, c, a2, a.status === 'reviewed' ? '✅ Marked as reviewed.' : '↩️ Back to awaiting review.'));
+  }
+  if (action === 'adir') {
+    const a = c.apps[a2];
+    if (!a) return U.show(i, applicantScreen(i, c, a2));
+    if (!S.wantsCommunity(a)) return U.show(i, applicantScreen(i, c, a2, '⚠️ This applicant only applied for Competitive Teams. Ask them first before considering them for a Community Team.'));
+    a.direct = !a.direct;
+    if (a.direct && a.status === 'submitted') a.status = 'reviewed';
+    S.history(c, i.user.id, `${a.direct ? 'marked' : 'unmarked'} ${a.name} as a direct Community candidate`);
+    store.save();
+    return U.show(i, applicantScreen(i, c, a2, a.direct ? '🤝 Marked as a direct Community placement candidate. They are not told: placements are revealed in the joint announcement.' : 'Removed the direct Community mark.'));
+  }
+  if (action === 'arec') {
+    const a = c.apps[a2];
+    if (!a) return U.show(i, applicantScreen(i, c, a2));
+    const v = i.values?.[0];
+    a.rec = v && v !== 'none' ? v : null;
+    store.save();
+    return U.show(i, applicantScreen(i, c, a2, `Recommendation: ${a.rec ? S.REC[a.rec].label : 'none'} (internal only).`));
+  }
+  if (action === 'anote') return i.showModal(U.modal(`to:m:note:${c.id}:${a2}`, `Observation · ${U.fit(c.apps[a2]?.name ?? '', 25)}`, [U.textField('text', 'Observation', { long: true, max: 500, hint: 'Short and factual, relevant to team formation', placeholder: 'e.g. Good shot-calling as jungle in game 2, calm under pressure' })]));
+  if (action === 'ainv') return Sessions().inviteOneScreen(i, c, a2);
+  return null;
+}
+
+async function onModal(i, parts) {
+  const [, , kind, a1, a2] = parts;
+  const gid = i.guildId;
+  if (!S.isManager(i)) return U.sayNew(i, '⚠️ Hold up', DENY, 'bad');
+  if (kind === 'new') {
+    const c = { tracks: ['competitive', 'community'] };
+    const err = readRound(i, c, { create: true });
+    if (err) return U.sayNew(i, '⚠️ Hold up', err, 'bad');
+    if (!S.isManager(i, c.game)) return U.sayNew(i, '⚠️ Hold up', `You don't manage ${GAMES[c.game].name} recruitment.`, 'bad');
+    const n = S.newCampaign(gid, { ...c, by: i.user.id });
+    return U.show(i, roundScreen(i, n, `✅ **${n.name}** created. Check the details, then press **Open Applications**.`));
+  }
+  if (kind === 'newtest') {
+    const game = U.picks(i, 'game')[0] ?? 'lol';
+    if (!S.isManager(i, game)) return U.sayNew(i, '⚠️ Hold up', `You don't manage ${GAMES[game].name} recruitment.`, 'bad');
+    const c = await Test().createTestRound(i, game, Number(U.picks(i, 'size')[0] ?? 30));
+    return U.show(i, dashboard(i, c, '🧪 **Test round ready.** It is private and filled with fake applicants. Try everything; then press **Test Tools → Clean Up**.'));
+  }
+  if (kind === 'setrem' || kind === 'setname') {
+    if (!S.isAdmin(i)) return U.sayNew(i, '⚠️ Hold up', 'Only Recruitment Admins can change the setup.', 'bad');
+    const s = S.settings(gid);
+    const v = U.text(i, 'v');
+    if (kind === 'setrem') {
+      if (!v) s.reminders = [];
+      else { const offs = parseOffsets(v); if (!offs) return U.show(i, setupScreen(i, '⚠️ Write reminders like `1d, 1h` or `30m`.')); s.reminders = offs; }
+    } else {
+      if (!v.includes('{team}')) return U.show(i, setupScreen(i, '⚠️ The pattern needs `{team}` in it.'));
+      s.teamNaming = v;
+    }
+    store.save();
+    return U.show(i, setupScreen(i, '✅ Saved.'));
+  }
+  const r = guard(i, a1);
+  if (r.error) return U.sayNew(i, '⚠️ Hold up', r.error, 'bad');
+  const c = r.c;
+  if (kind === 'cedit') {
+    const copy = { ...c };
+    const err = readRound(i, copy);
+    if (err) return U.show(i, roundScreen(i, c, `⚠️ ${err}`));
+    Object.assign(c, { name: copy.name, deadline: copy.deadline, announceAt: copy.announceAt, opensAt: copy.opensAt, requirements: copy.requirements });
+    delete c.openedShown;
+    if (c.status === 'closed' && c.deadline && c.deadline > Date.now() && c.closedByDeadline) { c.status = 'open'; delete c.closedByDeadline; }
+    store.save();
+    Apply().refreshPanel(i.client, gid);
+    return U.show(i, roundScreen(i, c, '✅ Saved.'));
+  }
+  if (kind === 'cfaq') {
+    c.contact = U.text(i, 'contact');
+    c.faq = U.text(i, 'faq');
+    store.save();
+    Apply().refreshPanel(i.client, gid);
+    return U.show(i, roundScreen(i, c, '✅ Saved.'));
+  }
+  if (kind === 'note') {
+    const where = a2 && parts[5] ? Sessions().whereText(c, parts[5], parts[6]) : null;
+    const okNote = addNote(c, a2, i.user.id, U.text(i, 'text'), where);
+    if (parts[5]) return Sessions().afterNote(i, c, parts[5], parts[6], okNote);
+    return U.show(i, applicantScreen(i, c, a2, okNote ? '📝 Observation saved (managers only).' : '⚠️ Nothing saved.'));
+  }
+  return null;
+}
+
+/** Applications close by themselves at the deadline (checked every 30 s). */
+function tick(client) {
+  for (const gid of store.guildIds()) {
+    const r = store.guild(gid).recruitment;
+    if (!r?.campaigns) continue;
+    let changed = false;
+    for (const c of Object.values(r.campaigns)) {
+      if (c.status === 'open' && c.deadline && Date.now() >= c.deadline) {
+        c.status = 'closed';
+        c.closedByDeadline = true;
+        S.history(c, 'bot', 'closed applications at the deadline');
+        changed = true;
+      }
+      if (c.status === 'open' && c.opensAt && Date.now() >= c.opensAt && !c.openedShown) { c.openedShown = true; changed = true; } // the panel switches to "open"
+      if (c.drafts) for (const [uid, dr] of Object.entries(c.drafts)) if (Date.now() - (dr?.startedAt ?? 0) > 30 * 86_400_000) { delete c.drafts[uid]; changed = true; }
+    }
+    if (changed) { store.save(); Apply().refreshPanel(client, gid); refreshStaffPanel(client, gid); }
+  }
+}
+
+module.exports = { statusLine, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };

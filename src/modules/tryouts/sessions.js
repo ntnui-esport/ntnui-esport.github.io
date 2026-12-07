@@ -1,0 +1,590 @@
+// Team Recruitment: Tryout Sessions (a scheduled evening with several trial games, NOT a single match).
+//   • create / edit / cancel sessions, the planned game times, responsible managers
+//   • invitations in batches (DM + always visible in My Application), delivery status, confirmations, reminders
+//   • "Request Another Time" and the managers' rescheduling list (send a replacement invitation)
+//   • tryout day: open the session channels (chat + waiting room), check players in, see who is free or playing,
+//     then the trial games themselves (lobby.js), and end the session (temporary channels are removed)
+// Sessions never limit how many people are invited: more players than one game needs is normal.
+
+const { ChannelType, PermissionFlagsBits: P, OverwriteType, ButtonStyle, ActionRowBuilder, UserSelectMenuBuilder } = require('discord.js');
+const { DateTime } = require('luxon');
+const store = require('../../store');
+const { TZ } = require('../../util/time');
+const { GAMES } = require('./games');
+const S = require('./state');
+const U = require('./ui');
+
+const Apply = () => require('./apply');
+const Manage = () => require('./manage');
+const Lobby = () => require('./lobby');
+
+const INVITE_LABEL = { pending: '📨 Invited, waiting for an answer', confirmed: '✅ Confirmed', reschedule: '🔁 Asked for another time', replaced: '↪️ Moved to another session', withdrawn: '⚪ Withdrawn', cancelled: '✖️ Invitation cancelled' };
+const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : '—');
+const fmtDate = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('ccc d LLL, HH:mm');
+const fmtInput = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('dd.MM.yyyy HH:mm');
+const hhmm = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('HH:mm');
+const pad = (n) => String(n).padStart(2, '0');
+
+/** "18:00" on the session's day (or "21.01 18:00" / a full date) → ms. Past midnight counts as the next day. */
+function timeOnDay(day, input) {
+  const t = String(input ?? '').trim();
+  const base = DateTime.fromMillis(day, { zone: TZ });
+  let m = t.match(/^(\d{1,2})[:.](\d{2})$/);
+  if (m) {
+    let dt = base.set({ hour: Number(m[1]), minute: Number(m[2]), second: 0, millisecond: 0 });
+    if (dt.toMillis() < day - 6 * 3_600_000) dt = dt.plus({ days: 1 });
+    return dt.isValid ? dt.toMillis() : null;
+  }
+  m = t.match(/^(\d{1,2})\.(\d{1,2})\.?(\d{4})?\s+(\d{1,2})[:.](\d{2})$/);
+  if (m) {
+    const dt = DateTime.fromObject({ year: Number(m[3] ?? base.year), month: Number(m[2]), day: Number(m[1]), hour: Number(m[4]), minute: Number(m[5]) }, { zone: TZ });
+    return dt.isValid ? dt.toMillis() : null;
+  }
+  return null;
+}
+function parseDay(input) {
+  const t = String(input ?? '').trim();
+  for (const f of ['d.M.yyyy', 'dd.MM.yyyy', 'yyyy-MM-dd', 'd/M/yyyy', 'd.M.yy']) {
+    const dt = DateTime.fromFormat(t, f, { zone: TZ });
+    if (dt.isValid) return dt.startOf('day').toMillis();
+  }
+  return null;
+}
+
+// ── Session data ─────────────────────────────────────────────
+function newSession(c, { start, end, plan, notes, by }) {
+  c.counters ??= { session: 0, team: 0 };
+  const n = ++c.counters.session;
+  const s = { id: `s${n}`, no: pad(n), start, end, plan, notes: notes || null, managers: by && !S.isFake(by) ? [by] : [], status: 'planned', invites: {}, checkedIn: {}, games: {}, gameCounter: 0, channels: {}, createdAt: Date.now(), createdBy: by };
+  c.sessions[s.id] = s;
+  return s;
+}
+const invitees = (s, statuses) => Object.entries(s.invites ?? {}).filter(([, v]) => !statuses || statuses.includes(v.status)).map(([u]) => u);
+function inviteSummary(s) {
+  const all = Object.values(s.invites ?? {});
+  const k = (st) => all.filter((v) => v.status === st).length;
+  return `${k('confirmed')} confirmed · ${k('pending')} pending${k('reschedule') ? ` · ${k('reschedule')} want another time` : ''}`;
+}
+function planText(s) {
+  return (s.plan ?? []).map((t, k) => `Game ${pad(k + 1)} · ${hhmm(t)}`).join('\n') || '—';
+}
+/** Players in a game that is published but not finished (they are busy). */
+function busyPlayers(s, exceptNo) {
+  const out = new Map();
+  for (const g of Object.values(s.games ?? {})) {
+    if (g.no === exceptNo || g.status !== 'published') continue;
+    for (const side of [0, 1]) for (const u of Object.values(g.teams?.[side] ?? {})) if (u) out.set(u, g.no);
+  }
+  return out;
+}
+const whereText = (c, sid, gno) => { const s = c.sessions[sid]; return s ? `Session #${s.no}${gno ? ` · Game ${pad(Number(gno))}` : ''}` : null; };
+
+// ── Screens ──────────────────────────────────────────────────
+function listScreen(i, c, top) {
+  const list = S.sessionsSorted(c);
+  const lines = [];
+  if (top) lines.push(top, '');
+  if (!list.length) lines.push('No tryout sessions yet. Create one: pick the date and the time span, invite applicants, and organise the games on the day.');
+  for (const s of list) lines.push(`${{ planned: '📅', live: '🔴', ended: '✅', cancelled: '✖️' }[s.status]} **Session #${s.no}** · ${d(s.start, 'f')}–${hhmm(s.end)} · ${inviteSummary(s)}${Object.keys(s.games).length ? ` · ${Object.values(s.games).filter((g) => g.status === 'done').length}/${Object.values(s.games).filter((g) => g.status !== 'cancelled').length} games done` : ''}`);
+  return U.screen(U.note(`📅 Tryout Sessions · ${GAMES[c.game].short} · ${c.name}`, lines), [
+    list.length ? U.menu(`to:sopen:${c.id}`, 'Open a session', list.slice(-25).map((s) => ({ label: `Session #${s.no} · ${fmtDate(s.start)}`, value: s.id, description: `${s.status} · ${inviteSummary(s)}` }))) : null,
+    U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Success], [`to:rs:${c.id}`, 'Another Time Requests', '🔁', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+  ]);
+}
+
+function sessionScreen(i, c, s, top) {
+  const lines = [];
+  if (top) lines.push(top, '');
+  const live = s.status === 'live';
+  lines.push(`**${d(s.start, 'F')} – ${hhmm(s.end)}** · ${{ planned: '📅 Planned', live: '🔴 Live now', ended: '✅ Ended', cancelled: '✖️ Cancelled' }[s.status]}`);
+  lines.push(`**Responsible:** ${s.managers.length ? s.managers.map((u) => `<@${u}>`).join(', ') : '—'}`);
+  if (s.channels?.textId) lines.push(`**Channels:** <#${s.channels.textId}> · <#${s.channels.waitingId}>`);
+  const confirmed = invitees(s, ['confirmed']);
+  const pending = invitees(s, ['pending']);
+  const checked = Object.keys(s.checkedIn ?? {});
+  const busy = busyPlayers(s);
+  const name = (u) => c.apps[u]?.name ?? u;
+  const fields = [{ name: `Invitations (${Object.keys(s.invites).length})`, value: `✅ ${confirmed.length} confirmed · ⏳ ${pending.length} pending · 🔁 ${invitees(s, ['reschedule']).length} another time\n⚠️ ${Object.values(s.invites).filter((v) => v.dm === 'failed').length} DMs failed (they see it in My Application)`, inline: false }];
+  if (live) {
+    const missing = confirmed.filter((u) => !s.checkedIn[u]);
+    const free = checked.filter((u) => !busy.has(u));
+    fields.push({ name: `Checked In (${checked.length})`, value: U.fit(checked.map((u) => `${busy.has(u) ? `🎮G${busy.get(u)}` : '🟢'} ${name(u)}`).join(' · ') || '—', 1000) });
+    fields.push({ name: `Missing (${missing.length})`, value: U.fit(missing.map(name).join(' · ') || '—', 1000), inline: true });
+    fields.push({ name: `Available Now (${free.length})`, value: U.fit(free.map(name).join(' · ') || '—', 1000), inline: true });
+  } else if (s.status === 'planned') {
+    fields.push({ name: 'Planned Games', value: planText(s), inline: true });
+    if (s.notes) fields.push({ name: 'Instructions for Players', value: U.fit(s.notes, 500), inline: true });
+  }
+  const games = Object.values(s.games).sort((a, b) => a.no - b.no);
+  if (games.length) fields.push({ name: 'Trial Games', value: games.map((g) => `${Lobby().GAME_STATUS[g.status]} **Game ${pad(g.no)}** · ${hhmm(g.at)} · ${Lobby().filled(c, g)}/${GAMES[c.game].teamSize * 2} players`).join('\n') });
+  const e = U.card({ title: `📅 Session #${s.no} · ${GAMES[c.game].short}${c.test ? ' (TEST)' : ''}`, kind: live ? 'good' : s.status === 'planned' ? 'info' : 'quiet', lines, fields, note: live ? 'Create games as the evening goes: nothing has to be planned ahead.' : 'Invite as many applicants as you like; not everyone has to play every game.' });
+  const rows = [];
+  if (s.status === 'planned') {
+    rows.push(U.buttons([[`to:sinv:${c.id}:${s.id}`, 'Invite Applicants', '📨', ButtonStyle.Primary], [`to:sinvs:${c.id}:${s.id}`, 'Invitation Status', '📋', ButtonStyle.Secondary], [`to:sedit:${c.id}:${s.id}`, 'Edit Details', '✏️', ButtonStyle.Secondary], [`to:smgr:${c.id}:${s.id}`, 'Responsible Managers', '🧑‍💼', ButtonStyle.Secondary]]));
+    rows.push(U.buttons([[`to:sstart:${c.id}:${s.id}`, 'Start Session', '🔴', ButtonStyle.Success], [`to:scancel:${c.id}:${s.id}`, 'Cancel Session', null, ButtonStyle.Danger], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
+  } else if (live) {
+    rows.push(U.buttons([[`to:sci:${c.id}:${s.id}`, 'Check In', '☑️', ButtonStyle.Primary], [`to:gnew:${c.id}:${s.id}`, 'New Game', '➕', ButtonStyle.Success], [`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sinv:${c.id}:${s.id}`, 'Invite More', '📨', ButtonStyle.Secondary], [`to:send:${c.id}:${s.id}`, 'End Session', '🏁', ButtonStyle.Danger]]));
+    if (games.length) rows.push(U.menu(`to:gopen:${c.id}:${s.id}`, 'Open a trial game', games.slice(-25).map((g) => ({ label: `Game ${pad(g.no)} · ${hhmm(g.at)}`, value: String(g.no), description: `${g.status} · ${Lobby().filled(c, g)} players`, emoji: Lobby().GAME_STATUS[g.status] }))));
+    rows.push(U.buttons([[`to:sinvs:${c.id}:${s.id}`, 'Invitation Status', '📋', ButtonStyle.Secondary], [`to:sopenvc:${c.id}:${s.id}`, 'Fix Session Channels', '🔧', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
+  } else {
+    rows.push(U.buttons([[`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
+  }
+  return U.screen(e, rows);
+}
+
+function sessionModal(c, s) {
+  return U.modal(s ? `to:m:sedit:${c.id}:${s.id}` : `to:m:snew:${c.id}`, s ? `Edit Session #${s.no}` : 'Create Tryout Session', [
+    U.textField('day', 'Date', { value: s ? DateTime.fromMillis(s.start, { zone: TZ }).toFormat('dd.MM.yyyy') : '', placeholder: 'DD.MM.YYYY, e.g. 20.01.2027', max: 12 }),
+    U.textField('from', 'From', { value: s ? hhmm(s.start) : '18:00', placeholder: '18:00', max: 5 }),
+    U.textField('to', 'Until', { value: s ? hhmm(s.end) : '22:00', placeholder: '22:00', max: 5 }),
+    U.textField('plan', 'Planned game times (optional)', { value: s ? (s.plan ?? []).map(hhmm).join(', ') : '', placeholder: '18:00, 19:00, 20:00, 21:00 (empty = one every hour)', max: 120, required: false, hint: 'You can always add, move or cancel games on the day' }),
+    U.textField('notes', 'Instructions for players (optional)', { value: s?.notes, long: true, max: 500, required: false, placeholder: 'e.g. Join the waiting room 10 minutes early. Have your client updated.' }),
+  ]);
+}
+function readSession(i) {
+  const day = parseDay(U.text(i, 'day'));
+  if (!day) return { error: `I couldn't read the date "${U.fit(U.text(i, 'day'), 20)}". Write it like 20.01.2027.` };
+  const start = timeOnDay(day, U.text(i, 'from'));
+  const end = timeOnDay(day, U.text(i, 'to'));
+  if (!start || !end) return { error: 'Write the times like 18:00.' };
+  if (end <= start) return { error: 'The session has to end after it starts.' };
+  let plan = [];
+  const p = U.text(i, 'plan');
+  if (p) {
+    for (const bit of p.split(/[,;\s]+/).filter(Boolean)) { const t = timeOnDay(day, bit); if (!t) return { error: `I couldn't read the game time "${U.fit(bit, 10)}".` }; plan.push(t); }
+    plan.sort((a, b) => a - b);
+  } else for (let t = start; t + 30 * 60_000 <= end; t += 3_600_000) plan.push(t);
+  return { start, end, plan, notes: U.text(i, 'notes') };
+}
+
+// ── Invitations ──────────────────────────────────────────────
+const pendingPicks = new Map(); // `${uid}:${sid}` → [applicant ids] (until sent)
+function eligible(c, s) {
+  return S.activeApps(c).filter((a) => !['confirmed', 'pending'].includes(s.invites[a.uid]?.status));
+}
+function inviteScreen(i, c, s, top) {
+  const list = eligible(c, s).sort((a, b) => {
+    const score = (x) => (x.sessionAvail?.includes(s.id) ? 4 : 0) + (S.wantsCompetitive(x) ? 2 : 0) + (x.status === 'reviewed' ? 1 : 0) - (S.currentInvite(c, x.uid) ? 3 : 0);
+    return score(b) - score(a) || (b.current?.score ?? -1) - (a.current?.score ?? -1);
+  });
+  const picked = pendingPicks.get(`${i.user.id}:${s.id}`) ?? [];
+  const lines = [];
+  if (top) lines.push(top, '');
+  lines.push(`Pick who to invite to **Session #${s.no}** (${d(s.start, 'f')}). The list starts with reviewed competitive applicants who said they can attend this date.`);
+  lines.push('-# Already invited somewhere else? Inviting them here replaces that invitation.');
+  if (picked.length) lines.push('', `**Selected (${picked.length}):** ${picked.map((u) => c.apps[u]?.name ?? u).join(', ')}`);
+  if (!list.length) lines.push('', 'Everyone has already been invited to this session.');
+  const opts = list.slice(0, 25).map((a) => {
+    const other = S.currentInvite(c, a.uid);
+    return { label: a.name, value: a.uid, default: picked.includes(a.uid), emoji: a.sessionAvail?.includes(s.id) ? '🟢' : '⚪',
+      description: `${S.TRACKS[a.track].short} · ${S.shortRank(a.current)} · ${GAMES[c.game].roles.find((r) => r.id === a.primary)?.label ?? ''}${other && other.session.id !== s.id ? ` · invited to #${other.session.no}` : ''}${a.status === 'submitted' ? ' · not reviewed' : ''}` };
+  });
+  return U.screen(U.note(`📨 Invite to Session #${s.no}`, lines), [
+    list.length ? U.menu(`to:sinvpick:${c.id}:${s.id}`, '🟢 = can attend this date. Pick up to 25', opts, { min: 0, max: opts.length }) : null,
+    U.buttons([[`to:sinvsend:${c.id}:${s.id}`, `Send ${picked.length || ''} Invitation${picked.length === 1 ? '' : 's'}`, '📨', ButtonStyle.Success, !picked.length], [`to:s:${c.id}:${s.id}`, 'Back', null, ButtonStyle.Secondary]]),
+  ]);
+}
+function inviteEmbed(gid, c, s) {
+  const g = GAMES[c.game];
+  return U.card({
+    title: `📨 You're Invited · ${g.name} Tryouts${c.test ? ' (TEST)' : ''}`,
+    lines: [`**Date:** ${d(s.start, 'D')}`, `**Time:** ${d(s.start, 't')}–${d(s.end, 't')}`, `**Session:** #${s.no}`, s.managers.length ? `**Tryout Manager${s.managers.length > 1 ? 's' : ''}:** ${s.managers.map((u) => `<@${u}>`).join(', ')}` : null,
+      s.notes ? `\n${U.fit(s.notes, 500)}` : null, '', 'Please confirm whether you can attend this session. You play several games during the evening; no need to confirm each one.'],
+    note: `${c.name} · you can also answer in My Application on the recruitment panel`,
+  });
+}
+const inviteButtons = (gid, c, s) => [U.buttons([[`to:dmconf:${gid}:${c.id}:${s.id}`, 'Confirm Attendance', '✅', ButtonStyle.Success], [`to:dmresched:${gid}:${c.id}:${s.id}`, 'Request Another Time', '🔁', ButtonStyle.Secondary]])];
+
+/** Invite applicants to a session (one at a time, so a slow DM never blocks the rest for long). Returns counts. */
+async function sendInvites(client, gid, c, s, uids, by) {
+  const out = { sent: 0, failed: 0, test: 0, replaced: 0 };
+  for (const uid of uids) {
+    const a = c.apps[uid];
+    if (!a || a.status === 'withdrawn') continue;
+    for (const { session: o, invite: v } of S.invitesOf(c, uid)) {
+      if (o.id !== s.id && ['pending', 'confirmed', 'reschedule'].includes(v.status)) { v.status = 'replaced'; v.replacedBy = s.id; out.replaced++; }
+    }
+    s.invites[uid] = { status: 'pending', sentAt: Date.now(), by, dm: 'sending', reminded: {} };
+    if (a.status === 'submitted') a.status = 'reviewed';
+    S.addUpdate(a, `You're invited to tryout Session #${s.no} (${fmtDate(s.start)}). Please confirm or ask for another time.`);
+    store.save();
+    const dm = await Apply().dmUser(client, uid, { embeds: [inviteEmbed(gid, c, s)], components: inviteButtons(gid, c, s) });
+    s.invites[uid].dm = dm;
+    out[dm] = (out[dm] ?? 0) + 1;
+    if (dm === 'test') require('./testmode').autoAnswer(c, s, uid);
+  }
+  S.history(c, by, `invited ${uids.length} to Session #${s.no}`);
+  store.save();
+  return out;
+}
+function statusScreen(i, c, s, top) {
+  const rows = Object.entries(s.invites).sort((a, b) => (a[1].status > b[1].status ? 1 : -1));
+  const lines = [];
+  if (top) lines.push(top, '');
+  if (!rows.length) lines.push('Nobody is invited yet.');
+  for (const [u, v] of rows.slice(0, 40)) {
+    lines.push(`${INVITE_LABEL[v.status]?.split(' ')[0] ?? '•'} **${c.apps[u]?.name ?? u}** · ${v.status}${v.dm === 'failed' ? ' · ⚠️ DM failed' : v.dm === 'test' ? ' · test' : ''}${v.respondedAt ? ` · answered ${d(v.respondedAt, 'R')}` : ` · sent ${d(v.sentAt, 'R')}`}${v.note ? ` · "${U.fit(v.note, 60)}"` : ''}`);
+  }
+  const open = rows.filter(([, v]) => ['pending', 'confirmed'].includes(v.status));
+  return U.screen(U.note(`📋 Session #${s.no} · Invitations`, lines, 'info', 'Applicants whose DM failed still see the invitation in My Application.'), [
+    open.length ? U.menu(`to:sinvx:${c.id}:${s.id}`, 'Cancel someone\'s invitation', open.slice(0, 25).map(([u, v]) => ({ label: c.apps[u]?.name ?? u, value: u, description: v.status }))) : null,
+    U.buttons([[`to:sremind:${c.id}:${s.id}`, 'Remind Everyone Pending', '🔔', ButtonStyle.Secondary, !rows.some(([, v]) => v.status === 'pending')], [`to:s:${c.id}:${s.id}`, 'Back', null, ButtonStyle.Secondary]]),
+  ]);
+}
+
+// ── Another time ─────────────────────────────────────────────
+function rescheduleScreen(i, c, top) {
+  const list = [];
+  for (const s of S.sessionsSorted(c)) for (const [u, v] of Object.entries(s.invites)) if (v.status === 'reschedule' && c.apps[u]?.status !== 'withdrawn') list.push({ s, u, v });
+  const lines = [];
+  if (top) lines.push(top, '');
+  if (!list.length) lines.push('✅ Nobody is waiting for another time.');
+  for (const { s, u, v } of list.slice(0, 20)) {
+    const a = c.apps[u];
+    const can = (v.canAttend ?? a?.sessionAvail ?? []).map((x) => c.sessions[x]).filter((x) => x && x.id !== s.id && x.status === 'planned');
+    lines.push(`🔁 **${a?.name ?? u}** (was #${s.no})${v.note ? ` · "${U.fit(v.note, 80)}"` : ''}${can.length ? ` · can do ${can.map((x) => `#${x.no}`).join(', ')}` : ''}`);
+  }
+  return U.screen(U.note(`🔁 Another Time Requests · ${GAMES[c.game].short}`, lines, 'info', 'Pick someone to send them a replacement invitation.'), [
+    list.length ? U.menu(`to:rspick:${c.id}`, 'Send a replacement invitation to…', list.slice(0, 25).map(({ s, u }) => ({ label: c.apps[u]?.name ?? u, value: u, description: `asked to move from Session #${s.no}` }))) : null,
+    U.buttons([[`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+  ]);
+}
+function inviteOneScreen(i, c, uid) {
+  const a = c.apps[uid];
+  const list = S.sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status));
+  if (!a || !list.length) return U.show(i, Manage().applicantScreen(i, c, uid, '⚠️ There is no planned session to invite to. Create one first.'));
+  const cur = S.currentInvite(c, uid);
+  return U.say(i, `📨 Invite ${a.name}`, [cur ? `Currently: ${INVITE_LABEL[cur.invite.status]} for Session #${cur.session.no}. A new invitation replaces it.` : 'Pick the session.', a.sessionAvail?.length ? `Said they can attend: ${a.sessionAvail.map((x) => c.sessions[x] ? `#${c.sessions[x].no}` : null).filter(Boolean).join(', ')}` : null].filter(Boolean), 'info', [
+    U.menu(`to:ainvgo:${c.id}:${uid}`, 'Pick a session', list.map((s) => ({ label: `Session #${s.no} · ${fmtDate(s.start)}`, value: s.id, emoji: a.sessionAvail?.includes(s.id) ? '🟢' : '⚪', description: inviteSummary(s) }))),
+    U.buttons([[`to:a:${c.id}:${uid}`, 'Back', null, ButtonStyle.Secondary]]),
+  ]);
+}
+
+// ── Applicant answers (My Application, or the DM buttons) ────
+async function applicantAnswer(i, action, gid, cid, sid) {
+  const dm = !i.inGuild?.() || action.startsWith('dm');
+  const c = S.campaign(gid, cid);
+  const s = c?.sessions?.[sid];
+  const v = s?.invites?.[i.user.id];
+  const a = c?.apps?.[i.user.id];
+  const done = (title, text, kind = 'good') => (dm
+    ? i.update({ embeds: [U.note(title, text, kind)], components: [] }).catch(() => i.reply({ embeds: [U.note(title, text, kind)] }))
+    : U.show(i, Apply().mineScreen(gid, c, i.user.id, text)));
+  if (!s || !v || !a) return dm ? i.reply({ embeds: [U.note('⚠️ Invitation Not Found', 'This invitation no longer exists.', 'bad')] }) : U.say(i, '⚠️ Hold up', 'This invitation no longer exists.', 'bad');
+  if (!['pending', 'confirmed', 'reschedule'].includes(v.status) || ['ended', 'cancelled'].includes(s.status) || a.status === 'withdrawn') return done('Invitation Closed', `This invitation is no longer open (${INVITE_LABEL[v.status] ?? v.status}). Check **My Application** for the latest.`, 'quiet');
+  if (action.endsWith('resched')) {
+    const id = dm ? `to:dmrs:${gid}:${cid}:${sid}` : `to:m:rs:${cid}:${sid}`;
+    const others = S.sessionsSorted(c).filter((x) => x.status === 'planned' && x.id !== sid && x.start > Date.now());
+    const fields = [U.textField('note', 'Anything we should know? (optional)', { long: true, max: 300, required: false, placeholder: 'e.g. I have an exam that day; any evening next week works' })];
+    if (others.length) fields.push(U.selectField('can', 'Other tryout dates that work for you', others.slice(0, 25).map((x) => ({ label: `Session #${x.no} · ${fmtDate(x.start)}`, value: x.id })), { required: false, max: Math.min(25, others.length) }));
+    return i.showModal(U.modal(id, 'Request Another Time', fields));
+  }
+  v.status = 'confirmed';
+  v.respondedAt = Date.now();
+  S.addUpdate(a, `You confirmed tryout Session #${s.no} (${fmtDate(s.start)}).`);
+  store.save();
+  if (s.status === 'live') await grantSessionAccess(i.client, gid, c, s, [i.user.id]).catch(() => {});
+  Manage().refreshStaffPanel(i.client, gid);
+  return done('✅ Attendance Confirmed', `See you at **Session #${s.no}**, ${d(s.start, 'F')}! You'll get a reminder before it starts.${s.channels?.textId ? ` The session channel: <#${s.channels.textId}>` : ''}`);
+}
+async function onRescheduleModal(i, parts) {
+  const dm = parts[1] === 'dmrs';
+  const [gid, cid, sid] = dm ? [parts[2], parts[3], parts[4]] : [i.guildId, parts[3], parts[4]];
+  const c = S.campaign(gid, cid);
+  const s = c?.sessions?.[sid];
+  const v = s?.invites?.[i.user.id];
+  const a = c?.apps?.[i.user.id];
+  if (!v || !a || !['pending', 'confirmed', 'reschedule'].includes(v.status)) {
+    const e = U.note('Invitation Closed', 'This invitation is no longer open. Check My Application for the latest.', 'quiet');
+    return dm ? i.reply({ embeds: [e] }) : U.show(i, U.screen(e));
+  }
+  v.status = 'reschedule';
+  v.respondedAt = Date.now();
+  v.note = U.text(i, 'note') || null;
+  v.canAttend = U.picks(i, 'can');
+  if (v.canAttend.length) a.sessionAvail = [...new Set([...(a.sessionAvail ?? []), ...v.canAttend])];
+  S.addUpdate(a, `You asked for another time instead of Session #${s.no}. The Tryout Managers will send you a new invitation.`);
+  store.save();
+  Manage().refreshStaffPanel(i.client, gid);
+  const text = 'Thanks for letting us know. The Tryout Managers will send you an invitation for another time. It also shows up in **My Application**.';
+  if (dm) return i.update?.({ embeds: [U.note('🔁 Another Time Requested', text)], components: [] }).catch(() => i.reply({ embeds: [U.note('🔁 Another Time Requested', text)] }));
+  return U.show(i, Apply().mineScreen(gid, c, i.user.id, `🔁 ${text}`));
+}
+
+// ── Session channels (chat + waiting room) ───────────────────
+const ALLOW_TEXT = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory];
+const ALLOW_VOICE = [P.ViewChannel, P.Connect, P.Speak, P.UseVAD];
+const MANAGE = [P.ViewChannel, P.Connect, P.Speak, P.SendMessages, P.ReadMessageHistory, P.MoveMembers, P.MuteMembers, P.ManageMessages];
+/** Who manages this game: role overwrites for the manager roles + the session's responsible managers. */
+function managerOverwrites(gid, c, s) {
+  const st = S.settings(gid);
+  const roles = [st.adminRoleId, st.managerRoleId, st.gameRoles?.[c.game], store.guild(gid).board?.roleId].filter(Boolean);
+  return [...new Set(roles)].map((id) => ({ id, type: OverwriteType.Role, allow: MANAGE }))
+    .concat([...new Set(s.managers ?? [])].filter((u) => !S.isFake(u)).map((id) => ({ id, type: OverwriteType.Member, allow: MANAGE })));
+}
+async function fetchCh(client, id) { return id ? client.channels.fetch(id).catch(() => null) : null; }
+/** Create the session chat + waiting room, or reuse them (safe to run again, e.g. after a restart or a deleted channel). */
+async function ensureSessionChannels(client, gid, c, s) {
+  const guild = await client.guilds.fetch(gid).catch(() => null);
+  if (!guild) return { error: 'I can\'t see the server.' };
+  const st = S.settings(gid);
+  const parent = st.categoryId ?? undefined;
+  const people = invitees(s, ['confirmed']).concat(Object.keys(s.checkedIn ?? {})).filter((u, k, arr) => !S.isFake(u) && arr.indexOf(u) === k);
+  const base = [{ id: guild.roles.everyone.id, type: OverwriteType.Role, deny: [P.ViewChannel] }, { id: client.user.id, type: OverwriteType.Member, allow: [...MANAGE, P.ManageChannels] }, ...managerOverwrites(gid, c, s)];
+  const tag = `${c.test ? 'test-' : ''}tryout-${GAMES[c.game].short.toLowerCase()}-${s.no}`;
+  s.channels ??= {};
+  try {
+    let text = await fetchCh(client, s.channels.textId);
+    if (!text) {
+      text = await guild.channels.create({ name: tag, type: ChannelType.GuildText, parent, permissionOverwrites: [...base, ...people.map((id) => ({ id, type: OverwriteType.Member, allow: ALLOW_TEXT }))] });
+      s.channels.textId = text.id;
+    }
+    let wait = await fetchCh(client, s.channels.waitingId);
+    if (!wait) {
+      wait = await guild.channels.create({ name: `⏳ Waiting Room · ${c.test ? 'Test ' : ''}Tryout #${s.no}`, type: ChannelType.GuildVoice, parent, permissionOverwrites: [...base, ...people.map((id) => ({ id, type: OverwriteType.Member, allow: ALLOW_VOICE }))] });
+      s.channels.waitingId = wait.id;
+    }
+    store.save();
+    return { text, wait };
+  } catch (err) {
+    store.save();
+    return { error: /Missing Permissions|50013/.test(String(err?.message ?? err?.code)) ? 'I\'m missing the **Manage Channels** permission (or can\'t use the chosen category).' : `Discord said no: ${U.fit(err?.message ?? err, 150)}` };
+  }
+}
+/** Let these people into the session chat and waiting room. */
+async function grantSessionAccess(client, gid, c, s, uids) {
+  const [text, wait] = await Promise.all([fetchCh(client, s.channels?.textId), fetchCh(client, s.channels?.waitingId)]);
+  for (const u of uids.filter((x) => !S.isFake(x))) {
+    await text?.permissionOverwrites?.edit(u, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }, { type: OverwriteType.Member, reason: 'Tryout session' }).catch(() => {});
+    await wait?.permissionOverwrites?.edit(u, { ViewChannel: true, Connect: true, Speak: true }, { type: OverwriteType.Member, reason: 'Tryout session' }).catch(() => {});
+  }
+}
+
+// ── Reminders (every 30 s) ───────────────────────────────────
+async function tick(client) {
+  for (const gid of store.guildIds()) {
+    const r = store.guild(gid).recruitment;
+    if (!r?.campaigns) continue;
+    const offsets = r.settings?.reminders ?? [86_400_000, 3_600_000];
+    if (!offsets.length) continue;
+    for (const c of Object.values(r.campaigns)) {
+      if (['completed', 'archived'].includes(c.status)) continue;
+      for (const s of Object.values(c.sessions ?? {})) {
+        if (!['planned', 'live'].includes(s.status) || s.start <= Date.now()) continue;
+        for (const [uid, v] of Object.entries(s.invites ?? {})) {
+          if (v.status !== 'confirmed') continue;
+          v.reminded ??= {};
+          const due = offsets.filter((off) => Date.now() >= s.start - off && !v.reminded[off]);
+          if (!due.length) continue;
+          for (const off of due) v.reminded[off] = Date.now();
+          store.save();
+          await Apply().dmUser(client, uid, { embeds: [U.card({ title: `⏰ Tryouts ${d(s.start, 'R')} · ${GAMES[c.game].name}`, lines: [`**Session #${s.no}** starts ${d(s.start, 'F')}.`, s.channels?.waitingId ? `Join the waiting room: <#${s.channels.waitingId}>` : 'The session channels open shortly before it starts.', s.notes ? `\n${U.fit(s.notes, 400)}` : null], note: 'Can\'t make it after all? Use Request Another Time in My Application.' })] });
+        }
+      }
+    }
+  }
+}
+
+// ── Buttons ──────────────────────────────────────────────────
+async function onButton(i, parts) {
+  const [, action, cid, sid] = parts;
+  const gid = i.guildId;
+  const r = Manage().guard(i, cid);
+  if (r.error) return U.say(i, '⚠️ Hold up', r.error, 'bad');
+  const c = r.c;
+  if (action === 'sess') return U.show(i, listScreen(i, c));
+  if (action === 'snew') return i.showModal(sessionModal(c));
+  if (action === 'rs') return U.show(i, rescheduleScreen(i, c));
+  if (action === 'rspick') {
+    const uid = i.values?.[0];
+    return inviteOneScreen(i, c, uid);
+  }
+  if (action === 'ainvgo') { // invite one applicant (sid = applicant id here, the session is the picked value)
+    const uid = sid;
+    const s = c.sessions[i.values?.[0]];
+    if (!s) return U.say(i, '⚠️ Hold up', 'That session no longer exists.', 'bad');
+    const out = await sendInvites(i.client, gid, c, s, [uid], i.user.id);
+    Manage().refreshStaffPanel(i.client, gid);
+    return U.show(i, Manage().applicantScreen(i, c, uid, `📨 Invited to Session #${s.no}. ${out.failed ? '⚠️ Their DMs are closed: they see it in My Application.' : out.test ? '(test applicant: no DM, answers by itself)' : 'They got a DM.'}`));
+  }
+  if (action === 'sopen') return U.show(i, sessionScreen(i, c, c.sessions[i.values?.[0]] ?? Object.values(c.sessions)[0]));
+  const s = c.sessions[sid];
+  if (!s) return U.show(i, listScreen(i, c, '⚠️ That session no longer exists.'));
+  if (action === 's') return U.show(i, sessionScreen(i, c, s));
+  if (action === 'sedit') return i.showModal(sessionModal(c, s));
+  if (action === 'smgr') {
+    return U.say(i, `🧑‍💼 Responsible Managers · Session #${s.no}`, 'Pick everyone who runs this session. They are named on the invitations and get access to the session channels.', 'info', [
+      new ActionRowBuilder().addComponents(new UserSelectMenuBuilder().setCustomId(`to:smgrset:${c.id}:${s.id}`).setPlaceholder('Pick managers').setMinValues(0).setMaxValues(10)),
+      U.buttons([[`to:s:${c.id}:${s.id}`, 'Back', null, ButtonStyle.Secondary]]),
+    ]);
+  }
+  if (action === 'smgrset') {
+    s.managers = (i.values ?? []).filter(Boolean);
+    store.save();
+    return U.show(i, sessionScreen(i, c, s, '✅ Responsible managers saved.'));
+  }
+  if (action === 'sinv') { pendingPicks.delete(`${i.user.id}:${s.id}`); return U.show(i, inviteScreen(i, c, s)); }
+  if (action === 'sinvpick') { pendingPicks.set(`${i.user.id}:${s.id}`, i.values ?? []); return U.show(i, inviteScreen(i, c, s)); }
+  if (action === 'sinvsend') {
+    const picked = pendingPicks.get(`${i.user.id}:${s.id}`) ?? [];
+    pendingPicks.delete(`${i.user.id}:${s.id}`);
+    if (!picked.length) return U.show(i, inviteScreen(i, c, s, '⚠️ Pick someone first.'));
+    await i.deferUpdate?.().catch(() => {});
+    const out = await sendInvites(i.client, gid, c, s, picked, i.user.id);
+    if (s.status === 'live') await grantSessionAccess(i.client, gid, c, s, picked.filter((u) => s.invites[u]?.status === 'confirmed')).catch(() => {});
+    Manage().refreshStaffPanel(i.client, gid);
+    const msg = `📨 **${picked.length}** invitation${picked.length > 1 ? 's' : ''} sent: ${out.sent} by DM${out.failed ? ` · ⚠️ ${out.failed} DMs failed (they see it in My Application)` : ''}${out.test ? ` · ${out.test} test applicants (no DM)` : ''}${out.replaced ? ` · ${out.replaced} earlier invitation${out.replaced > 1 ? 's' : ''} replaced` : ''}.`;
+    return U.show(i, sessionScreen(i, c, s, msg));
+  }
+  if (action === 'sinvs') return U.show(i, statusScreen(i, c, s));
+  if (action === 'sinvx') {
+    const uid = i.values?.[0];
+    const v = s.invites[uid];
+    if (v) { v.status = 'cancelled'; S.addUpdate(c.apps[uid] ?? {}, `Your invitation to Session #${s.no} was cancelled by the Tryout Managers.`); store.save(); }
+    return U.show(i, statusScreen(i, c, s, `✖️ Invitation for ${c.apps[uid]?.name ?? uid} cancelled (they see it in My Application, no DM).`));
+  }
+  if (action === 'sremind') {
+    await i.deferUpdate?.().catch(() => {});
+    let n = 0;
+    for (const [uid, v] of Object.entries(s.invites)) {
+      if (v.status !== 'pending') continue;
+      const res = await Apply().dmUser(i.client, uid, { embeds: [inviteEmbed(gid, c, s).setTitle(`🔔 Reminder: You're Invited · ${GAMES[c.game].name} Tryouts`)], components: inviteButtons(gid, c, s) });
+      if (res === 'sent') n++;
+      v.remindedAt = Date.now();
+    }
+    store.save();
+    return U.show(i, statusScreen(i, c, s, `🔔 Reminded ${n} applicant${n === 1 ? '' : 's'} by DM.`));
+  }
+  if (action === 'scancel') {
+    return U.say(i, `✖️ Cancel Session #${s.no}?`, 'Everyone invited sees it in My Application and gets a short DM. Their applications stay, so you can invite them to another session.', 'warn', [U.buttons([[`to:scancelyes:${c.id}:${s.id}`, 'Cancel Session', null, ButtonStyle.Danger], [`to:s:${c.id}:${s.id}`, 'Keep It', null, ButtonStyle.Secondary]])]);
+  }
+  if (action === 'scancelyes') {
+    if (s.status === 'live') return U.show(i, sessionScreen(i, c, s, '⚠️ This session is live. Use End Session instead.'));
+    await i.deferUpdate?.().catch(() => {});
+    s.status = 'cancelled';
+    for (const [uid, v] of Object.entries(s.invites)) {
+      if (!['pending', 'confirmed'].includes(v.status)) continue;
+      v.status = 'cancelled';
+      if (c.apps[uid]) S.addUpdate(c.apps[uid], `Tryout Session #${s.no} was cancelled. You'll get a new invitation.`);
+      await Apply().dmUser(i.client, uid, { embeds: [U.note(`✖️ Tryout Session #${s.no} Cancelled`, `The ${GAMES[c.game].name} tryout session on ${d(s.start, 'F')} is cancelled. Sorry! You'll get an invitation for another time.`, 'warn')] });
+    }
+    S.history(c, i.user.id, `cancelled Session #${s.no}`);
+    store.save();
+    Apply().refreshPanel(i.client, gid);
+    return U.show(i, listScreen(i, c, `✖️ Session #${s.no} cancelled.`));
+  }
+  if (action === 'sstart' || action === 'sopenvc') {
+    await i.deferUpdate?.().catch(() => {});
+    const res = await ensureSessionChannels(i.client, gid, c, s);
+    if (res.error) return U.show(i, sessionScreen(i, c, s, `⚠️ ${res.error}`));
+    const first = s.status !== 'live';
+    s.status = 'live';
+    s.startedAt ??= Date.now();
+    store.save();
+    if (first) {
+      const people = invitees(s, ['confirmed']).filter((u) => !S.isFake(u));
+      await res.text.send({ content: people.length ? people.map((u) => `<@${u}>`).join(' ') : undefined, allowedMentions: { users: people },
+        embeds: [U.card({ title: `🔴 Tryout Session #${s.no} · ${GAMES[c.game].name}${c.test ? ' (TEST)' : ''}`, lines: [`Welcome! Join the waiting room <#${res.wait.id}> and wait for your game. The Tryout Managers create the games during the evening, and you play several of them.`, s.notes ? `\n${U.fit(s.notes, 600)}` : null], note: 'Game cards with your team and voice channel are posted here.' })] }).catch(() => {});
+    }
+    return U.show(i, sessionScreen(i, c, s, first ? `🔴 Session started. Channels: <#${res.text.id}> · <#${res.wait.id}>` : '🔧 Session channels checked: missing ones were made again and permissions are set.'));
+  }
+  if (action === 'sci') {
+    const list = invitees(s, ['confirmed', 'pending', 'reschedule']).filter((u) => c.apps[u]?.status !== 'withdrawn');
+    const checked = list.filter((u) => s.checkedIn[u]);
+    return U.say(i, `☑️ Check In · Session #${s.no}`, [`**${checked.length}/${list.length}** checked in. Pick everyone who is here (the list keeps who you already checked in), or check in everyone in the waiting room.`], 'info', [
+      list.length ? U.menu(`to:sciset:${c.id}:${s.id}`, 'Who is here?', list.slice(0, 25).map((u) => ({ label: c.apps[u]?.name ?? u, value: u, default: !!s.checkedIn[u], description: `${s.invites[u]?.status} · ${S.shortRank(c.apps[u]?.current)}` })), { min: 0, max: Math.min(25, list.length) }) : null,
+      U.buttons([[`to:scivc:${c.id}:${s.id}`, 'Check In Everyone in the Waiting Room', '🎧', ButtonStyle.Primary], [`to:s:${c.id}:${s.id}`, 'Back', null, ButtonStyle.Secondary]]),
+    ]);
+  }
+  if (action === 'sciset') {
+    const list = invitees(s, ['confirmed', 'pending', 'reschedule']).slice(0, 25);
+    const picked = new Set(i.values ?? []);
+    for (const u of list) {
+      if (picked.has(u) && !s.checkedIn[u]) s.checkedIn[u] = Date.now();
+      if (!picked.has(u) && s.checkedIn[u]) delete s.checkedIn[u];
+    }
+    await grantSessionAccess(i.client, gid, c, s, [...picked]).catch(() => {});
+    store.save();
+    return U.show(i, sessionScreen(i, c, s, `☑️ ${Object.keys(s.checkedIn).length} checked in.`));
+  }
+  if (action === 'scivc') {
+    const wait = await fetchCh(i.client, s.channels?.waitingId);
+    const inVc = [...(wait?.members?.keys?.() ?? [])];
+    let n = 0;
+    for (const u of inVc) if (s.invites[u] && !s.checkedIn[u]) { s.checkedIn[u] = Date.now(); n++; }
+    store.save();
+    return U.show(i, sessionScreen(i, c, s, wait ? `☑️ Checked in ${n} from the waiting room.` : '⚠️ The waiting room is missing. Press Fix Session Channels.'));
+  }
+  if (action === 'send') {
+    const running = Object.values(s.games).filter((g) => g.status === 'published').length;
+    return U.say(i, `🏁 End Session #${s.no}?`, [`${running ? `⚠️ ${running} game${running > 1 ? 's are' : ' is'} still running: they are marked as completed. ` : ''}The session chat, the waiting room and all team voice channels are deleted. Observations, games and rotations are kept.`], 'warn',
+      [U.buttons([[`to:sendyes:${c.id}:${s.id}`, 'End Session', null, ButtonStyle.Danger], [`to:s:${c.id}:${s.id}`, 'Not Yet', null, ButtonStyle.Secondary]])]);
+  }
+  if (action === 'sendyes') {
+    await i.deferUpdate?.().catch(() => {});
+    await endSession(i.client, gid, c, s);
+    S.history(c, i.user.id, `ended Session #${s.no}`);
+    store.save();
+    Manage().refreshStaffPanel(i.client, gid);
+    return U.show(i, sessionScreen(i, c, s, '🏁 Session ended and its temporary channels are removed.'));
+  }
+  return null;
+}
+async function endSession(client, gid, c, s) {
+  for (const g of Object.values(s.games)) {
+    if (g.status === 'published') await Lobby().finishGame(client, gid, c, s, g).catch(() => {});
+    if (g.status === 'draft') g.status = 'cancelled';
+  }
+  for (const id of [s.channels?.textId, s.channels?.waitingId]) { const ch = await fetchCh(client, id); await ch?.delete?.().catch(() => {}); }
+  s.channels = {};
+  s.status = 'ended';
+  s.endedAt = Date.now();
+  for (const v of Object.values(s.invites)) if (v.status === 'pending') v.status = 'cancelled';
+}
+
+async function onModal(i, parts) {
+  const [, , kind, cid, sid] = parts;
+  const r = Manage().guard(i, cid);
+  if (r.error) return U.sayNew(i, '⚠️ Hold up', r.error, 'bad');
+  const c = r.c;
+  if (kind === 'snew' || kind === 'sedit') {
+    const v = readSession(i);
+    if (v.error) return kind === 'snew' ? U.show(i, listScreen(i, c, `⚠️ ${v.error}`)) : U.show(i, sessionScreen(i, c, c.sessions[sid], `⚠️ ${v.error}`));
+    if (kind === 'snew') {
+      if (v.start < Date.now() - 3_600_000 && !c.test) return U.show(i, listScreen(i, c, '⚠️ That date is in the past.'));
+      const s = newSession(c, { ...v, by: i.user.id });
+      S.history(c, i.user.id, `created Session #${s.no}`);
+      store.save();
+      Apply().refreshPanel(i.client, i.guildId);
+      return U.show(i, sessionScreen(i, c, s, `✅ Session #${s.no} created. Next: **Invite Applicants**.`));
+    }
+    const s = c.sessions[sid];
+    const moved = s.start !== v.start;
+    Object.assign(s, { start: v.start, end: v.end, plan: v.plan, notes: v.notes || null });
+    if (moved) {
+      for (const [uid, inv] of Object.entries(s.invites)) {
+        if (!['pending', 'confirmed'].includes(inv.status)) continue;
+        inv.reminded = {};
+        if (c.apps[uid]) S.addUpdate(c.apps[uid], `Session #${s.no} moved to ${fmtDate(s.start)}.`);
+        await Apply().dmUser(i.client, uid, { embeds: [U.note(`🕓 Tryout Session #${s.no} Moved`, `The ${GAMES[c.game].name} tryout session is now **${d(s.start, 'F')}**. Can't make it? Use Request Another Time in My Application.`, 'warn')] });
+      }
+    }
+    store.save();
+    Apply().refreshPanel(i.client, i.guildId);
+    return U.show(i, sessionScreen(i, c, s, `✅ Saved.${moved ? ' Everyone invited was told about the new time.' : ''}`));
+  }
+  return null;
+}
+/** After an observation from a trial game: back to that game. */
+function afterNote(i, c, sid, gno, saved) {
+  const s = c.sessions[sid];
+  const g = s?.games?.[gno];
+  if (!g) return U.show(i, sessionScreen(i, c, s ?? Object.values(c.sessions)[0], saved ? '📝 Observation saved.' : ''));
+  return U.show(i, Lobby().builderScreen(i, c, s, g, saved ? '📝 Observation saved (managers only).' : '⚠️ Nothing saved.'));
+}
+
+module.exports = {
+  INVITE_LABEL, fmtDate, fmtInput, hhmm, pad, timeOnDay, parseDay, newSession, invitees, inviteSummary, busyPlayers, whereText,
+  listScreen, sessionScreen, inviteScreen, statusScreen, rescheduleScreen, inviteOneScreen, sendInvites, applicantAnswer, onRescheduleModal,
+  ensureSessionChannels, grantSessionAccess, managerOverwrites, endSession, fetchCh, tick, onButton, onModal, afterNote, ALLOW_VOICE, MANAGE,
+};

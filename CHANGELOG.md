@@ -3,6 +3,41 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.6.0 · Team Recruitment & Tryouts (December 2026)
+
+No `npm install` and no `npm run deploy` needed (no new packages, no new slash commands).
+After updating: Board Panel → 🧰 Setup → **Post or Move the Tryouts Panel**, then the Tryouts Panel's 🧰 Setup.
+Full guide: `docs/RECRUITMENT.md`.
+
+### 🏆 Tryouts Panel (new, for Tryout Managers and the board)
+- **Recruitment rounds** per game and semester (League of Legends, Valorant, CS2, Overwatch, Deadlock): dates,
+  tracks (Competitive / Community), requirements, contact and FAQ; open / close (closes by itself at the deadline),
+  archive, copy as a template, delete personal data of archived rounds.
+- **Dashboard**: applicants per track, awaiting review, awaiting invitation, pending / confirmed / another time,
+  direct Community candidates, sessions, awaiting placement.
+- **Applications** with filters, sorting and pages; private applicant profiles with links (OP.GG, Tracker.gg, Steam,
+  FACEIT), rank sources (verified / from inhouse profile / self-reported), invitations, trial games, teammates,
+  observations and an internal recommendation.
+- **Sessions**: create, plan game times, invite in batches, delivery status, reminders, another-time requests and
+  replacement invitations, check-in, private session chat + waiting room, end session (temporary channels removed).
+- **Manual trial lobby builder**: slots per game, swaps, filters, copy previous, warnings (never auto-changes),
+  game cards with Multi OP.GG, team voice channels, move players, completion, rotation overview.
+- **Team Formation**: private draft rosters, roles, captains, substitutes, direct Community placement, agreement for
+  Competitive-only applicants, warnings; **joint announcement** with preview and editable text; team roles and private
+  text + voice channels created safely (retry never duplicates), welcome messages, private results for everyone.
+- **Test Mode**: private test rounds with fake applicants that answer by themselves; nothing public, no DMs to fakes;
+  one-click clean-up.
+- Managers can be set for all games or per game; Recruitment Admins (and the board) publish the final teams.
+
+### 📋 Public recruitment panel (new)
+- Apply, View My Application, FAQ, Contact Tryout Managers. Shows each running round's dates, tryout dates and status.
+- Applying: three short forms + review, progress saved, inhouse registrations filled in.
+- My Application: status, invitations (confirm / request another time, also when DMs are closed), updates, the final team.
+
+### Other
+- Board Panel: the three feature panels (Inhouse, aktivHverdag, Tryouts) are now one compact row of shortcuts.
+- Tests: `tests/tryouts-sim.js` (the whole recruitment flow against a fake Discord) and `tests/unit/tryouts.test.js`.
+
 ## 1.5.0 · Admin panels reorganised (December 2026)
 
 No `npm install` and no `npm run deploy` needed. Panels already posted keep working (old buttons open the screen that

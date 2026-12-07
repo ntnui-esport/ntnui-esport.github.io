@@ -49,7 +49,7 @@ const SECTIONS = [
     menus: [{ commands: ['inhouse:backup'] }], extra: ['cchealth', 'backups'] },
   { id: 'setup', panel: 'board', access: 'board', emoji: '🧰', label: 'Setup', blurb: 'One-time things: board role, tickets, feedback, guidelines, moderation log, spam trap, member counters, join-to-create voice, Twitch alerts, posting the feature panels',
     menus: [{ placeholder: '🧰 Setup — choose what to set up', commands: ['ticketsetup', 'feedback-setup', 'guidelines', 'membership:autoremove', 'twitch:setup', 'modlog', 'honeypot', 'serverstats', 'tempvoice'] }],
-    extra: ['boardrole', 'postinhouse', 'postaktiv'], quiet: true },
+    extra: ['boardrole', 'postinhouse', 'postaktiv', 'posttryouts'], quiet: true },
   // ── Inhouse Staff Panel ──
   { id: 'ihlive', panel: 'inhouse', access: 'inhouse', emoji: '🔴', label: 'Live Matches', blurb: 'Live matches with their teams, subs, swaps, rebalancing, setting a winner, cancelling',
     menus: [{ commands: ['inhouse:matches,result,sub,swap,rebalance,cancel'] }], extra: ['cclive'] },
@@ -118,8 +118,9 @@ const isBoard = (i) => hasPerm(i, PF.ManageGuild) || hasPerm(i, PF.Administrator
 const isInhouseStaff = (i) => { try { return IH().isStaff(i.member, i.guildId); } catch { return false; } };
 /** aktivHverdag organisers: the board, or anyone with Manage Events (the same check aktivhverdag.js uses). */
 const isOrganizer = (i) => isBoard(i) || hasPerm(i, PF.ManageEvents) || hasPerm(i, PF.Administrator);
-const ACCESS = { board: isBoard, inhouse: (i) => isBoard(i) || isInhouseStaff(i), aktiv: isOrganizer };
-const DENIED = { board: 'Only the board can use this panel.', inhouse: 'Only inhouse staff and the board can use this panel.', aktiv: 'Only aktivHverdag organisers (Manage Events) and the board can use this panel.' };
+const isTryoutManager = (i) => { try { return require('./tryouts/state').isManager(i); } catch { return false; } };
+const ACCESS = { board: isBoard, inhouse: (i) => isBoard(i) || isInhouseStaff(i), aktiv: isOrganizer, tryouts: (i) => isBoard(i) || isTryoutManager(i) };
+const DENIED = { board: 'Only the board can use this panel.', inhouse: 'Only inhouse staff and the board can use this panel.', aktiv: 'Only aktivHverdag organisers (Manage Events) and the board can use this panel.', tryouts: 'Only Tryout Managers and the board can use this panel.' };
 const canOpen = (i, section) => Boolean(ACCESS[section.access ?? 'board']?.(i));
 const canPanel = (i, panel) => Boolean(ACCESS[panel]?.(i));
 /** May this person run this action from this screen? Screen access first, then the action's own Discord permission. */
@@ -217,6 +218,7 @@ function statusOf(gid, id) {
       const next = Object.values(g.aktiv?.shifts ?? {}).filter((x) => !x.finished && x.date >= new Date().toISOString().slice(0, 10)).sort((x, y) => x.date.localeCompare(y.date))[0];
       return next ? `🗓️ Next shift: ${next.date.split('-').reverse().slice(0, 2).join('.')} · <@&${next.roleId}> · ${next.joining?.length ?? 0} joining` : '⚪ No upcoming shifts';
     }
+    if (id === 'tryouts') return require('./tryouts/manage').statusLine(gid);
     if (id === 'members') {
       const tickets = Object.keys(g.tickets?.open ?? {}).length;
       const fb = Object.values(g.feedback?.items ?? {}).filter((x) => x.at >= Date.now() - 14 * 86_400_000 && !x.replies).length;
@@ -247,8 +249,17 @@ function panelMessage(gid) {
   for (const s of board.filter((x) => !x.quiet)) row(s.emoji, s.label, statusOf(gid, s.id) ?? s.blurb, `bd:open:${s.id}`);
   // Shortcuts to the feature panels (their staff use them from their own channel; the board can jump in from here)
   c.addSeparatorComponents(sep());
-  row('🎮', 'Inhouse Staff Panel', statusOf(gid, 'inhouse') ?? 'Live matches, queues, results, players, settings', 'pn:hub:inhouse', ButtonStyle.Secondary, 'Go');
-  row('🏃', 'aktivHverdag Panel', statusOf(gid, 'aktiv') ?? 'Semester, teams, sign-ups, game approvals, shifts', 'pn:hub:aktiv', ButtonStyle.Secondary, 'Go');
+  const short = (x) => String(x ?? '').split('\n')[0];
+  c.addTextDisplayComponents(new TextDisplayBuilder().setContent([
+    '**Feature Panels**',
+    `-# 🎮 Inhouse: ${short(statusOf(gid, 'inhouse') ?? 'live matches, queues, results, players, settings')}`,
+    `-# 🏃 aktivHverdag: ${short(statusOf(gid, 'aktiv') ?? 'semester, teams, sign-ups, game approvals, shifts')}`,
+    `-# 🏆 Tryouts: ${short(statusOf(gid, 'tryouts') ?? 'team recruitment, tryout sessions, team formation')}`,
+  ].join('\n')))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('pn:hub:inhouse').setLabel('Inhouse Staff Panel').setEmoji('🎮').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('pn:hub:aktiv').setLabel('aktivHverdag Panel').setEmoji('🏃').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('pn:hub:tryouts').setLabel('Tryouts Panel').setEmoji('🏆').setStyle(ButtonStyle.Secondary)));
   for (const s of board.filter((x) => x.quiet)) { c.addSeparatorComponents(sep()); row(s.emoji, s.label, s.blurb, `bd:open:${s.id}`, ButtonStyle.Secondary); }
   if (season) c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent(season));
   return { components: [c], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
@@ -292,6 +303,7 @@ const EXTRA = {
   // Feature panels (see panels.js)
   postinhouse: () => new ButtonBuilder().setCustomId('pn:post:inhouse').setLabel('Post or Move the Inhouse Panel').setEmoji('🎮').setStyle(ButtonStyle.Secondary),
   postaktiv: () => new ButtonBuilder().setCustomId('pn:post:aktiv').setLabel('Post or Move the aktivHverdag Panel').setEmoji('🏃').setStyle(ButtonStyle.Secondary),
+  posttryouts: () => new ButtonBuilder().setCustomId('pn:post:tryouts').setLabel('Post or Move the Tryouts Panel').setEmoji('🏆').setStyle(ButtonStyle.Secondary),
   aksync: () => new ButtonBuilder().setCustomId('pn:sync').setLabel('Sync Discord Events Now').setEmoji('🔄').setStyle(ButtonStyle.Primary),
 };
 
