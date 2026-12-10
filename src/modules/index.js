@@ -24,4 +24,5 @@ module.exports = [
   require('./control'),
   require('./panels'),
   require('./tryouts'),
+  require('./checkin'),
 ];

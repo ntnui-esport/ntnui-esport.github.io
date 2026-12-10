@@ -8,7 +8,8 @@
 // Members keep their own /commands (/stats, /profile, …). Admin commands are no longer registered with
 // Discord (see deploy-commands.js), so the / menu stays short for everyone.
 //
-// Also here: 📨 DM as the board (with warnings log and a "Reply to the board" button) and End Season.
+// Also here: 📨 DM as the board (with warnings log and a "Reply to the board" button), End Season, and the
+// 📋 Team Check-In button (who is staying next semester? See src/modules/checkin/).
 
 const {
   SlashCommandBuilder, PermissionFlagsBits: PF, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
@@ -219,6 +220,7 @@ function statusOf(gid, id) {
       return next ? `🗓️ Next shift: ${next.date.split('-').reverse().slice(0, 2).join('.')} · <@&${next.roleId}> · ${next.joining?.length ?? 0} joining` : '⚪ No upcoming shifts';
     }
     if (id === 'tryouts') return require('./tryouts/manage').statusLine(gid);
+    if (id === 'checkin') return require('./checkin/manage').statusLine(gid);
     if (id === 'members') {
       const tickets = Object.keys(g.tickets?.open ?? {}).length;
       const fb = Object.values(g.feedback?.items ?? {}).filter((x) => x.at >= Date.now() - 14 * 86_400_000 && !x.replies).length;
@@ -255,11 +257,13 @@ function panelMessage(gid) {
     `-# 🎮 Inhouse: ${short(statusOf(gid, 'inhouse') ?? 'live matches, queues, results, players, settings')}`,
     `-# 🏃 aktivHverdag: ${short(statusOf(gid, 'aktiv') ?? 'semester, teams, sign-ups, game approvals, shifts')}`,
     `-# 🏆 Tryouts: ${short(statusOf(gid, 'tryouts') ?? 'team recruitment, tryout sessions, team formation')}`,
+    `-# 📋 Team Check-In: ${short(statusOf(gid, 'checkin') ?? 'ask every team who is staying next semester')}`,
   ].join('\n')))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('pn:hub:inhouse').setLabel('Inhouse Staff Panel').setEmoji('🎮').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId('pn:hub:aktiv').setLabel('aktivHverdag Panel').setEmoji('🏃').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('pn:hub:tryouts').setLabel('Tryouts Panel').setEmoji('🏆').setStyle(ButtonStyle.Secondary)));
+      new ButtonBuilder().setCustomId('pn:hub:tryouts').setLabel('Tryouts Panel').setEmoji('🏆').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('ci:home').setLabel('Team Check-In').setEmoji('📋').setStyle(ButtonStyle.Secondary)));
   for (const s of board.filter((x) => x.quiet)) { c.addSeparatorComponents(sep()); row(s.emoji, s.label, s.blurb, `bd:open:${s.id}`, ButtonStyle.Secondary); }
   if (season) c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent(season));
   return { components: [c], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
