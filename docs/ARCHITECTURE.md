@@ -118,13 +118,21 @@ kind `tryouts`) plus a public recruitment panel. `state.js` is the leaf every ot
 `games.js` holds everything game-specific. Trial games live only in `recruitment` data, never in `inhouse`.
 Full guide for managers and developers: `docs/RECRUITMENT.md`.
 
+## Team Check-In (`src/modules/checkin/`)
+
+Asks every team's players if they're staying next semester, with a live overview for the board. Prefix `ci:` (DM buttons
+`ci:dm…`, they carry the server id). Opened from the Board Panel (`ci:home`). `state.js` is the leaf (data, team list,
+counting, dates), `render.js` builds every message, `send.js` does all Discord work (posting, DMs, reminders, bundled
+refreshes, the tick), `answers.js` handles players, `manage.js` the board's screens and test mode. Data lives in
+`checkin` (see below). Guide: `docs/CHECK-IN.md`.
+
 ## The data (`data/db.json`)
 
 ```
 { meta: { schemaVersion, createdAt, savedAt },
   guilds: { <server id>: {
       inhouse: { players, stats, queues, ready, matches, matchArchive, counter, spLedger, audit, offseason, seasonStats, seasons, statResets, … },
-      tickets, twitch, events, volleyball, aktiv, membership, board, recruitment, … } } }
+      tickets, twitch, events, volleyball, aktiv, membership, board, recruitment, checkin, … } } }
 ```
 
 - Change data in memory, then call `store.save()` (bundled, written in the background) — never write the file yourself.

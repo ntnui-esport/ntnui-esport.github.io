@@ -3,6 +3,28 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.7.0 · Team Check-In (December 2026)
+
+No `npm install` and no `npm run deploy` needed (no new packages, no new slash commands).
+Find it in the Board Panel → **Team Check-In** (next to the feature panel shortcuts). Guide: `docs/CHECK-IN.md`.
+
+### 📋 Team Check-In (new, for the board)
+- Asks every team's players if they're **staying next semester**: Staying / Leaving / Not Sure Yet, plus an optional
+  note only the board sees. Players can change their answer until the deadline.
+- The question is posted in each team's chat (pinging only that team's role) and sent as a DM to every player
+  (one per team, for people on two teams). Teams without a known team chat always get DMs.
+- Start in two steps: pick the team roles (teams from the aktivHverdag team list and from Tryouts are pre-picked),
+  then check games (guessed from the role name, can be fixed), deadline, DMs, reminders and the overview channel.
+- **Live overview** in a channel of your choice: totals, then one card per game (League, Valorant, CS2, Overwatch,
+  Deadlock) with every team's Staying / Leaving / Not sure / No answer, and how many spots may open up.
+- Reminders 3 days and 1 day before the deadline (DM + one message per team chat, only to those without an answer),
+  and **Remind Now**. Closes by itself at the deadline; reopen with a new deadline.
+- Board tools: overview with notes, set someone's answer (told in person), add someone to a team, update team
+  members (joined / left the role), export to a spreadsheet (CSV), earlier check-ins, delete.
+- **Test Mode**: 5 fake teams (one per game) with fake players and you on one of them, in a channel you pick.
+  Simulate answers, try a reminder, jump to the deadline, clean up. Fake players never get DMs or pings.
+- Tests: `tests/checkin-sim.js` (the whole flow against a fake Discord) and `tests/unit/checkin.test.js`.
+
 ## 1.6.0 · Team Recruitment & Tryouts (December 2026)
 
 No `npm install` and no `npm run deploy` needed (no new packages, no new slash commands).
