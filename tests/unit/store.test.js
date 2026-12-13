@@ -155,3 +155,67 @@ test('a Discord backup (.json or .json.gz) dropped in backups/safety can be rest
   quiet(() => again.load());
   assert.equal(again.guild('G').inhouse.counter, 42);
 });
+
+// ── 1.8.0 ────────────────────────────────────────────────────
+test('1.8.0: broken db.json and no usable backup → recovery mode, never an empty database written over it', () => {
+  const { store, dir } = freshStore((d) => { fs.writeFileSync(path.join(d, 'db.json'), '{"guilds": {"G": {"inhouse": {'); });
+  quiet(() => store.load());
+  assert.ok(store.status().recovery, 'recovery mode not entered');
+  assert.ok(store.readOnly());
+  store.guild('G').inhouse.players.x = { sp: 1 };
+  store.save(); store.flush();
+  assert.ok(!fs.existsSync(path.join(dir, 'db.json')), 'an (empty) db.json was written in recovery mode');
+  assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('db.json.corrupt-')), 'the broken file was not kept');
+  assert.equal(store.snapshot('x'), null, 'a backup of empty data was taken');
+});
+
+test('1.8.0: a brand-new install (no files at all) still starts normally', () => {
+  const { store, dir } = freshStore();
+  quiet(() => store.load());
+  assert.equal(store.status().recovery, null);
+  store.guild('G'); store.flush();
+  assert.ok(fs.existsSync(path.join(dir, 'db.json')));
+});
+
+test('1.8.0: recruitment and check-in integrity: counters move forward, records are never deleted', () => {
+  const data = { guilds: { G: {
+    recruitment: { counter: 1, campaigns: { c1: { id: 'c1', apps: {}, sessions: { s4: {} }, teams: { t2: { id: 't2', name: 'A', members: [{ uid: 'u1' }] }, t5: { id: 't5', name: 'B', members: [{ uid: 'u1' }] } }, counters: { team: 1, session: 0 } }, c3: { id: 'c3', apps: {}, teams: {}, sessions: {} } } },
+    checkin: { counter: 0, runs: { k2: { id: 'k2', status: 'open', deadline: 1, teams: {} }, k3: { id: 'k3', status: 'open', deadline: 1, teams: {} } } },
+  } } };
+  const { store, read } = freshStore((d) => fs.writeFileSync(path.join(d, 'db.json'), JSON.stringify(data)));
+  quiet(() => store.load());
+  const p = store.status().problems.join(' | ');
+  for (const want of ['round counter is behind', 'team counter is behind', 'session counter is behind', 'a player is on two teams', 'check-in counter is behind', '2 real check-ins are open']) assert.ok(p.includes(want), `not reported: ${want}`);
+  store.flush();
+  const g = read().guilds.G;
+  assert.equal(g.recruitment.counter, 3);
+  assert.equal(g.recruitment.campaigns.c1.counters.team, 5);
+  assert.equal(g.recruitment.campaigns.c1.counters.session, 4);
+  assert.equal(g.checkin.counter, 3);
+  assert.equal(g.recruitment.campaigns.c1.teams.t5.members.length, 1, 'a record was changed by the repair');
+  assert.equal(Object.keys(g.checkin.runs).length, 2);
+});
+
+test('1.8.0: backups are read back after writing; a damaged newest backup shows up as not ok', () => {
+  const { store } = freshStore();
+  quiet(() => store.load());
+  store.guild('G').inhouse.players.u1 = { sp: 7 };
+  const id = store.snapshot('check');
+  assert.ok(id);
+  assert.equal(store.status().backupCheck.ok, true);
+  const b = store.listBackups().find((x) => x.id === id);
+  fs.writeFileSync(b.file, 'not gzip');
+  assert.equal(store.verifyBackups().safety.ok, false);
+});
+
+test('1.8.0: a failing data upgrade leaves db.json untouched and enters recovery mode', () => {
+  const { store, dir } = freshStore((d) => fs.writeFileSync(path.join(d, 'db.json'), JSON.stringify(sample())));
+  const before = fs.readFileSync(path.join(dir, 'db.json'), 'utf8');
+  store._migrations.push({ to: 99, run: () => { throw new Error('boom'); } });
+  try {
+    quiet(() => store.load());
+    assert.ok(store.status().recovery && /upgrade/.test(store.status().recovery.reason));
+    store.flush();
+    assert.equal(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'), before, 'db.json changed after a failed upgrade');
+  } finally { store._migrations.pop(); }
+});

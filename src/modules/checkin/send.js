@@ -148,23 +148,39 @@ async function ask(client, gid, x) {
   return out;
 }
 
-/** Remind everyone who hasn't answered: a DM each, and one message per team chat that mentions them. */
-async function remind(client, gid, x, kind = 'manual') {
-  const out = { dms: 0, failed: 0, chats: 0, waiting: 0 };
+/**
+ * Remind everyone who hasn't answered: a DM each, and one message per team chat that mentions them.
+ * Every reminder is written down per player and per team chat as it goes out (automatic ones: '72h', '24h'), so after
+ * a restart in the middle nobody gets the same reminder twice. A manual "Remind Now" always goes out again.
+ */
+async function remind(client, gid, x, kind = 'manual', ctx = null) {
+  const out = { dms: 0, failed: 0, chats: 0, waiting: 0, skipped: 0 };
+  const auto = kind !== 'manual';
+  if (auto) { x.reminders[kind] = x.reminders[kind] && x.reminders[kind] !== 'sending' ? x.reminders[kind] : 'sending'; store.flush(); }
   for (const t of Object.values(x.teams)) {
+    if (ctx && !ctx.alive()) { store.save(); return out; } // stopped by the scheduler: the rest goes out on the next run
     const waiting = S.activePlayers(t).filter(([, p]) => !p.answer).map(([uid]) => uid);
     if (!waiting.length) continue;
     out.waiting += waiting.length;
     const real = waiting.filter((u) => !S.isFake(u));
-    if (t.messageId && real.length) {
+    t.reminded ??= {};
+    if (auto && t.reminded[kind]) out.skipped++;
+    else if (t.messageId && real.length) {
       const ch = await fetchCh(client, t.channelId);
       const link = ch?.guildId ? ` (https://discord.com/channels/${ch.guildId}/${ch.id}/${t.messageId})` : '';
       const msg = await ch?.send?.({ content: `⏰ ${real.map((u) => `<@${u}>`).join(' ')}: are you staying on **${t.name}** for ${x.name}? Press a button on the check-in message above${link}. It closes <t:${Math.floor(x.deadline / 1000)}:R>.`,
         allowedMentions: { users: real } }).catch(() => null);
       if (msg) { out.chats++; if (x.test) x.testArtifacts.push({ channelId: ch.id, messageId: msg.id }); }
+      if (auto) { t.reminded[kind] = Date.now(); store.flush(); }
     }
     if (needsDm(x, t)) {
-      for (const uid of real) { const r = await dm(client, gid, x, t, uid, { reminder: true }); if (r === 'sent') out.dms++; else out.failed++; }
+      for (const uid of real) {
+        const p = t.players[uid];
+        if (auto && p?.reminded?.[kind]) { out.skipped++; continue; }
+        const r = await dm(client, gid, x, t, uid, { reminder: true });
+        if (r === 'sent') out.dms++; else out.failed++;
+        if (auto && p) { (p.reminded ??= {})[kind] = Date.now(); store.save(); }
+      }
     }
   }
   x.reminders[kind] = Date.now();
@@ -190,7 +206,11 @@ async function syncMembers(client, gid, x) {
       out.added.push(`${m.name} (${t.name})`);
       if (x.status === 'open' && needsDm(x, t) && !t.players[m.id].answer) await dm(client, gid, x, t, m.id);
     }
-    for (const [uid, p] of Object.entries(t.players)) if (!p.gone && !ids.has(uid)) { p.gone = true; out.removed.push(`${p.name} (${t.name})`); }
+    // without the Server Members intent Discord only tells me about members it has cached: then nobody is taken off
+    // (they'd look "gone" just because they weren't online), only new people are added
+    if (client.options?.intents?.has?.(GatewayIntentBits.GuildMembers)) {
+      for (const [uid, p] of Object.entries(t.players)) if (!p.gone && !ids.has(uid)) { p.gone = true; out.removed.push(`${p.name} (${t.name})`); }
+    } else out.partial = true;
     refreshTeam(client, gid, x, t);
   }
   store.save();
@@ -227,20 +247,28 @@ async function cleanUpMessages(client, x) {
 
 // ── Every 30 seconds ─────────────────────────────────────────
 const AUTO = [['72h', 72 * HOUR], ['24h', 24 * HOUR]];
-async function tick(client) {
+const SYNC_EVERY = 6 * HOUR;
+async function tick(client, ctx) {
   for (const gid of store.guildIds()) {
     const all = Object.values(store.guild(gid).checkin?.runs ?? {});
     for (const x of all) {
+      if (ctx && !ctx.alive()) return;
       if (x.status !== 'open') continue;
       const now = Date.now();
       if (now >= x.deadline) { await close(client, gid, x); continue; }
+      // people who joined or left a team meanwhile (role given or taken): kept up to date a few times a day
+      if (!x.test && now - (x.syncedAt ?? x.createdAt) > SYNC_EVERY) {
+        x.syncedAt = now;
+        store.save();
+        await syncMembers(client, gid, x).catch((err) => console.error('[checkin sync]', err?.message ?? err));
+      }
       if (x.test || !x.autoRemind) continue;
       for (const [k, before] of AUTO) {
-        if (x.reminders[k]) continue;
+        if (x.reminders[k] && x.reminders[k] !== 'sending') continue; // 'sending' = interrupted by a restart: finish it (nobody gets it twice)
         const at = x.deadline - before;
         if (now < at) continue;
         if (at - x.createdAt < 12 * HOUR) { x.reminders[k] = 'skipped'; store.save(); continue; } // too soon after the start to nag
-        await remind(client, gid, x, k);
+        await remind(client, gid, x, k, ctx);
         await refreshOverviewNow(client, gid, x);
         break; // one reminder per tick
       }

@@ -421,6 +421,59 @@ function addApplicants(c, from, to, track = 'competitive') {
     report.push('personal data: forget one applicant (everywhere, staff posts too) ✓ · placed players keep id + name only ✓ · purge removes drafts, notes, history, invite notes, keeps rosters + numbers ✓ · retention off by default, works when on ✓ · Discord backup copy redacted ✓');
   });
 
+  await step('Team Check-In: interrupted reminders, no response ≠ leaving, note privacy', async () => {
+    const CS = require(S + 'modules/checkin/state');
+    const Send = require(S + 'modules/checkin/send');
+    const R = require(S + 'modules/checkin/render');
+    chans.TEAMA = mkCh('TEAMA'); chans.TEAMB = mkCh('TEAMB');
+    const x = CS.newRun('G', { name: 'Spring 2027', deadline: Date.now() + 70 * 3_600_000, by: BOARD });
+    x.createdAt = Date.now() - 5 * 86_400_000;
+    const team = (key, ch, ids) => ({ key, roleId: key, name: `Team ${key}`, game: 'lol', channelId: ch, messageId: 'msg' + key, players: Object.fromEntries(ids.map((u) => [u, { name: u, answer: null, note: null, gone: false }])) });
+    x.teams.A = team('A', 'TEAMA', [P(301), P(302)]);
+    x.teams.B = team('B', 'TEAMB', [P(303), P(304)]);
+    x.teams.A.players[P(302)].answer = 'stay';
+    x.teams.B.players[P(303)].answer = 'leave'; x.teams.B.players[P(303)].note = 'moving abroad';
+    const count = (u) => (dms[u] ?? []).length;
+    // the reminder run is stopped after the first team (bot restarting / scheduler timeout)
+    let alive = true;
+    const ctx = { alive: () => alive, signal: { aborted: false } };
+    const origSend = chans.TEAMA.send;
+    chans.TEAMA.send = async (p) => { alive = false; return origSend(p); };
+    await Send.tick(client, ctx);
+    check(x.reminders['72h'] === 'sending', `interrupted reminder not marked (${x.reminders['72h']})`);
+    const a1 = count(P(301)); const b1 = count(P(304));
+    // after the "restart": the rest goes out, nobody gets it twice
+    store.flush(); store.load();
+    const x2 = CS.run('G', x.id);
+    await Send.tick(client, { alive: () => true });
+    await Send.tick(client, { alive: () => true });
+    check(count(P(301)) === a1 && count(P(304)) === b1 + 1, `reminders after the restart wrong (A ${count(P(301)) - a1} more, B ${count(P(304)) - b1} more)`);
+    check(typeof x2.reminders['72h'] === 'number', 'reminder not marked done');
+    check(chans.TEAMA.sent.length === 1 && chans.TEAMB.sent.length === 1, `team chat reminders: A ${chans.TEAMA.sent.length}, B ${chans.TEAMB.sent.length}`);
+    // the team chat message never shows who wrote a note to the board; the board overview does (text only privately)
+    const teamMsg = JSON.stringify(R.teamMessage(x2, x2.teams.B));
+    check(!teamMsg.includes(`<@${P(303)}> 📝`) && !teamMsg.includes('moving abroad'), 'team chat shows a note');
+    check(!JSON.stringify(R.overviewMessages(x2)).includes('moving abroad'), 'posted overview shows a note text');
+    // closed: no answer = "No response", counted apart from leaving
+    x2.deadline = Date.now() - 1000;
+    await Send.tick(client, { alive: () => true });
+    check(x2.status === 'closed', 'check-in did not close');
+    const after = JSON.stringify(R.teamMessage(x2, x2.teams.B));
+    const n = CS.countTeam(x2.teams.B);
+    check(/No response/.test(after) && n.leave === 1 && n.none === 1, 'missing answers counted as leaving');
+    check(!Object.values(memberRoles).flat().includes('A'), 'a team role was touched');
+    // delete notes (board, closed only)
+    await require(S + 'modules/checkin').onButton(I(BOARD, { customId: `ci:notesdelyes:${x2.id}` }));
+    check(!x2.teams.B.players[P(303)].note && x2.teams.B.players[P(303)].answer === 'leave', 'notes not deleted or answers lost');
+    report.push('Team Check-In: reminders interrupted half-way finish after a restart without repeats ✓ · notes never in team chat or the posted overview ✓ · after the deadline "No response" stays apart from "Leaving" ✓ · roles untouched ✓ · delete notes keeps answers ✓');
+  });
+
+  await step('Inhouse and Studiepoeng untouched by all of the above', async () => {
+    const ih = JSON.stringify(store.guild('G').inhouse);
+    check(!/tryout|recruit|checkin/i.test(ih), 'recruitment or check-in data inside inhouse data');
+    report.push('inhouse data untouched ✓ (full inhouse + Studiepoeng regression suite: tests/simulate.js)');
+  });
+
   out('\n' + report.map((r) => '✓ ' + r).join('\n'));
   out(errors.length ? `\nERRORS (${errors.length}):\n  ${errors.join('\n  ')}` : '\nERRORS: none');
   fs.rmSync(TMP, { recursive: true, force: true });

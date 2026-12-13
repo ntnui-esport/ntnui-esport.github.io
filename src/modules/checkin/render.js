@@ -17,15 +17,18 @@ const list = (items, max = 900) => {
 };
 
 /** The answers of one team, one line per answer ("✅ Staying (3): @a, @b, @c"). */
-function teamLines(t, { notes = false, max = 900 } = {}) {
+function teamLines(t, { notes = false, markNotes = false, closed = false, max = 900 } = {}) {
   const groups = { stay: [], leave: [], unsure: [], none: [] };
   for (const [uid, p] of S.activePlayers(t)) {
-    const name = S.who(uid, p) + (notes && p.note ? ` 📝 *${fit(p.note.replace(/\s+/g, ' '), 120)}*` : !notes && p.note ? ' 📝' : '');
+    // the note's text only on private board screens; the 📝 mark only on the overview (never in the team chat,
+    // where teammates would see that someone wrote to the board)
+    const name = S.who(uid, p) + (notes && p.note ? ` 📝 *${fit(p.note.replace(/\s+/g, ' '), 120)}*` : markNotes && p.note ? ' 📝' : '');
     groups[p.answer ?? 'none'].push(name);
   }
   const lines = [];
   for (const a of ['stay', 'leave', 'unsure']) if (groups[a].length) lines.push(`${S.ANSWERS[a].emoji} **${S.ANSWERS[a].label}** (${groups[a].length}): ${list(groups[a], max / 4)}`);
-  if (groups.none.length) lines.push(`${S.WAITING} **No answer yet** (${groups.none.length}): ${list(groups.none, max / 4)}`);
+  // a missing answer is never read as "leaving": it stays "no response", also after the deadline
+  if (groups.none.length) lines.push(`${S.WAITING} **${closed ? 'No response' : 'No answer yet'}** (${groups.none.length}): ${list(groups.none, max / 4)}`);
   return lines.length ? lines : ['-# Nobody on this team yet.'];
 }
 
@@ -45,7 +48,7 @@ function teamMessage(x, t, { ping = false } = {}) {
     x.intro ? `\n${x.intro}` : null,
     '',
     `**Answers (${n.total - n.none}/${n.total})**`,
-    ...teamLines(t),
+    ...teamLines(t, { closed: x.status !== 'open' }),
   ];
   const e = card({ title: `${g.emoji} ${x.test ? '🧪 TEST · ' : ''}Next Semester: Are You Staying?`, kind: open ? 'info' : 'quiet', lines,
     note: 'Notes are only seen by the board. Only players on this team can answer here.' });
@@ -106,7 +109,7 @@ function gameCards(x, { notes = false, game = null } = {}) {
     const e = card({ title: `${g.emoji} ${g.name}`, lines: [
       `✅ ${nn.stay} · ❌ ${nn.leave} · ❔ ${nn.unsure} · ${S.WAITING} ${nn.none}`,
       open ? `-# Up to **${open}** spot${open === 1 ? '' : 's'} may open up (leaving + not sure).` : null,
-    ], fields: teams.slice(0, 25).map((t) => { const c = S.countTeam(t); return { name: `${t.name} · ${c.total - c.none}/${c.total} answered`, value: teamLines(t, { notes, max: notes ? 1000 : 900 }).join('\n') }; }) });
+    ], fields: teams.slice(0, 25).map((t) => { const c = S.countTeam(t); return { name: `${t.name} · ${c.total - c.none}/${c.total} answered`, value: teamLines(t, { notes, markNotes: !notes, closed: x.status !== 'open', max: notes ? 1000 : 900 }).join('\n') }; }) });
     e.setColor(g.color);
     out.push(e);
   }

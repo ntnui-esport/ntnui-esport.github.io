@@ -30,7 +30,11 @@ const SCHEMA_VERSION = 2;
 const KEEP = { hourly: 48, daily: 30, safety: 20 };
 
 let db = { guilds: {} };
-const info = { loadedFrom: null, lastSaveAt: null, lastSaveError: null, lastSaveMs: null, lastBackupAt: null, problems: [], restored: null, migrated: [] };
+const info = { loadedFrom: null, lastSaveAt: null, lastSaveError: null, lastSaveMs: null, lastBackupAt: null, problems: [], restored: null, migrated: [], recovery: null, backupCheck: null, failingSince: null };
+// Recovery state: the data couldn't be loaded and there is no usable backup. The bot then must NOT carry on with an
+// empty database (that would quietly replace everyone's data). Nothing is written to disk while this is set; the bot
+// starts in maintenance mode and tells staff what to do (docs/BACKUPS.md → "Recovery mode").
+const readOnly = () => Boolean(info.recovery);
 
 function defaults() {
   return {
@@ -72,7 +76,54 @@ function check(data) {
       if (top > ih.counter) problems.push(`server ${gid}: match counter (${ih.counter}) is behind match #${top}`);
     }
   }
+  for (const [gid, g] of Object.entries(data.guilds)) if (isObj(g)) problems.push(...checkRecruitment(gid, g), ...checkCheckin(gid, g));
   return { fatal: null, problems };
+}
+
+/** Highest number in ids like "c12" / "t3" / "k7". */
+const topId = (obj, prefix) => Math.max(0, ...Object.keys(obj ?? {}).filter((k) => k.startsWith(prefix)).map((k) => Number(k.slice(prefix.length))).filter(Number.isFinite));
+const PUB_STATES = new Set(['preflight', 'preparing', 'ready', 'revealing', 'done', 'failed']);
+/** Team Recruitment: counters, ids, players on two teams, broken records. Only reports; repair() fixes counters only. */
+function checkRecruitment(gid, g) {
+  const out = [];
+  const r = g.recruitment;
+  if (r === undefined) return out;
+  if (!isObj(r)) return [`server ${gid}: recruitment section broken`];
+  if (r.campaigns !== undefined && !isObj(r.campaigns)) return [`server ${gid}: recruitment rounds are not an object`];
+  if (typeof r.counter === 'number' && topId(r.campaigns, 'c') > r.counter) out.push(`server ${gid}: recruitment round counter is behind (duplicate ids possible)`);
+  for (const [cid, c] of Object.entries(r.campaigns ?? {})) {
+    if (!isObj(c)) { out.push(`server ${gid}: recruitment round ${cid} is broken`); continue; }
+    if (c.id !== cid) out.push(`server ${gid}: recruitment round ${cid} has the id "${c.id}"`);
+    for (const k of ['apps', 'teams', 'sessions']) if (c[k] !== undefined && !isObj(c[k])) out.push(`server ${gid}: round ${cid}: ${k} is broken`);
+    if ((c.counters?.team ?? 0) < topId(c.teams, 't')) out.push(`server ${gid}: round ${cid}: team counter is behind (duplicate ids possible)`);
+    if ((c.counters?.session ?? 0) < topId(c.sessions, 's')) out.push(`server ${gid}: round ${cid}: session counter is behind (duplicate ids possible)`);
+    const seen = new Map();
+    for (const t of Object.values(c.teams ?? {})) {
+      if (!Array.isArray(t?.members)) { out.push(`server ${gid}: round ${cid}: team ${t?.id} has no member list`); continue; }
+      for (const m of t.members) {
+        if (seen.has(m?.uid)) out.push(`server ${gid}: round ${cid}: a player is on two teams (${seen.get(m.uid)} and ${t.name})`);
+        seen.set(m?.uid, t.name);
+      }
+    }
+    if (c.publication && !PUB_STATES.has(c.publication.status)) out.push(`server ${gid}: round ${cid}: unknown publication state "${c.publication.status}"`);
+  }
+  return out;
+}
+/** Team Check-In: counters, one open real check-in, broken records. */
+function checkCheckin(gid, g) {
+  const out = [];
+  const k = g.checkin;
+  if (k === undefined) return out;
+  if (!isObj(k) || (k.runs !== undefined && !isObj(k.runs))) return [`server ${gid}: check-in section broken`];
+  if (typeof k.counter === 'number' && topId(k.runs, 'k') > k.counter) out.push(`server ${gid}: check-in counter is behind (duplicate ids possible)`);
+  const open = Object.values(k.runs ?? {}).filter((x) => isObj(x) && !x.test && x.status === 'open');
+  if (open.length > 1) out.push(`server ${gid}: ${open.length} real check-ins are open at once`);
+  for (const [rid, x] of Object.entries(k.runs ?? {})) {
+    if (!isObj(x) || !isObj(x.teams ?? {})) { out.push(`server ${gid}: check-in ${rid} is broken`); continue; }
+    for (const t of Object.values(x.teams)) if (!isObj(t?.players)) out.push(`server ${gid}: check-in ${rid}: team ${t?.name ?? '?'} has no player list`);
+    if (typeof x.deadline !== 'number') out.push(`server ${gid}: check-in ${rid} has no deadline`);
+  }
+  return out;
 }
 
 /** Repair the small problems check() finds, without losing anything. */
@@ -97,6 +148,22 @@ function repair(data) {
       if (top > ih.counter) ih.counter = top; // never hand out a match number twice
     }
   }
+  // Recruitment + Check-In: only counters move forward (so no id is ever handed out twice). Records are never
+  // deleted or rewritten automatically: anything else check() finds is reported for a person to look at.
+  for (const g of Object.values(data.guilds)) {
+    const r = g?.recruitment;
+    if (isObj(r) && isObj(r.campaigns)) {
+      if (typeof r.counter === 'number') r.counter = Math.max(r.counter, topId(r.campaigns, 'c'));
+      for (const c of Object.values(r.campaigns)) {
+        if (!isObj(c)) continue;
+        c.counters = { session: 0, team: 0, ...(isObj(c.counters) ? c.counters : {}) };
+        c.counters.team = Math.max(c.counters.team, topId(c.teams, 't'));
+        c.counters.session = Math.max(c.counters.session, topId(c.sessions, 's'));
+      }
+    }
+    const k = g?.checkin;
+    if (isObj(k) && isObj(k.runs) && typeof k.counter === 'number') k.counter = Math.max(k.counter, topId(k.runs, 'k'));
+  }
 }
 
 // ── Migrations (schema versions) ────────────────────────────
@@ -114,7 +181,10 @@ function migrate(data) {
   const done = [];
   for (const step of MIGRATIONS) {
     if (step.to <= (data.meta?.schemaVersion ?? 1)) continue;
-    if (!done.length && Object.keys(data.guilds).length) snapshotSync(data, 'safety', `pre-migration-v${from}`); // nothing to back up on a fresh install
+    if (!done.length && Object.keys(data.guilds).length) {
+      const id = snapshotSync(data, 'safety', `pre-migration-v${from}`); // nothing to back up on a fresh install
+      if (!id) throw new Error('could not take the backup before upgrading the data, so the upgrade was not started');
+    }
     step.run(data);
     data.meta = { ...(data.meta ?? {}), schemaVersion: step.to };
     done.push(step.to);
@@ -171,6 +241,7 @@ function snapshotSync(data, kind, label) {
   try {
     const name = `db-${stamp()}${label ? `-${label.replace(/[^\w-]/g, '')}` : ''}.json.gz`;
     writeAtomicSync(path.join(BACKUP_DIR, kind, name), zlib.gzipSync(JSON.stringify(data)));
+    if (!verifyBackup(path.join(BACKUP_DIR, kind, name))) return null;
     prune(kind);
     info.lastBackupAt = Date.now();
     return `${kind}/${name}`;
@@ -179,8 +250,21 @@ function snapshotSync(data, kind, label) {
     return null;
   }
 }
+/** Read a backup back and check it. A backup that can't be read is worse than none: it is flagged right away. */
+function verifyBackup(file) {
+  const ok = Boolean(tryRead(file));
+  info.backupCheck = { at: Date.now(), ok, file: path.relative(BACKUP_DIR, file) };
+  if (!ok) console.error(`[store] ⚠️ the backup ${path.relative(BACKUP_DIR, file)} can't be read back (disk problem?)`);
+  return ok;
+}
+/** Check the newest backup of each kind (for the health screen). */
+function verifyBackups() {
+  const out = {};
+  for (const b of listBackups()) if (!out[b.kind]) out[b.kind] = { id: b.id, at: b.at, ok: Boolean(tryRead(b.file)) };
+  return out;
+}
 /** Staff "make a backup now": also returns its id. */
-function snapshot(label = 'manual') { flush(); return snapshotSync(db, 'safety', label); }
+function snapshot(label = 'manual') { if (readOnly()) return null; flush(); return snapshotSync(db, 'safety', label); }
 
 let lastHourly = 0;
 let lastDaily = null;
@@ -201,10 +285,12 @@ function rotatingBackups(text) {
     if (err) return console.error('[store] backup compression failed', err.message);
     for (const kind of jobs) {
       try {
-        writeAtomicSync(path.join(BACKUP_DIR, kind, `db-${stamp(now)}.json.gz`), gz);
+        const file = path.join(BACKUP_DIR, kind, `db-${stamp(now)}.json.gz`);
+        writeAtomicSync(file, gz);
+        verifyBackup(file);
         prune(kind);
         info.lastBackupAt = Date.now();
-      } catch (e) { console.error(`[store] ${kind} backup failed`, e.message); }
+      } catch (e) { console.error(`[store] ${kind} backup failed`, e.message); info.backupCheck = { at: Date.now(), ok: false, file: kind, error: e.message }; }
     }
   });
 }
@@ -214,9 +300,12 @@ function rotatingBackups(text) {
 function requestRestore(id) {
   const b = listBackups().find((x) => x.id === id);
   if (!b) return { error: 'That backup doesn\'t exist anymore.' };
-  if (!tryRead(b.file)) return { error: 'That backup is damaged or unreadable — pick another one.' };
+  const data = tryRead(b.file);
+  if (!data) return { error: 'That backup is damaged or unreadable — pick another one.' };
+  if ((data.meta?.schemaVersion ?? 1) > SCHEMA_VERSION) return { error: 'That backup is from a newer bot version. Update the bot first.' };
   fs.writeFileSync(RESTORE_MARKER, JSON.stringify({ id, at: Date.now() }));
-  return { ok: true, backup: b };
+  // a Discord nightly backup (1.8.0+) leaves recruitment applications and check-in notes out: say so
+  return { ok: true, backup: b, redacted: Boolean(data.meta?.redacted) };
 }
 function cancelRestore() { fs.rmSync(RESTORE_MARKER, { force: true }); }
 function pendingRestore() {
@@ -245,7 +334,10 @@ function restoreIfAsked() {
 function load() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   restoreIfAsked();
+  info.recovery = null;
   let data = null;
+  let brokenFile = null;
+  cleanTempFiles();
   if (fs.existsSync(FILE)) {
     try {
       data = readAny(FILE);
@@ -253,23 +345,46 @@ function load() {
       if (c.fatal) throw new Error(c.fatal);
       info.loadedFrom = 'db.json';
     } catch (err) {
-      const broken = `${FILE}.corrupt-${Date.now()}`;
-      fs.renameSync(FILE, broken);
-      console.error(`[store] db.json was unreadable — moved it to ${broken}.`, err);
+      brokenFile = `${FILE}.corrupt-${Date.now()}`;
+      fs.renameSync(FILE, brokenFile); // kept, never deleted: it may still be repaired by hand
+      console.error(`[store] db.json was unreadable — moved it to ${brokenFile}. (${err.message})`);
       data = null;
     }
   }
-  if (!data) data = fallback(fs.existsSync(FILE) || fs.existsSync(BAK) || listBackups().length);
-  if (!data) data = { guilds: {} };
+  const hadData = Boolean(brokenFile) || fs.existsSync(BAK) || listBackups().length > 0;
+  if (!data) data = fallback(hadData);
+  if (!data && hadData) {
+    // There WAS data, but nothing readable is left. Never start empty and overwrite it: recovery state.
+    enterRecovery(`db.json ${brokenFile ? `was unreadable (kept as ${path.basename(brokenFile)})` : 'is missing'} and no backup could be read`);
+    db = { guilds: {} };
+    return;
+  }
+  if (!data) data = { guilds: {} }; // a brand-new install
   const { problems } = check(data);
   if (problems.length) {
-    console.warn(`[store] integrity check found ${problems.length} small problem(s) — fixing them:\n  ${problems.slice(0, 10).join('\n  ')}`);
+    console.warn(`[store] integrity check found ${problems.length} problem(s) (counters are fixed, records are never deleted):\n  ${problems.slice(0, 10).join('\n  ')}`);
     repair(data);
   }
   info.problems = problems;
-  info.migrated = migrate(data);
+  const original = JSON.stringify(data);
+  try { info.migrated = migrate(data); } catch (err) {
+    console.error('[store] upgrading the data failed:', err.message);
+    enterRecovery(`the data upgrade to schema v${SCHEMA_VERSION} failed (${err.message}). db.json was not changed`);
+    db = JSON.parse(original);
+    return;
+  }
   db = data;
   if (info.migrated.length) flush();
+}
+function enterRecovery(reason) {
+  info.recovery = { reason, at: Date.now() };
+  console.error(`\n[store] ⛔ RECOVERY MODE: ${reason}.\n[store] The bot will NOT run with empty data. Nothing is written to disk until this is fixed.\n[store] Fix: put a good backup in data/db.json (from data/backups/, or a nightly backup file from Discord), then restart. See docs/BACKUPS.md → "Recovery mode".\n`);
+}
+/** Leftover half-written files from a crash mid-save (the real db.json is never touched by those). */
+function cleanTempFiles() {
+  try {
+    for (const n of fs.readdirSync(DATA_DIR)) if (/^db\.json\.tmp-/.test(n)) fs.rmSync(path.join(DATA_DIR, n), { force: true });
+  } catch { /* folder not there yet */ }
 }
 /** db.json is missing or broken: newest usable copy (quick backup, then the backup folders). */
 function fallback(hadData) {
@@ -283,7 +398,7 @@ function fallback(hadData) {
       return data;
     }
   }
-  if (hadData) console.error('[store] no usable backup either — starting fresh.');
+  if (hadData) console.error('[store] no usable backup either.');
   return null;
 }
 
@@ -296,7 +411,7 @@ let committed = 0;
 let writing = null;
 let again = false;
 function save() {
-  if (pending) return;
+  if (readOnly() || pending) return;
   pending = setTimeout(() => { pending = null; writeInBackground(); }, 400);
   pending.unref?.();
 }
@@ -323,11 +438,12 @@ function writeInBackground() {
     quickBackup();
     fs.renameSync(tmp, FILE); // sync on purpose: the "newer save?" check and the swap happen in one go
     committed = my;
-    info.lastSaveAt = Date.now(); info.lastSaveMs = Date.now() - t0; info.lastSaveError = null;
+    info.lastSaveAt = Date.now(); info.lastSaveMs = Date.now() - t0; info.lastSaveError = null; info.failingSince = null;
     rotatingBackups(text);
   })().catch((err) => {
     info.lastSaveError = { at: Date.now(), message: err.message };
-    console.error('[store] could not save', err);
+    info.failingSince ??= Date.now();
+    console.error('[store] could not save:', err.message);
     fs.promises.rm(tmp, { force: true }).catch(() => {});
     save(); // try again shortly
   }).finally(() => {
@@ -338,6 +454,7 @@ function writeInBackground() {
 /** Write to disk right now, synchronously (shutdown, backups, tests). */
 function flush() {
   if (pending) { clearTimeout(pending); pending = null; }
+  if (readOnly()) return;
   try {
     stampMeta();
     const text = JSON.stringify(db);
@@ -383,7 +500,7 @@ function status() {
 
 module.exports = {
   FILE, DATA_DIR, BACKUP_DIR, SCHEMA_VERSION,
-  load, save, flush, guild, guildIds,
-  check, status, listBackups, snapshot, requestRestore, cancelRestore, pendingRestore,
+  load, save, flush, guild, guildIds, readOnly,
+  check, repair, status, listBackups, snapshot, requestRestore, cancelRestore, pendingRestore, verifyBackups,
   _readAny: readAny, _migrations: MIGRATIONS,
 };

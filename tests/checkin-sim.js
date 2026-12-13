@@ -86,7 +86,8 @@ const guild = { id: 'G', name: 'NTNUI E-Sport',
   roles: { cache: { get: (id) => roles.get(id) }, fetch: async (id) => roles.get(id) ?? null },
   members: { fetch: async (u) => member(u) } };
 const users = {};
-const client = { user: { id: 'BOT' }, channels: { fetch: async (id) => { if (!chans[id]) throw new Error('Unknown Channel'); return chans[id]; } }, guilds: { fetch: async () => guild },
+// like production: the bot runs with the Server Members intent (1.8.0 only takes people off a team when it has it)
+const client = { user: { id: 'BOT' }, options: { intents: { has: (bit) => bit === require(path.join(ROOT, 'node_modules/discord.js')).GatewayIntentBits.GuildMembers } }, channels: { fetch: async (id) => { if (!chans[id]) throw new Error('Unknown Channel'); return chans[id]; } }, guilds: { fetch: async () => guild },
   users: { fetch: async (id) => (users[id] ??= { id, send: async (p) => { if (closedDms.has(id)) throw new Error('Cannot send messages to this user'); const b = render(p); limits('DM→' + id, b); (dms[id] ??= []).push(b); return { id: 'dm' + (++n) }; } }) } };
 
 const last = {};

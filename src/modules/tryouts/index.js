@@ -61,11 +61,12 @@ async function onModal(i) {
   return FILES[file].onModal(i, parts);
 }
 
-async function tick(client) {
+async function tick(client, ctx) {
+  const alive = () => !ctx || ctx.alive(); // stopped by the scheduler (took too long): don't start the next step
   try { Manage.tick(client); } catch (err) { report('tryouts deadlines', err); }
-  await Sessions.tick(client).catch((err) => report('tryouts reminders', err));
-  await Publish.tick(client).catch((err) => report('tryouts publishing', err));
-  await Privacy.tick(client).catch((err) => report('tryouts retention', err));
+  if (alive()) await Sessions.tick(client).catch((err) => report('tryouts reminders', err));
+  if (alive()) await Publish.tick(client).catch((err) => report('tryouts publishing', err));
+  if (alive()) await Privacy.tick(client).catch((err) => report('tryouts retention', err));
 }
 
 module.exports = {

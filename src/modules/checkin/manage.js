@@ -169,7 +169,8 @@ function runScreen(i, x, top) {
   const rows = [
     U.buttons([[`ci:ov:${x.id}`, 'Overview & Notes', '📊', B.Primary], [`ci:remind:${x.id}`, 'Remind Now', '🔔', B.Secondary, !open], [`ci:set:${x.id}`, 'Set Someone\'s Answer', '✏️', B.Secondary], [`ci:csv:${x.id}`, 'Export Spreadsheet', '📄', B.Secondary]]),
     U.buttons([[`ci:sync:${x.id}`, 'Update Team Members', '🔄', B.Secondary, !open || x.test], [`ci:dl:${x.id}`, open ? 'Change Deadline' : 'Reopen', open ? '⏰' : '▶️', B.Secondary], [`ci:post:${x.id}`, 'Post or Move Overview', '📌', B.Secondary],
-      open ? [`ci:close:${x.id}`, 'Close Now', '🔒', B.Danger] : [`ci:del:${x.id}`, 'Delete', '🗑️', B.Danger]]),
+      open ? [`ci:close:${x.id}`, 'Close Now', '🔒', B.Danger] : [`ci:del:${x.id}`, 'Delete', '🗑️', B.Danger],
+      ...(!open && Object.values(x.teams).some((t) => Object.values(t.players).some((p) => p.note)) ? [[`ci:notesdel:${x.id}`, 'Delete Notes', '🧹', B.Danger]] : [])]),
   ];
   if (x.test) rows.push(U.buttons([[`ci:tsim:${x.id}`, 'Simulate Answers', '🎲', B.Primary, !open], [`ci:trem:${x.id}`, 'Try a Reminder', '🔔', B.Secondary, !open], [`ci:tend:${x.id}`, 'Jump to Deadline', '⏩', B.Secondary, !open], [`ci:tclean:${x.id}`, 'Clean Up Test', '🧹', B.Danger]]));
   rows.push(U.buttons([['ci:home', 'Back', null, B.Secondary]]));
@@ -401,6 +402,18 @@ async function onButton(i, parts) {
     return U.say(i, '🗑️ Delete This Check-In?', `Deletes **${x.name}** and all its answers and notes for good. Export the spreadsheet first if you want to keep them. Messages already posted stay in their channels.`, 'warn',
       [U.buttons([[`ci:delyes:${x.id}`, 'Delete', '🗑️', B.Danger], [`ci:run:${x.id}`, 'Cancel', null, B.Secondary]])]);
   }
+  if (action === 'notesdel') {
+    return U.say(i, '🧹 Delete the Notes?', `Removes every player's note from **${x.name}** (answers stay, so the overview and counts still work). Notes in spreadsheets already downloaded aren't affected. This can't be undone.`, 'warn',
+      [U.buttons([[`ci:notesdelyes:${x.id}`, 'Delete Notes', '🧹', B.Danger], [`ci:run:${x.id}`, 'Cancel', null, B.Secondary]])]);
+  }
+  if (action === 'notesdelyes') {
+    if (x.status === 'open') return U.show(i, runScreen(i, x, 'Close it first: players can still write notes while it is open.'));
+    let n = 0;
+    for (const t of Object.values(x.teams)) for (const p of Object.values(t.players)) if (p.note) { p.note = null; n++; }
+    x.notesDeletedAt = Date.now();
+    store.flush();
+    return U.show(i, runScreen(i, x, `🧹 ${n} note${n === 1 ? '' : 's'} deleted.`));
+  }
   if (action === 'delyes') {
     if (x.status === 'open') return U.show(i, runScreen(i, x, 'Close it before deleting it.'));
     delete S.rec(gid).runs[x.id];
@@ -451,6 +464,7 @@ async function onModal(i, parts) { // ci:m:<form>:<id>
     if (x.status !== 'open' && !x.test && S.current(gid)) return U.show(i, runScreen(i, x, `⚠️ ${S.current(gid).name} is running. Close it before reopening this one.`));
     x.deadline = when;
     x.reminders = {};
+    for (const t of Object.values(x.teams)) { t.reminded = {}; for (const p of Object.values(t.players)) delete p.reminded; } // a new deadline gets its own reminders
     for (const [k, before] of Send.AUTO) if (Date.now() >= when - before) x.reminders[k] = 'skipped'; // never fire a reminder the moment the deadline moves
     await i.deferUpdate?.().catch(() => {});
     if (x.status !== 'open') await Send.reopen(i.client, gid, x);
