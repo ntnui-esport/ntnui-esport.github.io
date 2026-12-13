@@ -9,7 +9,8 @@
 //   manage.js    🏆 Tryouts Panel screens: rounds, dashboard, setup, applications, applicant profiles, observations
 //   sessions.js  tryout sessions, invitations, another-time requests, reminders, check-in, session channels
 //   lobby.js     manual trial lobby builder, game cards, team voice channels, rotation overview
-//   teams.js     team formation, joint announcement, team roles and channels
+//   teams.js     team formation, the announcement screen and text, role-assignment overview
+//   publish.js   publishing in stages: preflight, hidden preparation, checks, then the reveal (resumable)
 //   testmode.js  test rounds with fake applicants, and the clean-up
 //
 // Every button and form id starts with "to:". DM buttons start with "to:dm" (and carry the server id).
@@ -19,6 +20,7 @@ const Manage = require('./manage');
 const Sessions = require('./sessions');
 const Lobby = require('./lobby');
 const Teams = require('./teams');
+const Publish = require('./publish');
 const Test = require('./testmode');
 const U = require('./ui');
 const { report } = require('../../util/safe');
@@ -28,7 +30,7 @@ const ROUTES = {
   manage: ['rounds', 'hub', 'dash', 'dashpick', 'setup', 'setpick', 'setgame', 'setv', 'setclear', 'postpanel', 'new', 'newtest', 'cset', 'cedit', 'cfaq', 'ctracks', 'copen', 'cclose', 'carch', 'cpurge', 'cpurgeyes', 'ccopy', 'preview', 'apps', 'afilter', 'aclear', 'apage', 'asort', 'aopen', 'a', 'ahist', 'arev', 'adir', 'arec', 'anote', 'ainv'],
   sessions: ['sess', 'snew', 'rs', 'rspick', 'ainvgo', 'sopen', 's', 'sedit', 'smgr', 'smgrset', 'sinv', 'sinvpick', 'sinvsend', 'sinvs', 'sinvx', 'sremind', 'scancel', 'scancelyes', 'sstart', 'sopenvc', 'sci', 'sciset', 'scivc', 'send', 'sendyes'],
   lobby: ['rot', 'rotpick', 'rotpage', 'gnew', 'gopen', 'g', 'gmore', 'gslot', 'gfil', 'gpl', 'gclr', 'gclrt', 'gcopy', 'gtime', 'gprev', 'gnote', 'gcancel', 'gpub', 'gmove', 'gret', 'gdone'],
-  teams: ['tf', 'tun', 'tnew', 'topen', 'tann', 'tprev', 'ttext', 'tpubask', 'tpubyes', 'tretry', 't', 'tedit', 'tmem', 'tdel', 'tdelyes', 'tadd', 'trole', 'tcap', 'tsub', 'tagree', 'trem', 'tmove'],
+  teams: ['tf', 'tun', 'tnew', 'topen', 'tann', 'tprev', 'ttext', 'tpubask', 'tpubyes', 'tretry', 't', 'tedit', 'tmem', 'tdel', 'tdelyes', 'tadd', 'trole', 'tcap', 'tsub', 'tagree', 'trem', 'tmove', 'tra', 'traall', 'traone', 'traretry', 'tradis', 'tpubstop'],
   test: ['test', 'tadd10', 'tqs', 'tcin', 'tclean', 'tcleanyes'],
 };
 const MODAL_ROUTES = {
@@ -60,6 +62,7 @@ async function onModal(i) {
 async function tick(client) {
   try { Manage.tick(client); } catch (err) { report('tryouts deadlines', err); }
   await Sessions.tick(client).catch((err) => report('tryouts reminders', err));
+  await Publish.tick(client).catch((err) => report('tryouts publishing', err));
 }
 
 module.exports = {
