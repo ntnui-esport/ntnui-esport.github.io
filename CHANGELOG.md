@@ -3,6 +3,74 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.8.0 · Reliability & Consolidation (December 2026)
+
+No `npm install` and no `npm run deploy` needed (no new packages, no new slash commands). Includes 1.7.0 (Team Check-In).
+Nothing is reset or deleted when you update: seasons, stats, ratings, Studiepoeng, rounds and check-ins stay as they are.
+Full report, testing checklist and rollback: `docs/RELEASE-1.8.0.md`.
+
+### 🏆 Tryouts: publishing teams safely
+- Publishing now works in stages: **check everything → prepare hidden roles and channels → check again → reveal**.
+  Nobody gets a role, sees a team channel or a welcome message before the joint announcement.
+- Preflight catches missing permissions, a bot role that's too low, a missing announcement channel and players who
+  left the server, before anything is made.
+- Rosters are locked while publishing; a second Publish press is refused; admins can stop before the reveal.
+- Resumable: a crash or restart half-way finishes by itself (managers are told) and never posts the announcement,
+  welcomes or private messages twice.
+- **Role Assignments** screen: who didn't get their team role and why (left the server / missing permission / bot
+  role too low / temporary Discord problem), with Retry, Retry All and Dismiss. Incomplete teams are never shown as
+  complete. Rounds published before 1.8.0 show their old "couldn't give the role" list here too.
+
+### 🏆 Tryouts: big rounds and several managers
+- Every list of people that could pass Discord's 25-entry limit now has pages (Add players, Invite, Check In, the trial
+  game player list, Cancel invitation, Another-time requests, Move to team, Open a team, rounds). Picks on other pages
+  are kept. Tested with 150 applicants.
+- Fixed: "Who is here?" could un-check people when a session had more than 25 invitees.
+- Fixed: adding a player from an older screen silently moved them off another manager's team (now refused, with a
+  message; Move does it on purpose).
+- Fixed: two managers could publish the same player into two trial games at the same moment.
+- Fixed: two managers inviting the same person to the same session sent two DMs.
+
+### 🔒 Security and privacy
+- Every Tryouts, Check-In and panel action checks permissions when it's pressed (verified by tests with members,
+  other-game managers, managers pressing admin buttons and former staff).
+- Optional **managers' channel per game** (🧰 Tryouts Setup), so other games' managers don't see applicants.
+- **Delete Personal Data** now also removes unfinished applications, another-time notes, recommendations, the
+  managers' history lines and the bot's posts in the managers' channel; anonymous numbers are kept.
+- **Delete This Person's Data** for someone who asks to be forgotten (every round at once).
+- **Data retention** settings (off until an admin sets them).
+- The nightly Discord backup no longer contains applications or check-in notes.
+- Logs no longer show the content of failed Discord requests or anything that looks like a token or key.
+- Guide: `docs/PRIVACY.md`.
+
+### 💾 Data, background jobs and errors
+- If the data file is broken and no backup can be read, the bot starts in **recovery mode** instead of quietly starting
+  empty (see `docs/BACKUPS.md`). A failed data upgrade leaves `db.json` untouched.
+- Start-up checks now cover recruitment and check-in data: counters move forward so no id is reused; records are
+  never deleted automatically; problems are shown in Bot Health and sent to the board.
+- Backups are read back after writing; a bad backup shows red in Bot Health.
+- New scheduler: a stuck background job is stopped and restarted instead of blocking its feature until a restart;
+  failing jobs retry with growing pauses; the board gets an alert after 3 failures in a row (and when it works again).
+  Bot Health shows stuck jobs, failures and the next retry.
+- Errors shown to members include a short reference (#AB12C) that staff can find in the console.
+- Too many unexpected errors (5 in 10 minutes) now stop the bot cleanly so SparkedHost restarts it; network blips
+  from Discord don't count.
+
+### 📋 Team Check-In fixes
+- A restart while reminders were going out no longer sends them to everyone again.
+- Team members are synced automatically every 6 hours (people who got or lost the team role). Without the Server
+  Members intent nobody is taken off a team (only added), so offline players aren't wrongly marked as gone.
+- After the deadline, people who didn't answer show as **No response**, never as leaving.
+- The 📝 "wrote a note" mark no longer shows in the team chat (teammates could see who wrote to the board).
+- **Delete Notes** for closed check-ins (answers stay).
+- Changing the deadline resets the automatic reminders for the new deadline.
+
+### 🧪 Tests
+- New `tests/reliability-sim.js` (150 applicants, several managers, interrupted publishing, failed role assignments,
+  permission bypasses, personal data, check-in reminders) and `tests/unit/scheduler.test.js`; more store and safe
+  logging tests. One existing tryouts test was updated for the intended change (adding from an old screen no longer
+  moves a player); it now checks that the move is refused and that Move still works.
+
 ## 1.7.0 · Team Check-In (December 2026)
 
 No `npm install` and no `npm run deploy` needed (no new packages, no new slash commands).
