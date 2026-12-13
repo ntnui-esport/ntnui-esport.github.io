@@ -57,7 +57,7 @@ function roundsScreen(i, top) {
   if (!list.length) lines.push('There are no recruitment rounds yet. Start one with **New Recruitment Round**. Want to try everything first? **New Test Round** fills a private round with fake applicants.');
   for (const c of list.slice(0, 15)) lines.push(`${S.CAMPAIGN_STATUS[c.status].dot} **${GAMES[c.game].short} · ${c.name}**${c.test ? ' `TEST`' : ''} · ${S.CAMPAIGN_STATUS[c.status].label} · ${S.activeApps(c).length} applicants`);
   return U.screen(U.note('🏆 Recruitment Rounds', lines, 'info', 'One round = one game, one semester. Archived rounds keep their rosters and records.'), [
-    list.length ? U.menu('to:dashpick', 'Open a round', list.slice(0, 25).map(campaignOption)) : null,
+    list.length ? U.pagedMenu(i, 'to:dashpick', 'Open a round', list.map(campaignOption)) : null,
     U.buttons([['to:new', 'New Recruitment Round', '➕', ButtonStyle.Success], ['to:newtest', 'New Test Round', '🧪', ButtonStyle.Secondary], ['to:setup', 'Setup', '🧰', ButtonStyle.Secondary]]),
   ]);
 }
@@ -88,7 +88,7 @@ function dashboard(i, c, top) {
   return U.screen(e, [
     U.buttons([[`to:apps:${c.id}`, 'Applications', '🗂️', ButtonStyle.Primary], [`to:sess:${c.id}`, 'Sessions', '📅', ButtonStyle.Primary], [`to:rs:${c.id}`, `Another Time${n.reschedule ? ` (${n.reschedule})` : ''}`, '🔁', n.reschedule ? ButtonStyle.Primary : ButtonStyle.Secondary], [`to:rot:${c.id}`, 'Player Overview', '🔄', ButtonStyle.Secondary], [`to:tf:${c.id}`, 'Team Formation', '🧩', ButtonStyle.Success]]),
     U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Secondary], [`to:cset:${c.id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary]]),
-    others.length ? U.menu('to:dashpick', 'Switch to another round', others.slice(0, 25).map(campaignOption)) : null,
+    others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
   ]);
 }
 
@@ -362,7 +362,7 @@ async function onButton(i, parts) {
     const pick = list.length === 1 ? list[0] : null;
     return U.show(i, pick ? dashboard(i, pick) : roundsScreen(i));
   }
-  if (action === 'dashpick') { const r = guard(i, i.values?.[0]); return r.error ? U.say(i, '⚠️ Hold up', r.error, 'bad') : U.show(i, dashboard(i, r.c)); }
+  if (action === 'dashpick') { if (U.turnPage(i)) return U.show(i, roundsScreen(i)); const r = guard(i, U.picked(i)[0]); return r.error ? U.say(i, '⚠️ Hold up', r.error, 'bad') : U.show(i, dashboard(i, r.c)); }
   if (action === 'setup') { if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad'); return U.show(i, setupScreen(i)); }
   if (action === 'setpick' || action === 'setgame') {
     if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad');

@@ -131,7 +131,7 @@ function builderScreen(i, c, s, g, top) {
     const u = g.teams[side]?.[sl.id];
     return { label: `${sideName(c, side)} · ${sl.label}`, value: `${side}:${sl.id}`, emoji: SIDE_EMOJI[side], description: u ? `${c.apps[u]?.name ?? u}` : 'empty', default: st.slot === `${side}:${sl.id}` };
   }));
-  const cands = candidates(c, s, g, st.filter, st.slot).slice(0, 25);
+  const cands = candidates(c, s, g, st.filter, st.slot);
   const playerOpts = cands.map(({ a, played, planned, busy, here }) => ({
     label: `${a.name}${here ? ' (in this game)' : ''}`, value: a.uid,
     emoji: busy ? '🎮' : s.checkedIn[a.uid] ? '🟢' : '⚪',
@@ -141,7 +141,7 @@ function builderScreen(i, c, s, g, top) {
   const pub = g.status === 'published';
   return U.screen(e, [
     locked ? null : U.menu(`to:gslot:${c.id}:${s.id}:${g.no}`, 'Select a slot', slotOpts),
-    locked ? null : (playerOpts.length ? U.menu(`to:gpl:${c.id}:${s.id}:${g.no}`, sel ? `Put a player in ${sel}` : 'Pick a slot first, then a player', playerOpts, { disabled: !st.slot }) : U.menu(`to:gpl:${c.id}:${s.id}:${g.no}`, 'Nobody matches this filter', [{ label: 'Nobody matches this filter', value: 'none' }], { disabled: true })),
+    locked ? null : (playerOpts.length ? U.pagedMenu(i, `to:gpl:${c.id}:${s.id}:${g.no}`, sel ? `Put a player in ${sel}` : 'Pick a slot first, then a player', playerOpts, { disabled: !st.slot }) : U.menu(`to:gpl:${c.id}:${s.id}:${g.no}`, 'Nobody matches this filter', [{ label: 'Nobody matches this filter', value: 'none' }], { disabled: true })),
     locked ? null : U.menu(`to:gfil:${c.id}:${s.id}:${g.no}`, 'Which players to list', FILTERS.map(([v, l]) => ({ label: `Show: ${l}`, value: v, default: st.filter === v }))),
     locked ? null : U.buttons([[`to:gclr:${c.id}:${s.id}:${g.no}`, 'Clear Slot', null, ButtonStyle.Secondary, !st.slot], [`to:gclrt:${c.id}:${s.id}:${g.no}:0`, `Clear ${sideName(c, 0)}`, null, ButtonStyle.Secondary], [`to:gclrt:${c.id}:${s.id}:${g.no}:1`, `Clear ${sideName(c, 1)}`, null, ButtonStyle.Secondary], [`to:gcopy:${c.id}:${s.id}:${g.no}`, 'Copy Previous', '📄', ButtonStyle.Secondary], [`to:gtime:${c.id}:${s.id}:${g.no}`, 'Set Time', '🕓', ButtonStyle.Secondary]]),
     U.buttons(locked
@@ -317,7 +317,8 @@ async function onButton(i, parts) {
     if (action === 'gfil') { st.filter = i.values?.[0] ?? 'in'; return U.show(i, builderScreen(i, c, s, g)); }
     if (!editable && !['gnote', 'gprev'].includes(action)) return U.show(i, builderScreen(i, c, s, g, '⚠️ This game is finished and can\'t be changed.'));
     if (action === 'gpl') {
-      const u = i.values?.[0];
+      if (U.turnPage(i)) return U.show(i, builderScreen(i, c, s, g));
+      const u = U.picked(i)[0];
       if (!st.slot || !u || !c.apps[u]) return U.show(i, builderScreen(i, c, s, g, '⚠️ Pick a slot first.'));
       const [side, slot] = [Number(st.slot[0]), st.slot.slice(2)];
       const prev = g.teams[side][slot] ?? null;
@@ -367,10 +368,18 @@ async function onButton(i, parts) {
       if (ch.error) return U.show(i, builderScreen(i, c, s, g, `⚠️ ${ch.error}`));
       const v = await ensureVoice(i.client, gid, c, s, g);
       if (v.error) return U.show(i, builderScreen(i, c, s, g, `⚠️ ${v.error}`));
+      const clash = warnings(c, s, g).filter((x) => x.level === 'block'); // checked again: another manager may have published a game with the same player meanwhile
+      if (clash.length) return U.show(i, builderScreen(i, c, s, g, `⛔ Not published: ${clash.map((x) => x.text).join(' · ')}`));
+      if (g.publishing && Date.now() - g.publishing < 60_000) return U.show(i, builderScreen(i, c, s, g, '⏳ Another manager is publishing this game right now.'));
+      // reserve the players straight away (no waiting in between), so another game can't take them while this one posts
+      const first = g.status !== 'published';
+      g.status = 'published';
+      g.publishedAt ??= Date.now();
+      g.publishing = Date.now();
+      store.save();
       const people = playersOf(g).filter((u) => !S.isFake(u));
       await Sessions().grantSessionAccess(i.client, gid, c, s, people).catch(() => {});
       const card = gameCard(gid, c, s, g);
-      const first = g.status !== 'published';
       const newcomers = first ? people : people.filter((u) => !(g.pinged ?? []).includes(u));
       let posted = null;
       if (!first && g.messageId) posted = await ch.text.messages.edit(g.messageId, { embeds: [card], allowedMentions: { parse: [] } }).catch(() => null);
@@ -379,8 +388,7 @@ async function onButton(i, parts) {
         if (posted?.id) g.messageId = posted.id;
       } else if (newcomers.length) await ch.text.send({ content: `${newcomers.map((u) => `<@${u}>`).join(' ')} you're in Game ${pad(g.no)}: check the card above.`, allowedMentions: { users: newcomers } }).catch(() => {});
       g.pinged = [...new Set([...(g.pinged ?? []), ...people])];
-      g.status = 'published';
-      g.publishedAt ??= Date.now();
+      delete g.publishing;
       S.history(c, i.user.id, `${first ? 'published' : 'updated'} Session #${s.no} Game ${pad(g.no)}`);
       store.save();
       return U.show(i, builderScreen(i, c, s, g, posted ? `📣 ${first ? 'Published' : 'Updated'}: the card is in <#${s.channels.textId}> and the team voice channels are ready. Only the players in this game were pinged.` : '⚠️ The voice channels are ready, but I couldn\'t post the card in the session chat.'));
