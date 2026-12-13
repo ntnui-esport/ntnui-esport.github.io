@@ -124,7 +124,7 @@ async function fetchRole(guild, id) {
   if (!id) return null;
   return guild.roles.cache?.get?.(id) ?? await guild.roles.fetch?.(id).catch(() => null) ?? null;
 }
-const announceChannelId = (gid, c, i) => (c.test ? (S.settings(gid).staffChannelId ?? store.guild(gid).panels?.tryouts?.channelId ?? i?.channelId) : S.settings(gid).announceChannelId);
+const announceChannelId = (gid, c, i) => (c.test ? (S.managersChannel(gid, c) ?? store.guild(gid).panels?.tryouts?.channelId ?? i?.channelId) : S.settings(gid).announceChannelId);
 
 // ── 1. Preflight ─────────────────────────────────────────────
 /** Everything that would stop publishing, checked before anything is made. Returns { errors[], warnings[], guild, me, ch } */

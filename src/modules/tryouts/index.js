@@ -12,6 +12,7 @@
 //   teams.js     team formation, the announcement screen and text, role-assignment overview
 //   publish.js   publishing in stages: preflight, hidden preparation, checks, then the reveal (resumable)
 //   testmode.js  test rounds with fake applicants, and the clean-up
+//   privacy.js   personal data: Delete Personal Data, forget one applicant, retention rules, redacted Discord backups
 //
 // Every button and form id starts with "to:". DM buttons start with "to:dm" (and carry the server id).
 
@@ -21,13 +22,14 @@ const Sessions = require('./sessions');
 const Lobby = require('./lobby');
 const Teams = require('./teams');
 const Publish = require('./publish');
+const Privacy = require('./privacy');
 const Test = require('./testmode');
 const U = require('./ui');
 const { report } = require('../../util/safe');
 
 const ROUTES = {
   apply: ['pick', 'apply', 'app', 'edit', 'step', 'discard', 'submit', 'mine', 'avail', 'faq', 'contact', 'withdraw', 'withdrawyes', 'conf', 'resched', 'reply'],
-  manage: ['rounds', 'hub', 'dash', 'dashpick', 'setup', 'setpick', 'setgame', 'setv', 'setclear', 'postpanel', 'new', 'newtest', 'cset', 'cedit', 'cfaq', 'ctracks', 'copen', 'cclose', 'carch', 'cpurge', 'cpurgeyes', 'ccopy', 'preview', 'apps', 'afilter', 'aclear', 'apage', 'asort', 'aopen', 'a', 'ahist', 'arev', 'adir', 'arec', 'anote', 'ainv'],
+  manage: ['rounds', 'hub', 'dash', 'dashpick', 'setup', 'setpick', 'setgame', 'setv', 'setclear', 'postpanel', 'new', 'newtest', 'cset', 'cedit', 'cfaq', 'ctracks', 'copen', 'cclose', 'carch', 'cpurge', 'cpurgeyes', 'ccopy', 'preview', 'apps', 'afilter', 'aclear', 'apage', 'asort', 'aopen', 'a', 'ahist', 'aforget', 'aforgetyes', 'arev', 'adir', 'arec', 'anote', 'ainv'],
   sessions: ['sess', 'snew', 'rs', 'rspick', 'ainvgo', 'sopen', 's', 'sedit', 'smgr', 'smgrset', 'sinv', 'sinvpick', 'sinvsend', 'sinvs', 'sinvx', 'sremind', 'scancel', 'scancelyes', 'sstart', 'sopenvc', 'sci', 'sciset', 'scivc', 'send', 'sendyes'],
   lobby: ['rot', 'rotpick', 'rotpage', 'gnew', 'gopen', 'g', 'gmore', 'gslot', 'gfil', 'gpl', 'gclr', 'gclrt', 'gcopy', 'gtime', 'gprev', 'gnote', 'gcancel', 'gpub', 'gmove', 'gret', 'gdone'],
   teams: ['tf', 'tun', 'tnew', 'topen', 'tann', 'tprev', 'ttext', 'tpubask', 'tpubyes', 'tretry', 't', 'tedit', 'tmem', 'tdel', 'tdelyes', 'tadd', 'trole', 'tcap', 'tsub', 'tagree', 'trem', 'tmove', 'tra', 'traall', 'traone', 'traretry', 'tradis', 'tpubstop'],
@@ -35,7 +37,7 @@ const ROUTES = {
 };
 const MODAL_ROUTES = {
   apply: ['step', 'avail', 'contact', 'reply', 'rs'],
-  manage: ['new', 'newtest', 'setrem', 'setname', 'cedit', 'cfaq', 'note'],
+  manage: ['new', 'newtest', 'setrem', 'setname', 'setret', 'cedit', 'cfaq', 'note'],
   sessions: ['snew', 'sedit'],
   lobby: ['gtime'],
   teams: ['tnew', 'tedit', 'ttext'],
@@ -63,6 +65,7 @@ async function tick(client) {
   try { Manage.tick(client); } catch (err) { report('tryouts deadlines', err); }
   await Sessions.tick(client).catch((err) => report('tryouts reminders', err));
   await Publish.tick(client).catch((err) => report('tryouts publishing', err));
+  await Privacy.tick(client).catch((err) => report('tryouts retention', err));
 }
 
 module.exports = {

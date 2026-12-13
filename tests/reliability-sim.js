@@ -330,6 +330,97 @@ function addApplicants(c, from, to, track = 'competitive') {
     report.push('rounds published before 1.8.0: old "missing" list becomes the role overview ✓ · nothing re-posted or re-sent ✓');
   });
 
+  await step('permission bypass attempts (old buttons, other games, members)', async () => {
+    const c2 = camp(c.id);
+    const uid = P(30);
+    const a = c2.apps[uid];
+    const bad = [];
+    // a plain member pressing manager buttons with ids copied from an old message
+    for (const id of [`to:a:${c.id}:${uid}`, `to:arec:${c.id}:${uid}`, `to:tadd:${c.id}:t1`, `to:sinvsend:${c.id}:s1`, `to:gpub:${c.id}:s1:2`, `to:tpubyes:${c.id}`, `to:cpurgeyes:${c.id}`, `to:aforgetyes:${c.id}:${uid}`, `to:traall:${c.id}`, `to:setv:announceChannelId`]) {
+      const t = await press(MEMBER, id, { values: ['ANNOUNCE'] });
+      if (!/Hold up|Only/.test(t)) bad.push(`member: ${id}`);
+    }
+    // a Valorant-only manager on the League round
+    for (const id of [`to:a:${c.id}:${uid}`, `to:apps:${c.id}`, `to:tf:${c.id}`, `to:sinvs:${c.id}:s1`, `to:g:${c.id}:s1:1`, `to:ahist:${c.id}:${uid}`]) {
+      const t = await press(VALM, id);
+      if (!/Only Tryout Managers for League/.test(t) || t.includes(a.account?.riotId ?? 'xx') || t.includes('secret experience')) bad.push(`val manager: ${id}`);
+    }
+    // a League manager (not admin) can't publish, purge, forget or change setup
+    for (const id of [`to:tpubyes:${c.id}`, `to:aforgetyes:${c.id}:${uid}`, `to:setv:announceChannelId`, `to:traretry:${c.id}:t1:${uid}`]) {
+      const before = JSON.stringify(St.settings('G')) + (c2.apps[uid] ? 1 : 0);
+      const t = await press(MGR, id, { values: ['STAFF'] });
+      if (!/Only Recruitment Admins|Only/.test(t) || before !== JSON.stringify(St.settings('G')) + (c2.apps[uid] ? 1 : 0)) bad.push(`manager: ${id}`);
+    }
+    // an applicant can only see their own application
+    await press(P(31), `to:mine:${c.id}`);
+    check(!txt(P(31)).includes('Player 30') && !txt(P(31)).includes('secret experience 30'), 'an applicant saw someone else\'s application');
+    check(!bad.length, `permission bypasses: ${bad.join(', ')}`);
+    // test mode tools on a real round
+    const t = await press(MGR, `to:tadd10:${c.id}`);
+    check(/only work on test rounds/.test(t) && !Object.keys(c2.apps).some(St.isFake), 'test tools touched a real round');
+    // former staff: the role is gone → access is gone on the very next click
+    memberRoles.EXMGR = ['MGRROLE'];
+    check(/Tryouts|Round|Dashboard|Spring/.test(await press('EXMGR', `to:dash:${c.id}`)), 'manager could not open the round');
+    memberRoles.EXMGR = [];
+    check(/Hold up|Only/.test(await press('EXMGR', `to:a:${c.id}:${uid}`)), 'former manager kept access');
+    report.push('permissions: members, other-game managers and managers pressing old admin buttons are refused server-side ✓ · applicants only see their own ✓ · test tools refuse real rounds ✓ · former staff lose access on the next click ✓');
+  });
+
+  await step('per-game managers\' channel', async () => {
+    const v = St.newCampaign('G', { name: 'Valorant Spring', game: 'val' });
+    await press(BOARD, 'to:setgame:gamechannel', { values: ['lol'] });
+    await press(BOARD, 'to:setv:gamechannel:lol', { values: ['STAFF_LOL'] });
+    check(St.managersChannel('G', camp(c.id)) === 'STAFF_LOL' && St.managersChannel('G', v) === 'STAFF', 'per-game channel not used');
+    await press(MGR, 'to:setv:gamechannel:lol', { values: ['STAFF'] });
+    check(St.managersChannel('G', camp(c.id)) === 'STAFF_LOL', 'a non-admin changed the setup');
+    const before = chans.STAFF.sent.length;
+    await Apply.logToManagers(client, 'G', camp(c.id), U.note('📝 New Application', 'x'), [], { uid: P(50) });
+    check(chans.STAFF.sent.length === before && chans.STAFF_LOL.sent.length === 1, 'League application posted in the shared channel');
+    report.push('managers\' channel per game: League posts stay out of the shared channel ✓ · only admins set it ✓');
+  });
+
+  await step('personal data: forget one applicant, purge a round, retention, nightly backup', async () => {
+    const Privacy = require(S + 'modules/tryouts/privacy');
+    const c2 = camp(c.id);
+    // one person asks to be forgotten (not on a team): gone everywhere, including drafts and staff posts
+    const u = P(50);
+    c2.apps[u].notes = [{ at: Date.now(), by: MGR, text: 'private observation about 50' }];
+    c2.sessions.s1.invites[u] = { status: 'reschedule', note: 'exam that day', canAttend: ['s2'] };
+    St.history(c2, MGR, `reviewed ${c2.apps[u].name}`);
+    await press(MGR, `to:aforgetyes:${c.id}:${u}`);
+    check(c2.apps[u], 'a manager could delete someone\'s data');
+    await press(BOARD, `to:aforget:${c.id}:${u}`); check(/every\*\* recruitment round/.test(txt(BOARD)), 'no confirmation before deleting');
+    await press(BOARD, `to:aforgetyes:${c.id}:${u}`);
+    const all = JSON.stringify(store.guild('G').recruitment);
+    check(!c2.apps[u] && !all.includes('private observation about 50') && !all.includes('exam that day') && !all.includes('Player 50') && !all.includes(u), 'forgotten applicant still in the data: ' + ['private observation about 50', 'exam that day', 'Player 50', u].filter((x) => all.includes(x)).join(',') + ' ' + all.slice(Math.max(0, all.indexOf(u) - 150), all.indexOf(u) + 50));
+    check(!chans.STAFF_LOL.sent.length, 'their post in the managers\' channel was not deleted');
+    // a placed player asks: the roster keeps id + name only
+    const placed = P(6);
+    await press(BOARD, `to:aforgetyes:${c.id}:${placed}`);
+    check(c2.apps[placed]?.purged && St.teamOf(c2, placed) && !c2.apps[placed].account?.riotId && !c2.apps[placed].experience, 'placed player not reduced to id + name');
+    // purge a whole archived round: drafts, notes, history, invites notes, but rosters + numbers kept
+    c2.drafts[P(140)] = { account: { riotId: 'Draft#EUW' }, startedAt: Date.now() };
+    c2.status = 'archived'; c2.archivedAt = Date.now();
+    await press(BOARD, `to:cpurgeyes:${c.id}`);
+    const after = JSON.stringify(c2);
+    check(!after.includes('secret experience') && !after.includes('private extra') && !after.includes('Draft#EUW') && !after.includes('op.gg') && c2.log.length === 1, 'purge left personal data behind');
+    check(c2.stats?.applications >= 148 && Object.values(c2.teams).every((t) => t.members.length) && c2.purged, 'purge lost rosters or the anonymous numbers');
+    // retention: off by default (nothing deleted on its own), on → deletes old drafts of closed rounds
+    const r2 = St.newCampaign('G', { name: 'Old round', game: 'cs2' });
+    r2.status = 'closed';
+    r2.drafts = { [P(160)]: { account: {}, startedAt: Date.now() - 40 * 86_400_000 } };
+    await Privacy.tick(client);
+    check(r2.drafts[P(160)], 'retention deleted something while it was off');
+    St.settings('G').retention = { draftDays: 30, purgeDays: null };
+    await Privacy.tick(client);
+    check(!r2.drafts[P(160)], 'retention did not delete an old unfinished application');
+    // the nightly Discord backup leaves applications and check-in notes out
+    const red = Privacy.redactForSharing({ guilds: { G: { recruitment: { campaigns: { x: { apps: { 1: { uid: '1', name: 'A', track: 'both', account: { riotId: 'Secret#1' }, notes: [{ text: 'obs' }] } }, drafts: { 2: {} }, sessions: {} } } }, checkin: { runs: { k1: { teams: { a: { players: { 1: { name: 'A', answer: 'leave', note: 'personal reason' } } } } } } }, inhouse: { matches: { 1: { id: 1 } } } } } });
+    const rj = JSON.stringify(red);
+    check(!rj.includes('Secret#1') && !rj.includes('obs') && !rj.includes('personal reason') && rj.includes('"leave"') && red.guilds.G.inhouse.matches[1], 'nightly backup copy not redacted correctly');
+    report.push('personal data: forget one applicant (everywhere, staff posts too) ✓ · placed players keep id + name only ✓ · purge removes drafts, notes, history, invite notes, keeps rosters + numbers ✓ · retention off by default, works when on ✓ · Discord backup copy redacted ✓');
+  });
+
   out('\n' + report.map((r) => '✓ ' + r).join('\n'));
   out(errors.length ? `\nERRORS (${errors.length}):\n  ${errors.join('\n  ')}` : '\nERRORS: none');
   fs.rmSync(TMP, { recursive: true, force: true });

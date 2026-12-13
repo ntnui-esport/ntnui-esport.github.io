@@ -59,6 +59,8 @@ function rec(gid) {
   return r;
 }
 const settings = (gid) => rec(gid).settings;
+/** Where managers of this round's game get applications and messages: that game's own channel, or the shared one. */
+const managersChannel = (gid, c) => settings(gid).gameStaffChannels?.[c?.game] || settings(gid).staffChannelId || null;
 const campaign = (gid, cid) => rec(gid).campaigns[cid] ?? null;
 function newCampaign(gid, fields) {
   const r = rec(gid);
@@ -210,7 +212,7 @@ function history(c, by, text) {
 
 module.exports = {
   TRACKS, COMMITMENT, DAYS, REC, CAMPAIGN_STATUS, SOURCE,
-  rec, settings, campaign, newCampaign, campaigns, publicCampaigns, acceptsApplications,
+  rec, settings, managersChannel, campaign, newCampaign, campaigns, publicCampaigns, acceptsApplications,
   FAKE_PREFIX, fakeId, isFake,
   hasRole, isAdmin, isManager, managedGames, canManageCampaign,
   activeApps, wantsCompetitive, wantsCommunity, invitesOf, currentInvite, trialsOf, teamOf, stage, counts,

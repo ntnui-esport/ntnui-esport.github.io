@@ -379,7 +379,7 @@ async function onButton(i, parts) {
     try {
       const { app, edited } = submit(gid, c, i.user, i.member);
       verifyRank(gid, c, app).catch(() => {});
-      if (!edited && !c.test) logToManagers(i.client, gid, c, U.card({ title: `📝 New Application · ${GAMES[c.game].name}`, lines: [`<@${app.uid}> · ${S.TRACKS[app.track].label} · ${roleLabel(c.game, app.primary)} / ${roleLabel(c.game, app.secondary)}`, `Current ${S.shortRank(app.current)} · season peak ${S.shortRank(app.peak)}`], note: 'Review it in the Tryouts Panel → Applications' })).catch(() => {});
+      if (!edited && !c.test) logToManagers(i.client, gid, c, U.card({ title: `📝 New Application · ${GAMES[c.game].name}`, lines: [`<@${app.uid}> · ${S.TRACKS[app.track].label} · ${roleLabel(c.game, app.primary)} / ${roleLabel(c.game, app.secondary)}`, `Current ${S.shortRank(app.current)} · season peak ${S.shortRank(app.peak)}`], note: 'Review it in the Tryouts Panel → Applications' }), [], { uid: app.uid }).catch(() => {});
       refreshPanel(i.client, gid);
       require('./manage').refreshStaffPanel(i.client, gid);
       return U.show(i, mineScreen(gid, c, i.user.id, edited ? '✅ Your changes are saved.' : '✅ **Application submitted!** Tryout Managers will review it. Your invitations and updates show up here.'));
@@ -407,7 +407,7 @@ async function onButton(i, parts) {
     if (r.error) return U.sayNew(i, '⚠️ Hold up', r.error, 'bad');
     if (r.none) return U.sayNew(i, '✉️ Contact Tryout Managers', 'No recruitment is running right now. For other questions, open a ticket.', 'quiet');
     if (r.pick) return pickScreen(i, r.pick, 'contact', '✉️ Contact Tryout Managers');
-    if (!S.settings(gid).staffChannelId) return U.sayNew(i, '✉️ Contact Tryout Managers', 'Please open a ticket and the Tryout Managers will get back to you.', 'quiet');
+    if (!S.managersChannel(gid, r.c)) return U.sayNew(i, '✉️ Contact Tryout Managers', 'Please open a ticket and the Tryout Managers will get back to you.', 'quiet');
     return i.showModal(U.modal(`to:m:contact:${r.c.id}`, 'Message the Tryout Managers', [U.textField('msg', 'Your message', { long: true, max: 1000, placeholder: 'Ask anything about the tryouts or your application' })]));
   }
   if (action === 'withdraw') {
@@ -424,7 +424,7 @@ async function onButton(i, parts) {
     store.save();
     refreshPanel(i.client, gid);
     require('./manage').refreshStaffPanel(i.client, gid);
-    if (!c.test) logToManagers(i.client, gid, c, U.card({ title: '↩️ Application Withdrawn', kind: 'quiet', lines: [`<@${a.uid}> withdrew from **${c.name}**.`] })).catch(() => {});
+    if (!c.test) logToManagers(i.client, gid, c, U.card({ title: '↩️ Application Withdrawn', kind: 'quiet', lines: [`<@${a.uid}> withdrew from **${c.name}**.`] }), [], { uid: a.uid }).catch(() => {});
     return U.show(i, mineScreen(gid, c, i.user.id, 'Your application is withdrawn.'));
   }
   if (action === 'conf' || action === 'resched') return Sessions().applicantAnswer(i, action, gid, a1, a2);
@@ -478,7 +478,7 @@ async function onModal(i, parts) {
     const msg = U.text(i, 'msg');
     if (!c || !msg) return U.sayNew(i, '⚠️ Hold up', 'Nothing to send.', 'bad');
     const sent = await logToManagers(i.client, gid, c, U.card({ title: `✉️ Message From an Applicant${c.test ? ' (TEST)' : ''}`, lines: [`From <@${i.user.id}> about **${c.name}**:`, '', U.fit(msg, 1500)] }),
-      [U.buttons([[`to:reply:${c.id}:${i.user.id}`, 'Reply', '↩️', ButtonStyle.Primary]])]).catch(() => null);
+      [U.buttons([[`to:reply:${c.id}:${i.user.id}`, 'Reply', '↩️', ButtonStyle.Primary]])], { uid: i.user.id }).catch(() => null);
     const a = c.apps[i.user.id];
     if (a && sent) { S.addUpdate(a, 'You sent a message to the Tryout Managers.'); store.save(); }
     return U.sayNew(i, '✉️ Message Sent', sent ? 'The Tryout Managers got your message. Their reply comes as a DM and in **My Application**.' : 'I couldn\'t deliver it. Please open a ticket instead.', sent ? 'good' : 'bad');
@@ -497,11 +497,13 @@ async function onModal(i, parts) {
 }
 
 /** Post to the managers' channel (Tryouts Setup → channel). Returns the message or null. */
-async function logToManagers(client, gid, c, embed, components = []) {
-  const id = S.settings(gid).staffChannelId;
+async function logToManagers(client, gid, c, embed, components = [], { uid = null } = {}) {
+  const id = S.managersChannel(gid, c); // that game's own channel when one is set, so other games' managers don't see it
   if (!id || !client) return null;
   const ch = await client.channels.fetch(id).catch(() => null);
-  return ch?.send ? ch.send({ embeds: [embed], components, allowedMentions: { parse: [] } }).catch(() => null) : null;
+  const msg = ch?.send ? await ch.send({ embeds: [embed], components, allowedMentions: { parse: [] } }).catch(() => null) : null;
+  if (msg && uid) { require('./privacy').trackStaffMessage(c, { id: msg.id, channelId: msg.channelId ?? ch.id }, uid); store.save(); } // deleted with the personal data later
+  return msg;
 }
 
 /** DM someone. → 'sent' · 'failed' · 'test' (test applicants never get DMs). */

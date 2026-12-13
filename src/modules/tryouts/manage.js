@@ -16,6 +16,7 @@ const S = require('./state');
 const U = require('./ui');
 
 const Apply = () => require('./apply');
+const Privacy = () => require('./privacy');
 const Sessions = () => require('./sessions');
 const Test = () => require('./testmode');
 
@@ -146,19 +147,23 @@ const SETUP = [
   { id: 'managerRoleId', type: 'role', label: 'Tryout Manager role (all games)', why: 'Manages every game\'s recruitment' },
   { id: 'gamerole', type: 'gamerole', label: 'Tryout Manager role for one game', why: 'e.g. a CS2 manager only sees CS2 applications' },
   { id: 'staffChannelId', type: 'channel', label: 'Managers\' channel', why: 'New applications, messages from applicants, problems' },
+  { id: 'gamechannel', type: 'gamechannel', label: 'Managers\' channel for one game', why: 'Optional: keeps one game\'s applicants out of the shared channel' },
   { id: 'announceChannelId', type: 'channel', label: 'Team announcement channel', why: 'Where the joint team announcement is posted' },
   { id: 'categoryId', type: 'category', label: 'Category for tryout sessions', why: 'Session chat, waiting room and team voice channels go here' },
   { id: 'teamCategoryId', type: 'category', label: 'Category for permanent teams', why: 'Each team\'s private text and voice channel go here' },
   { id: 'reminders', type: 'text', label: 'Session reminders', why: 'When confirmed players get a reminder DM' },
   { id: 'teamNaming', type: 'text', label: 'Team channel naming', why: 'e.g. {game}-{team} → lol-ntnui-blue' },
+  { id: 'retention', type: 'text', label: 'Data retention', why: 'When unfinished applications and archived rounds\' personal data are deleted' },
   { id: 'panel', type: 'panel', label: 'Post or move the public recruitment panel', why: 'The panel members apply from (one per server)' },
 ];
 function setupScreen(i, top) {
   const s = S.settings(i.guildId);
   const show = (x) => {
     if (x.id === 'gamerole') return Object.entries(s.gameRoles ?? {}).filter(([, r]) => r).map(([g, r]) => `${GAMES[g]?.short} <@&${r}>`).join(' · ') || '—';
+    if (x.id === 'gamechannel') return Object.entries(s.gameStaffChannels ?? {}).filter(([, r]) => r).map(([g, r]) => `${GAMES[g]?.short} <#${r}>`).join(' · ') || '— (every game uses the shared channel)';
     if (x.id === 'reminders') return (s.reminders ?? [86_400_000, 3_600_000]).map(humanOffset).join(' and ') + ' before';
     if (x.id === 'teamNaming') return `\`${s.teamNaming ?? '{game}-{team}'}\``;
+    if (x.id === 'retention') { const r = Privacy().retention(i.guildId); return `unfinished applications ${r.draftDays ? `${r.draftDays} days after applications close` : 'kept (off)'} · archived rounds ${r.purgeDays ? `${r.purgeDays} days after archiving` : 'kept until you press Delete Personal Data (off)'}`; }
     if (x.id === 'panel') { const p = S.rec(i.guildId).panel; return p?.channelId ? `in <#${p.channelId}>` : 'not posted'; }
     const v = s[x.id];
     return v ? (x.type === 'role' ? `<@&${v}>` : `<#${v}>`) : '—';
@@ -175,18 +180,21 @@ function setupPicker(i, key, game) {
   const x = SETUP.find((y) => y.id === key);
   const back = U.buttons([['to:setup', 'Back', null, ButtonStyle.Secondary]]);
   if (!x) return setupScreen(i);
-  if (x.type === 'gamerole' && !game) {
-    return U.screen(U.note(`🧰 ${x.label}`, 'Which game?'), [U.menu('to:setgame', 'Pick a game', ORDER.map((k) => ({ label: GAMES[k].name, value: k, emoji: GAMES[k].emoji }))), back]);
+  if ((x.type === 'gamerole' || x.type === 'gamechannel') && !game) {
+    return U.screen(U.note(`🧰 ${x.label}`, 'Which game?'), [U.menu(`to:setgame:${x.type}`, 'Pick a game', ORDER.map((k) => ({ label: GAMES[k].name, value: k, emoji: GAMES[k].emoji }))), back]);
   }
   if (x.type === 'role' || x.type === 'gamerole') {
     const id = x.type === 'gamerole' ? `to:setv:gamerole:${game}` : `to:setv:${key}`;
     return U.screen(U.note(`🧰 ${x.label}${game ? ` · ${GAMES[game].name}` : ''}`, `${x.why}.`), [new ActionRowBuilder().addComponents(new RoleSelectMenuBuilder().setCustomId(id).setPlaceholder('Pick a role')), U.buttons([['to:setup', 'Back', null, ButtonStyle.Secondary], [`to:setclear:${x.type === 'gamerole' ? `gamerole:${game}` : key}`, 'Remove', null, ButtonStyle.Danger]])]);
   }
-  if (x.type === 'channel' || x.type === 'category' || x.type === 'panel') {
-    const menu = new ChannelSelectMenuBuilder().setCustomId(x.type === 'panel' ? 'to:postpanel' : `to:setv:${key}`).setPlaceholder(x.type === 'category' ? 'Pick a category' : 'Pick a channel')
+  if (x.type === 'channel' || x.type === 'category' || x.type === 'panel' || x.type === 'gamechannel') {
+    const menu = new ChannelSelectMenuBuilder().setCustomId(x.type === 'panel' ? 'to:postpanel' : x.type === 'gamechannel' ? `to:setv:gamechannel:${game}` : `to:setv:${key}`).setPlaceholder(x.type === 'category' ? 'Pick a category' : 'Pick a channel')
       .setChannelTypes(x.type === 'category' ? ChannelType.GuildCategory : ChannelType.GuildText);
-    const extra = x.type === 'panel' ? 'Pick the same channel again to refresh it, or another one to move it. There is only ever one.' : `${x.why}.`;
-    return U.screen(U.note(`🧰 ${x.label}`, extra), [new ActionRowBuilder().addComponents(menu), back]);
+    const extra = x.type === 'panel' ? 'Pick the same channel again to refresh it, or another one to move it. There is only ever one.'
+      : x.type === 'gamechannel' ? `${GAMES[game].name}: new applications, messages from applicants and problems go here instead of the shared managers' channel. Make it a channel only ${GAMES[game].short} managers can see.`
+        : `${x.why}.`;
+    const clear = x.type === 'gamechannel' && S.settings(i.guildId).gameStaffChannels?.[game] ? U.buttons([[`to:setclear:gamechannel:${game}`, 'Use the Shared Channel Again', null, ButtonStyle.Secondary], ['to:setup', 'Back', null, ButtonStyle.Secondary]]) : back;
+    return U.screen(U.note(`🧰 ${x.label}${game ? ` · ${GAMES[game].name}` : ''}`, extra), [new ActionRowBuilder().addComponents(menu), clear]);
   }
   return null; // text settings open a form
 }
@@ -311,7 +319,8 @@ function applicantScreen(i, c, uid, top) {
       [`to:adir:${c.id}:${uid}`, a.direct ? 'Not a Direct Community Pick' : 'Direct Community Candidate', '🤝', ButtonStyle.Secondary, final || !S.wantsCommunity(a)],
       [`to:anote:${c.id}:${uid}`, 'Add Observation', '📝', ButtonStyle.Secondary],
       [`to:ahist:${c.id}:${uid}`, 'History', '🕓', ButtonStyle.Secondary]]),
-    U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary]]),
+    U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
+      ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
   ]);
 }
 const slotLabel = (c, slot) => GAMES[c.game].slots.find((s) => s.id === slot)?.label ?? slot;
@@ -366,9 +375,16 @@ async function onButton(i, parts) {
   if (action === 'setup') { if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad'); return U.show(i, setupScreen(i)); }
   if (action === 'setpick' || action === 'setgame') {
     if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad');
-    const key = action === 'setgame' ? 'gamerole' : i.values?.[0];
+    const key = action === 'setgame' ? (a1 === 'gamechannel' ? 'gamechannel' : 'gamerole') : i.values?.[0];
     const s = S.settings(gid);
     if (key === 'reminders') return i.showModal(U.modal('to:m:setrem', 'Session reminders', [U.textField('v', 'When to remind confirmed players', { value: (s.reminders ?? [86_400_000, 3_600_000]).map((ms) => (ms % 86_400_000 === 0 ? `${ms / 86_400_000}d` : ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : `${ms / 60_000}m`)).join(', '), hint: 'Before the session, e.g. "1d, 1h". Empty = no reminders', required: false, max: 40 })]));
+    if (key === 'retention') {
+      const r = Privacy().retention(gid);
+      return i.showModal(U.modal('to:m:setret', 'Data retention', [
+        U.textField('drafts', 'Delete unfinished applications after (days)', { value: r.draftDays ?? '', required: false, max: 3, placeholder: 'e.g. 30. Empty = off', hint: 'Counted from when applications close. Only rounds not taking applications.' }),
+        U.textField('purge', 'Delete personal data of archived rounds after', { value: r.purgeDays ?? '', required: false, max: 3, placeholder: 'e.g. 180 (days). Empty = off', hint: 'Days after archiving. Rosters and anonymous numbers are kept.' }),
+      ]));
+    }
     if (key === 'teamNaming') return i.showModal(U.modal('to:m:setname', 'Team channel naming', [U.textField('v', 'Channel name pattern', { value: s.teamNaming ?? '{game}-{team}', hint: '{game} = lol, val, cs2, ow, dl · {team} = the team name', max: 40 })]));
     return U.show(i, setupPicker(i, key, action === 'setgame' ? i.values?.[0] : null));
   }
@@ -376,7 +392,10 @@ async function onButton(i, parts) {
     if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins (and the board) can change the setup.', 'bad');
     const s = S.settings(gid);
     const v = action === 'setclear' ? null : i.values?.[0] ?? i.roles?.first?.()?.id ?? i.channels?.first?.()?.id ?? null;
-    if (a1 === 'gamerole') s.gameRoles[a2] = v; else s[a1] = v;
+    if (a1 === 'gamerole') s.gameRoles[a2] = v;
+    else if (a1 === 'gamechannel') { if (!GAMES[a2]) return U.show(i, setupScreen(i)); (s.gameStaffChannels ??= {})[a2] = v; }
+    else if (SETUP.some((x) => x.id === a1 && ['role', 'channel', 'category'].includes(x.type))) s[a1] = v;
+    else return U.show(i, setupScreen(i, '⚠️ That setting no longer exists.'));
     store.save();
     return U.show(i, setupScreen(i, `✅ ${SETUP.find((x) => x.id === a1)?.label ?? 'Setting'} ${v ? 'saved' : 'removed'}.`));
   }
@@ -435,6 +454,7 @@ async function onButton(i, parts) {
   if (action === 'carch') {
     if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins can archive a round.', 'bad');
     if (Object.values(c.sessions).some((s) => s.status === 'live')) return U.show(i, roundScreen(i, c, '⚠️ End the live tryout session first.'));
+    if (require('./publish').rosterLocked(c) && !c.announcement?.publishedAt) return U.show(i, roundScreen(i, c, '⚠️ The teams are being published right now. Archive it when that is finished.'));
     c.status = 'archived';
     c.archivedAt = Date.now();
     c.drafts = {};
@@ -445,19 +465,14 @@ async function onButton(i, parts) {
   }
   if (action === 'cpurge') {
     if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins can do this.', 'bad');
-    return U.say(i, '🧹 Delete Personal Data?', ['This removes, for every applicant in this archived round: profile links, account names, availability, written answers and observations.', 'Kept: who applied, their track, and the final team rosters.', '', 'This can\'t be undone.'], 'warn',
+    return U.say(i, '🧹 Delete Personal Data?', ['This removes, for every applicant in this archived round: profile links, account names, ranks, availability, written answers, observations, recommendations, another-time notes, unfinished applications and the managers\' history lines. My posts about this round in the managers\' channel are deleted too.', 'Kept: who applied (Discord id and name), their track, the final team rosters, and anonymous numbers (how many applied, were placed …).', '', 'Not reachable: DMs already sent, spreadsheets already downloaded and older backups (they rotate out within 30 days). See docs/PRIVACY.md.', '', 'This can\'t be undone.'], 'warn',
       [U.buttons([[`to:cpurgeyes:${c.id}`, 'Delete Personal Data', null, ButtonStyle.Danger], [`to:cset:${c.id}`, 'Cancel', null, ButtonStyle.Secondary]])]);
   }
   if (action === 'cpurgeyes') {
     if (!S.isAdmin(i) || c.status !== 'archived') return U.say(i, '⚠️ Hold up', 'Only archived rounds, and only Recruitment Admins.', 'bad');
-    for (const a of Object.values(c.apps)) {
-      for (const k of ['account', 'experience', 'extra', 'days', 'sessionAvail', 'notes', 'updates', 'verified', 'current', 'peak', 'commitment', 'username']) delete a[k];
-      a.account = {};
-    }
-    c.purged = Date.now();
-    S.history(c, i.user.id, 'deleted personal data');
-    store.save();
-    return U.show(i, roundScreen(i, c, '🧹 Personal data deleted. Rosters are kept.'));
+    await i.deferUpdate?.().catch(() => {});
+    const res = await Privacy().purgeCampaign(i.client, c, i.user.id);
+    return U.show(i, roundScreen(i, c, `🧹 Personal data deleted (${res.drafts} unfinished application${res.drafts === 1 ? '' : 's'}, ${res.lines} history lines, ${res.msgs} managers' channel post${res.msgs === 1 ? '' : 's'}). Rosters and anonymous numbers are kept.${res.left ? ` ⚠️ ${res.left} old post${res.left === 1 ? '' : 's'} couldn't be deleted (channel gone or no access): delete them by hand.` : ''}`));
   }
   if (action === 'ccopy') {
     const n = S.newCampaign(gid, { name: `${c.name} (copy)`, game: c.game, tracks: [...c.tracks], requirements: c.requirements, contact: c.contact, faq: c.faq, by: i.user.id, test: false });
@@ -472,6 +487,18 @@ async function onButton(i, parts) {
   if (action === 'aopen') return U.show(i, applicantScreen(i, c, i.values?.[0]));
   if (action === 'a') return U.show(i, applicantScreen(i, c, a2));
   if (action === 'ahist') return U.show(i, historyScreen(i, c, a2));
+  if (action === 'aforget' || action === 'aforgetyes') {
+    if (!S.isAdmin(i)) return U.say(i, '⚠️ Hold up', 'Only Recruitment Admins can delete someone\'s data.', 'bad');
+    const a = c.apps[a2];
+    if (action === 'aforget') {
+      return U.say(i, `🧹 Delete ${a?.name ?? 'this person'}'s Data?`, ['For when someone asks to be forgotten. In **every** recruitment round this removes their application, unfinished application, observations, notes and their name in the managers\' history, and my posts about them in the managers\' channel.', 'If they were placed on a team, the roster keeps their Discord id and name.', '', 'This can\'t be undone.'], 'warn',
+        [U.buttons([[`to:aforgetyes:${c.id}:${a2}`, 'Delete Their Data', null, ButtonStyle.Danger], [`to:a:${c.id}:${a2}`, 'Cancel', null, ButtonStyle.Secondary]])]);
+    }
+    if (require('./publish').rosterLocked(c) && !c.announcement?.publishedAt) return U.say(i, '⚠️ Hold up', 'The teams are being published right now. Try again when that is finished.', 'bad');
+    await i.deferUpdate?.().catch(() => {});
+    const res = await Privacy().forgetApplicant(i.client, gid, a2, i.user.id);
+    return U.show(i, roundsScreen(i, `🧹 Deleted from ${res.rounds} round${res.rounds === 1 ? '' : 's'}${res.kept ? ` (kept on ${res.kept} team roster${res.kept === 1 ? '' : 's'}: id and name only)` : ''}, ${res.msgs} managers' channel post${res.msgs === 1 ? '' : 's'} removed.`));
+  }
   if (action === 'arev') {
     const a = c.apps[a2];
     if (!a || a.status === 'withdrawn') return U.show(i, applicantScreen(i, c, a2));
@@ -521,6 +548,15 @@ async function onModal(i, parts) {
     if (!S.isManager(i, game)) return U.sayNew(i, '⚠️ Hold up', `You don't manage ${GAMES[game].name} recruitment.`, 'bad');
     const c = await Test().createTestRound(i, game, Number(U.picks(i, 'size')[0] ?? 30));
     return U.show(i, dashboard(i, c, '🧪 **Test round ready.** It is private and filled with fake applicants. Try everything; then press **Test Tools → Clean Up**.'));
+  }
+  if (kind === 'setret') {
+    if (!S.isAdmin(i)) return U.sayNew(i, '⚠️ Hold up', 'Only Recruitment Admins can change the setup.', 'bad');
+    const num = (id) => { const t = U.text(i, id); if (!t) return { v: null }; const v = Number(t); return Number.isInteger(v) && v >= 1 && v <= 3650 ? { v } : { err: true }; };
+    const dr = num('drafts'); const pu = num('purge');
+    if (dr.err || pu.err) return U.show(i, setupScreen(i, '⚠️ Write a whole number of days (1-3650), or leave it empty to turn it off.'));
+    S.settings(gid).retention = { draftDays: dr.v, purgeDays: pu.v, setBy: i.user.id, setAt: Date.now() };
+    store.save();
+    return U.show(i, setupScreen(i, `✅ Data retention saved.${dr.v || pu.v ? ' It runs automatically from now on.' : ' Both are off: nothing is deleted on its own.'}`));
   }
   if (kind === 'setrem' || kind === 'setname') {
     if (!S.isAdmin(i)) return U.sayNew(i, '⚠️ Hold up', 'Only Recruitment Admins can change the setup.', 'bad');
