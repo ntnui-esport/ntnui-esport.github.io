@@ -20,15 +20,18 @@ const Riot = require('./riot');
 // ── Scheduler ───────────────────────────────────────────────
 // Every 30 s, per server, a list of small jobs. Each job is isolated: if one fails (or Discord is
 // unhappy about one message), it's logged and the others still run.
-async function tick(client) {
-  for (const gid of store.guildIds()) await job(`inhouse tick ${gid}`, () => tickGuild(client, gid));
+async function tick(client, ctx) {
+  for (const gid of store.guildIds()) {
+    if (ctx && !ctx.alive()) return; // the scheduler stopped this run (it took too long): the next run starts fresh
+    await job(`inhouse tick ${gid}`, () => tickGuild(client, gid, ctx));
+  }
 }
 
-async function tickGuild(client, gid) {
+async function tickGuild(client, gid, ctx) {
   const now = Date.now();
   const data = Core.ih(gid);
   let changed = false;
-  const run = async (name, fn) => { if (await job(`inhouse:${name}`, fn)) changed = true; };
+  const run = async (name, fn) => { if (ctx && !ctx.alive()) return; if (await job(`inhouse:${name}`, fn)) changed = true; };
 
   await run('ready checks', async () => {
     let c = false;

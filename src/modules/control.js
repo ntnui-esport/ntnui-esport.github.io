@@ -95,16 +95,25 @@ function healthMessage() {
   const ticks = safe.tickState().sort((a, b) => a.name.localeCompare(b.name));
   const errs = safe.recentErrors(10);
   const s = store.status();
+  const jobs = require('../util/scheduler').sharedState().sort((a, b) => a.name.localeCompare(b.name));
+  const backups = store.verifyBackups();
   return {
     embeds: [ui.card({
       title: '🩺 Health Details',
       lines: [
         `**Data file:** layout v${s.schemaVersion} · loaded from ${s.loadedFrom ?? 'data/db.json'}${s.problems?.length ? ` · ${s.problems.length} small problem(s) fixed at start-up` : ''}${s.lastSaveMs != null ? ` · last save took ${s.lastSaveMs} ms` : ''}`,
         s.restored ? `♻️ Restored **${s.restored.id}** at start-up.` : null,
+        s.problems?.length ? `🩺 Data check at start-up: ${s.problems.slice(0, 3).map((x) => ui.fit(x, 90)).join(' · ')}${s.problems.length > 3 ? ` (+${s.problems.length - 3})` : ''}` : null,
+        s.failingSince ? `🔴 **Saving has been failing since ${ui.ts(s.failingSince, 'R')}:** ${ui.fit(s.lastSaveError?.message ?? '', 80)}` : null,
+        `💾 Newest backups: ${Object.entries(backups).map(([k, b]) => `${ui.dot(b.ok ? 'ok' : 'bad')} ${k} ${ui.ts(b.at, 'R')}`).join(' · ') || 'none yet'}`,
       ],
       fields: [
         { name: '🌐 Outside services', value: services.map(([n, h]) => `${ui.dot(!h.up ? 'bad' : h.blockedForMs ? 'warn' : 'ok')} **${n}** · ${h.ok} ok / ${h.failed} failed${h.rateLimited ? ` / ${h.rateLimited} rate-limited` : ''}${h.lastError ? ` · last problem: ${ui.fit(h.lastError, 60)} ${ui.ts(h.lastErrorAt, 'R')}` : ''}`).join('\n') || 'None used since the start.' },
-        { name: '⚙️ Background jobs (every 30 s)', value: ticks.map((t) => `${ui.dot(t.since && Date.now() - t.since > 300_000 ? 'bad' : t.failed ? 'warn' : 'ok')} ${t.name}${t.ms != null ? ` · ${t.ms} ms` : ''}${t.last ? ` · ${ui.ts(t.last, 'R')}` : ''}`).join('\n') || 'Not started yet.' },
+        { name: '⚙️ Background jobs (every 30 s)', value: ui.fit(jobs.map((j) => {
+          const t = ticks.find((x) => x.name === j.name) ?? {};
+          const state = j.stuck ? 'bad' : j.failures >= 3 ? 'bad' : j.failures ? 'warn' : 'ok';
+          return `${ui.dot(state)} ${j.name}${t.ms != null ? ` · ${t.ms} ms` : ''}${j.lastOk ? ` · ok ${ui.ts(j.lastOk, 'R')}` : ''}${j.stuck ? ` · ⏳ stuck since ${ui.ts(j.since, 'R')}` : ''}${j.failures ? ` · ${j.failures} failed in a row${j.nextTry ? `, retry ${ui.ts(j.nextTry, 'R')}` : ''}: ${ui.fit(j.lastError?.message ?? '', 50)}` : ''}${j.abandoned ? ` · ${j.abandoned} stuck run(s) restarted` : ''}`;
+        }).join('\n') || ticks.map((t) => `${ui.dot(t.failed ? 'warn' : 'ok')} ${t.name}`).join('\n') || 'Not started yet.', 1024) },
         { name: '🧯 Latest errors', value: errs.map((x) => `${ui.ts(x.t, 'R')} **${ui.fit(x.label, 40)}** — ${ui.fit(x.msg, 120)}`).join('\n') || 'None since the start. 🎉' },
       ],
       note: 'Full details are in SparkedHost → Console.',

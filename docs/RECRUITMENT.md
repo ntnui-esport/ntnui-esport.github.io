@@ -77,11 +77,30 @@ Every click is checked on the server side: a CS2 manager can't open League appli
    🔁 substitute, move, remove. Shows rank, season peak, trial games, recommendation and links. Blocks: someone on two
    teams, withdrawn players, **Competitive-only applicants on a Community Team until you mark "Agreed to Community"**.
    Warnings: missing roles, no captain, too few players. Nobody is ever told about drafts.
-8. **Review & Announce**: Preview, Edit Text, then **Publish Teams** (Recruitment Admins, asks once more). The bot first
-   creates or reuses each team's role, private text + voice channel, gives the role, posts a welcome. **Only when every
-   team is ready** does it post the joint announcement and send private messages: placed players get their team,
-   everyone else a respectful thank-you (or "still being discussed" if their recommendation is *Further Review Needed*).
-   If something fails, nothing is announced; fix it and publish again (finished teams are reused, never duplicated).
+8. **Review & Announce**: Preview, Edit Text, then **Publish Teams** (Recruitment Admins, asks once more). Since 1.8.0
+   publishing happens in stages and **nothing is revealed until every team is ready**:
+   1. **Checks** my permissions (Manage Roles, Manage Channels), my role position, the announcement channel, every
+      team (⛔ problems) and every player (still in the server?). Nothing is created yet.
+   2. **Prepares** each team's role and private text + voice channel **hidden**: only the bot and managers can see them,
+      nobody gets the role yet.
+   3. **Checks again** that every role and channel exists and the rosters didn't change.
+   4. **Reveals**: the joint announcement, then the team channels open, players get their role, each team gets one
+      welcome, and everyone gets a private message (placed: their team; others: a respectful thank-you, or "still being
+      discussed" for *Further Review Needed*).
+   While it runs, **rosters are locked** (no adding, moving or removing) and a second Publish press is refused. Before
+   the reveal an admin can **Stop & Unlock Rosters** (prepared channels are kept and reused). If something fails before
+   the reveal, nothing is visible: fix it and publish again. If the bot restarts half-way through the reveal, it
+   **finishes by itself** and tells the managers; nothing is posted or sent twice.
+9. **Role Assignments** (after publishing): who didn't get their team role and why: 🚪 left the server, 🔒 missing
+   Manage Roles, 🪜 bot role below the team role, 🌩️ temporary Discord problem. **Retry** one, **Retry All**, or
+   **Dismiss** (stays on the roster without the role). Teams with open problems are never shown as complete.
+
+**Big rounds (50–150 applicants):** every list that could be longer than Discord's 25-entry limit has pages: pick
+**▶ More…** at the bottom of the list. Picks on other pages are kept (inviting, check-in). Nobody is hidden.
+
+**Several managers at once:** adding someone who is already on another team (e.g. from an older screen) is refused
+with a message; use **Move to another team** on purpose. Two managers can't publish the same player into two trial
+games, and inviting someone who was just invited to the same session doesn't send a second DM.
 
 ## Test mode
 
@@ -100,7 +119,16 @@ Every click is checked on the server side: a CS2 manager can't open League appli
 - Recruitment data lives in `recruitment` in the bot's data file (backed up like everything else). Nothing goes to a
   website. The bot asks only for game accounts, ranks, roles, availability and short optional texts.
 - **Archive** a round when it's done (it leaves the public panel; rosters and records are kept). Archived rounds can
-  **Delete Personal Data** (links, accounts, availability, texts, observations) while keeping who was on which team.
+  **Delete Personal Data**: links, accounts, ranks, availability, texts, observations, recommendations, another-time
+  notes, unfinished applications, the managers' history lines and my posts in the managers' channel. Kept: who was on
+  which team (Discord id + name), tracks and anonymous numbers.
+- **Delete This Person's Data** (applicant profile, Recruitment Admins): for someone who asks to be forgotten, in
+  every round at once.
+- **Data retention** (🧰 Setup): delete unfinished applications N days after a round closes, and personal data of
+  archived rounds N days after archiving. Both are **off** until an admin sets them.
+- **Managers' channel for one game** (🧰 Setup, optional): that game's new applications and applicants' messages go
+  there instead of the shared channel, so other games' managers don't see them.
+- Everything about personal data, including what the bot can't reach: `docs/PRIVACY.md`.
 - **Copy as New Round** reuses a round's texts and settings next semester, without its applicants.
 
 ## Isolation from inhouses

@@ -22,10 +22,11 @@ NTNUI E-Sport Inhouse Bot isn't endorsed by Riot Games and doesn't reflect the v
 The bot is written in JavaScript with [discord.js](https://discord.js.org/) and runs on Node.js 18.17 or newer.
 
 - `src/`: the bot itself (`src/index.js` starts it, features live in `src/modules/`)
-- `tests/simulate.js`: a full simulated run of every feature; `tests/tryouts-sim.js`: the whole recruitment flow; `tests/unit/`: focused tests. `npm test` runs both
+- `tests/simulate.js`: a full simulated run of every feature; `tests/tryouts-sim.js`: the whole recruitment flow; `tests/checkin-sim.js`: the team check-in; `tests/unit/`: focused tests. `npm test` runs them all
   (GitHub runs them automatically on every pull request).
 - `docs/ARCHITECTURE.md`: how the code is organised (start here); `CONTRIBUTING.md`: how to work on it and release
 - `docs/RECRUITMENT.md`: Team Recruitment & Tryouts (for Tryout Managers and developers)
+- `docs/CHECK-IN.md`: Team Check-In, who is staying next semester (for the board and developers)
 - `docs/BACKUPS.md`: how the data is protected, and how to restore a backup or roll back an update
 - `CHANGELOG.md`: what changed in each version
 - `docs/BOT-2.0-REPORT.md`: the Bot 2.0 overhaul (issues fixed, tests, data safety, deployment, what is still open)

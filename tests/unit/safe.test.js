@@ -47,3 +47,13 @@ test('tick state records when each job ran and whether it failed', () => {
   assert.equal(t.failed, true);
   assert.ok(t.last);
 });
+
+test('1.8.0: logs never contain secrets or the body of a failed Discord request', () => {
+  const { describe, redact } = require(require('path').join(__dirname, '..', '..', 'src', 'util', 'safe'));
+  const err = Object.assign(new Error('Invalid Form Body'), { code: 50035, status: 400, method: 'POST', url: 'https://discord.com/api/v10/channels/1/messages?wait=true', requestBody: { json: { content: 'My private application answer' } } });
+  const d = describe(err);
+  assert.ok(d.includes('50035') && d.includes('POST') && !d.includes('private application answer') && !d.includes('wait=true'));
+  const token = ['MTIzNDU2Nzg5MDEyMzQ1Njc4', 'GaBcDe', 'abcdefghijklmnopqrstuvwxyz0123456789ab'].join('.');
+  const r = redact(`login ${token} key RGAPI-12345678-1234-1234-1234-123456789012 TUNNEL_TOKEN=eyJhIjoiYWJjZGVmZ2hpamtsbW5vcCJ9.abcdefghijkl.mnopqrstuvwx`);
+  assert.ok(!r.includes(token) && !r.includes('RGAPI-1') && !r.includes('eyJhIjoi'), r);
+});

@@ -38,7 +38,9 @@ module.exports = {
 | File | Use it for |
 |---|---|
 | `http.js` | **Every** request to another website: `request`, `getJson`, `getBuffer`. Timeouts, per-service rate limits, retries, Retry-After, de-duplication, health. Never call `fetch` directly. |
-| `safe.js` | `job(label, fn)` and `background(label, promise)`: log errors the same way everywhere, quietly for expected Discord errors. Also keeps the last 50 errors and each module's tick timing for the health check. |
+| `safe.js` | `job(label, fn)` and `background(label, promise)`: log errors the same way everywhere, quietly for expected Discord errors. Also keeps the last 50 errors and each module's tick timing for the health check. `describe(err)` / `redact(text)`: errors are logged without request bodies (form answers, message text) and without anything that looks like a token or key. `index.js` routes every `console.error` / `console.warn` through them. |
+| `scheduler.js` | The shared 30-second scheduler (1.8.0). One run per job at a time; a stuck job gets `ctx.signal` aborted after 3 min and is abandoned after 9 (its `ctx.alive()` turns false, so loops stop); failures retry with growing pauses (30 s → 10 min); staff alerts after 3 failures in a row and on recovery. A module's `tick(client, ctx)` should check `ctx.alive()` between steps. State shows in Bot Health. |
+| `alerts.js` | `alert(client, { key, title, lines, kind })`: a short message to the board channel (or inhouse log channel), at most once an hour per key. Never put secrets or applicants' details in an alert. |
 | `ui.js` | The shared look: `card()`, `buttons()`, colours (`tone`), `ts`, `signed`, `num`, `bar`, `fit`, `dot`. Use it for every new screen (see "How messages look"). |
 | `embeds.js` | `ok` / `fail` / `respond` replies in the house style. |
 | `brand.js` | Logo, banners, title casing. |
@@ -116,7 +118,20 @@ Recruitment rounds, applications, tryout sessions, the manual trial lobby builde
 and test mode. Prefix `to:` (DM buttons `to:dm…`, they carry the server id). Posted as the 🏆 Tryouts Panel (`panels.js`,
 kind `tryouts`) plus a public recruitment panel. `state.js` is the leaf every other file uses (data + permissions);
 `games.js` holds everything game-specific. Trial games live only in `recruitment` data, never in `inhouse`.
-Full guide for managers and developers: `docs/RECRUITMENT.md`.
+`publish.js` (1.8.0) publishes teams in stages (preflight → hidden prepare → validate → reveal), records every step in
+`c.publication` so it resumes after a restart without duplicates, locks rosters while it runs, and keeps each player's
+role assignment result (`t.assign`). `privacy.js` holds Delete Personal Data, forgetting one applicant, the retention
+rules and the redacted copy for Discord backups. Long dropdowns use `U.pagedMenu` / `U.turnPage` / `U.mergePicks`
+(`tryouts/ui.js`): never `.slice(0, 25)` a list of people.
+Full guide for managers and developers: `docs/RECRUITMENT.md`. Personal data: `docs/PRIVACY.md`.
+
+## Team Check-In (`src/modules/checkin/`)
+
+Asks every team's players if they're staying next semester, with a live overview for the board. Prefix `ci:` (DM buttons
+`ci:dm…`, they carry the server id). Opened from the Board Panel (`ci:home`). `state.js` is the leaf (data, team list,
+counting, dates), `render.js` builds every message, `send.js` does all Discord work (posting, DMs, reminders, bundled
+refreshes, the tick), `answers.js` handles players, `manage.js` the board's screens and test mode. Data lives in
+`checkin` (see below). Guide: `docs/CHECK-IN.md`.
 
 ## The data (`data/db.json`)
 
@@ -124,7 +139,7 @@ Full guide for managers and developers: `docs/RECRUITMENT.md`.
 { meta: { schemaVersion, createdAt, savedAt },
   guilds: { <server id>: {
       inhouse: { players, stats, queues, ready, matches, matchArchive, counter, spLedger, audit, offseason, seasonStats, seasons, statResets, … },
-      tickets, twitch, events, volleyball, aktiv, membership, board, recruitment, … } } }
+      tickets, twitch, events, volleyball, aktiv, membership, board, recruitment, checkin, … } } }
 ```
 
 - Change data in memory, then call `store.save()` (bundled, written in the background) — never write the file yourself.
@@ -137,6 +152,13 @@ Full guide for managers and developers: `docs/RECRUITMENT.md`.
   result) and `m.mm` (why these teams: splits looked at, rating gap, fills, duo rules). `correct.js` relies on both.
 - Never delete history. Old matches move to `matchArchive`; season resets keep `seasonStats` / `statResets`.
 - Changing the layout? Add a step to `MIGRATIONS` in `store.js` (never edit old steps). It runs once, after a backup.
+  If a step throws, the bot enters recovery mode and `db.json` is left untouched.
+- Steps that must survive a crash between two Discord calls (publishing teams, reminders) write a checkpoint with
+  `store.flush()` (straight to disk) instead of `store.save()` (bundled, ~0.4 s later).
+- `store.check()` reports problems in inhouse, recruitment and check-in data; `repair()` only moves counters forward.
+  Never add an automatic repair that deletes or rewrites records: report it instead.
+- Recovery mode (`store.readOnly()`): the data couldn't be loaded and there's no usable backup. Nothing is saved and
+  `index.js` starts no modules (see `docs/BACKUPS.md`).
 
 ## How messages look
 

@@ -162,25 +162,32 @@ const pendingPicks = new Map(); // `${uid}:${sid}` → [applicant ids] (until se
 function eligible(c, s) {
   return S.activeApps(c).filter((a) => !['confirmed', 'pending'].includes(s.invites[a.uid]?.status));
 }
-function inviteScreen(i, c, s, top) {
-  const list = eligible(c, s).sort((a, b) => {
+function inviteList(c, s) {
+  return eligible(c, s).sort((a, b) => {
     const score = (x) => (x.sessionAvail?.includes(s.id) ? 4 : 0) + (S.wantsCompetitive(x) ? 2 : 0) + (x.status === 'reviewed' ? 1 : 0) - (S.currentInvite(c, x.uid) ? 3 : 0);
     return score(b) - score(a) || (b.current?.score ?? -1) - (a.current?.score ?? -1);
   });
-  const picked = pendingPicks.get(`${i.user.id}:${s.id}`) ?? [];
+}
+function inviteOptions(c, s, list, picked) {
+  return list.map((a) => {
+    const other = S.currentInvite(c, a.uid);
+    return { label: a.name, value: a.uid, default: picked.includes(a.uid), emoji: a.sessionAvail?.includes(s.id) ? '🟢' : '⚪',
+      description: `${S.TRACKS[a.track].short} · ${S.shortRank(a.current)} · ${GAMES[c.game].roles.find((r) => r.id === a.primary)?.label ?? ''}${other && other.session.id !== s.id ? ` · invited to #${other.session.no}` : ''}${a.status === 'submitted' ? ' · not reviewed' : ''}` };
+  });
+}
+function inviteScreen(i, c, s, top) {
+  const list = inviteList(c, s);
+  const picked = (pendingPicks.get(`${i.user.id}:${s.id}`) ?? []).filter((u) => list.some((a) => a.uid === u));
   const lines = [];
   if (top) lines.push(top, '');
   lines.push(`Pick who to invite to **Session #${s.no}** (${d(s.start, 'f')}). The list starts with reviewed competitive applicants who said they can attend this date.`);
   lines.push('-# Already invited somewhere else? Inviting them here replaces that invitation.');
   if (picked.length) lines.push('', `**Selected (${picked.length}):** ${picked.map((u) => c.apps[u]?.name ?? u).join(', ')}`);
   if (!list.length) lines.push('', 'Everyone has already been invited to this session.');
-  const opts = list.slice(0, 25).map((a) => {
-    const other = S.currentInvite(c, a.uid);
-    return { label: a.name, value: a.uid, default: picked.includes(a.uid), emoji: a.sessionAvail?.includes(s.id) ? '🟢' : '⚪',
-      description: `${S.TRACKS[a.track].short} · ${S.shortRank(a.current)} · ${GAMES[c.game].roles.find((r) => r.id === a.primary)?.label ?? ''}${other && other.session.id !== s.id ? ` · invited to #${other.session.no}` : ''}${a.status === 'submitted' ? ' · not reviewed' : ''}` };
-  });
+  const opts = inviteOptions(c, s, list, picked);
+  if (list.length > 25) lines.push(`-# ${list.length} people: use ▶ More… at the bottom of the list for the next page. Picks on other pages are kept.`);
   return U.screen(U.note(`📨 Invite to Session #${s.no}`, lines), [
-    list.length ? U.menu(`to:sinvpick:${c.id}:${s.id}`, '🟢 = can attend this date. Pick up to 25', opts, { min: 0, max: opts.length }) : null,
+    list.length ? U.pagedMenu(i, `to:sinvpick:${c.id}:${s.id}`, '🟢 = can attend this date', opts, { min: 0, max: 25 }) : null,
     U.buttons([[`to:sinvsend:${c.id}:${s.id}`, `Send ${picked.length || ''} Invitation${picked.length === 1 ? '' : 's'}`, '📨', ButtonStyle.Success, !picked.length], [`to:s:${c.id}:${s.id}`, 'Back', null, ButtonStyle.Secondary]]),
   ]);
 }
@@ -196,11 +203,12 @@ function inviteEmbed(gid, c, s) {
 const inviteButtons = (gid, c, s) => [U.buttons([[`to:dmconf:${gid}:${c.id}:${s.id}`, 'Confirm Attendance', '✅', ButtonStyle.Success], [`to:dmresched:${gid}:${c.id}:${s.id}`, 'Request Another Time', '🔁', ButtonStyle.Secondary]])];
 
 /** Invite applicants to a session (one at a time, so a slow DM never blocks the rest for long). Returns counts. */
-async function sendInvites(client, gid, c, s, uids, by) {
+async function sendInvites(client, gid, c, s, uids, by, opts = {}) {
   const out = { sent: 0, failed: 0, test: 0, replaced: 0 };
   for (const uid of uids) {
     const a = c.apps[uid];
     if (!a || a.status === 'withdrawn') continue;
+    if (['pending', 'confirmed'].includes(s.invites[uid]?.status) && !opts.again) { out.already = (out.already ?? 0) + 1; continue; } // another manager just invited them
     for (const { session: o, invite: v } of S.invitesOf(c, uid)) {
       if (o.id !== s.id && ['pending', 'confirmed', 'reschedule'].includes(v.status)) { v.status = 'replaced'; v.replacedBy = s.id; out.replaced++; }
     }
@@ -213,7 +221,7 @@ async function sendInvites(client, gid, c, s, uids, by) {
     out[dm] = (out[dm] ?? 0) + 1;
     if (dm === 'test') require('./testmode').autoAnswer(c, s, uid);
   }
-  S.history(c, by, `invited ${uids.length} to Session #${s.no}`);
+  S.history(c, by, `invited ${uids.length - (out.already ?? 0)} to Session #${s.no}`);
   store.save();
   return out;
 }
@@ -227,7 +235,7 @@ function statusScreen(i, c, s, top) {
   }
   const open = rows.filter(([, v]) => ['pending', 'confirmed'].includes(v.status));
   return U.screen(U.note(`📋 Session #${s.no} · Invitations`, lines, 'info', 'Applicants whose DM failed still see the invitation in My Application.'), [
-    open.length ? U.menu(`to:sinvx:${c.id}:${s.id}`, 'Cancel someone\'s invitation', open.slice(0, 25).map(([u, v]) => ({ label: c.apps[u]?.name ?? u, value: u, description: v.status }))) : null,
+    open.length ? U.pagedMenu(i, `to:sinvx:${c.id}:${s.id}`, 'Cancel someone\'s invitation', open.map(([u, v]) => ({ label: c.apps[u]?.name ?? u, value: u, description: v.status }))) : null,
     U.buttons([[`to:sremind:${c.id}:${s.id}`, 'Remind Everyone Pending', '🔔', ButtonStyle.Secondary, !rows.some(([, v]) => v.status === 'pending')], [`to:s:${c.id}:${s.id}`, 'Back', null, ButtonStyle.Secondary]]),
   ]);
 }
@@ -245,7 +253,7 @@ function rescheduleScreen(i, c, top) {
     lines.push(`🔁 **${a?.name ?? u}** (was #${s.no})${v.note ? ` · "${U.fit(v.note, 80)}"` : ''}${can.length ? ` · can do ${can.map((x) => `#${x.no}`).join(', ')}` : ''}`);
   }
   return U.screen(U.note(`🔁 Another Time Requests · ${GAMES[c.game].short}`, lines, 'info', 'Pick someone to send them a replacement invitation.'), [
-    list.length ? U.menu(`to:rspick:${c.id}`, 'Send a replacement invitation to…', list.slice(0, 25).map(({ s, u }) => ({ label: c.apps[u]?.name ?? u, value: u, description: `asked to move from Session #${s.no}` }))) : null,
+    list.length ? U.pagedMenu(i, `to:rspick:${c.id}`, 'Send a replacement invitation to…', list.map(({ s, u }) => ({ label: c.apps[u]?.name ?? u, value: u, description: `asked to move from Session #${s.no}` }))) : null,
     U.buttons([[`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
   ]);
 }
@@ -396,7 +404,8 @@ async function onButton(i, parts) {
   if (action === 'snew') return i.showModal(sessionModal(c));
   if (action === 'rs') return U.show(i, rescheduleScreen(i, c));
   if (action === 'rspick') {
-    const uid = i.values?.[0];
+    if (U.turnPage(i)) return U.show(i, rescheduleScreen(i, c));
+    const uid = U.picked(i)[0];
     return inviteOneScreen(i, c, uid);
   }
   if (action === 'ainvgo') { // invite one applicant (sid = applicant id here, the session is the picked value)
@@ -424,7 +433,14 @@ async function onButton(i, parts) {
     return U.show(i, sessionScreen(i, c, s, '✅ Responsible managers saved.'));
   }
   if (action === 'sinv') { pendingPicks.delete(`${i.user.id}:${s.id}`); return U.show(i, inviteScreen(i, c, s)); }
-  if (action === 'sinvpick') { pendingPicks.set(`${i.user.id}:${s.id}`, i.values ?? []); return U.show(i, inviteScreen(i, c, s)); }
+  if (action === 'sinvpick') {
+    const key = `${i.user.id}:${s.id}`;
+    const list = inviteList(c, s);
+    const before = pendingPicks.get(key) ?? [];
+    pendingPicks.set(key, U.mergePicks(i, i.customId, inviteOptions(c, s, list, before), before)); // other pages keep their picks
+    U.turnPage(i);
+    return U.show(i, inviteScreen(i, c, s));
+  }
   if (action === 'sinvsend') {
     const picked = pendingPicks.get(`${i.user.id}:${s.id}`) ?? [];
     pendingPicks.delete(`${i.user.id}:${s.id}`);
@@ -433,12 +449,14 @@ async function onButton(i, parts) {
     const out = await sendInvites(i.client, gid, c, s, picked, i.user.id);
     if (s.status === 'live') await grantSessionAccess(i.client, gid, c, s, picked.filter((u) => s.invites[u]?.status === 'confirmed')).catch(() => {});
     Manage().refreshStaffPanel(i.client, gid);
-    const msg = `📨 **${picked.length}** invitation${picked.length > 1 ? 's' : ''} sent: ${out.sent} by DM${out.failed ? ` · ⚠️ ${out.failed} DMs failed (they see it in My Application)` : ''}${out.test ? ` · ${out.test} test applicants (no DM)` : ''}${out.replaced ? ` · ${out.replaced} earlier invitation${out.replaced > 1 ? 's' : ''} replaced` : ''}.`;
+    const n = picked.length - (out.already ?? 0);
+    const msg = `📨 **${n}** invitation${n === 1 ? '' : 's'} sent: ${out.sent} by DM${out.already ? ` · ${out.already} skipped (already invited to this session, maybe by another manager)` : ''}${out.failed ? ` · ⚠️ ${out.failed} DMs failed (they see it in My Application)` : ''}${out.test ? ` · ${out.test} test applicants (no DM)` : ''}${out.replaced ? ` · ${out.replaced} earlier invitation${out.replaced > 1 ? 's' : ''} replaced` : ''}.`;
     return U.show(i, sessionScreen(i, c, s, msg));
   }
   if (action === 'sinvs') return U.show(i, statusScreen(i, c, s));
   if (action === 'sinvx') {
-    const uid = i.values?.[0];
+    if (U.turnPage(i)) return U.show(i, statusScreen(i, c, s));
+    const uid = U.picked(i)[0];
     const v = s.invites[uid];
     if (v) { v.status = 'cancelled'; S.addUpdate(c.apps[uid] ?? {}, `Your invitation to Session #${s.no} was cancelled by the Tryout Managers.`); store.save(); }
     return U.show(i, statusScreen(i, c, s, `✖️ Invitation for ${c.apps[uid]?.name ?? uid} cancelled (they see it in My Application, no DM).`));
@@ -488,24 +506,32 @@ async function onButton(i, parts) {
     }
     return U.show(i, sessionScreen(i, c, s, first ? `🔴 Session started. Channels: <#${res.text.id}> · <#${res.wait.id}>` : '🔧 Session channels checked: missing ones were made again and permissions are set.'));
   }
-  if (action === 'sci') {
-    const list = invitees(s, ['confirmed', 'pending', 'reschedule']).filter((u) => c.apps[u]?.status !== 'withdrawn');
+  if (action === 'sci' || action === 'sciset') {
+    // one list for showing and saving, so the people on the screen are exactly the people that get updated
+    const list = invitees(s, ['confirmed', 'pending', 'reschedule']).filter((u) => c.apps[u]?.status !== 'withdrawn')
+      .sort((a, b) => (c.apps[a]?.name ?? a).localeCompare(c.apps[b]?.name ?? b));
+    const opts = list.map((u) => ({ label: c.apps[u]?.name ?? u, value: u, default: !!s.checkedIn[u], description: `${s.invites[u]?.status} · ${S.shortRank(c.apps[u]?.current)}` }));
+    let top = null;
+    if (action === 'sciset') {
+      const before = list.filter((u) => s.checkedIn[u]);
+      const now = new Set(U.mergePicks(i, i.customId, opts, before)); // only the people on the page shown change
+      const added = [];
+      for (const u of list) {
+        if (now.has(u) && !s.checkedIn[u]) { s.checkedIn[u] = Date.now(); added.push(u); }
+        if (!now.has(u) && s.checkedIn[u]) delete s.checkedIn[u];
+      }
+      if (added.length) await grantSessionAccess(i.client, gid, c, s, added).catch(() => {});
+      store.save();
+      const paged = U.turnPage(i);
+      if (!paged && list.length <= 25) return U.show(i, sessionScreen(i, c, s, `☑️ ${Object.keys(s.checkedIn).length} checked in.`));
+      top = `☑️ Saved: ${list.filter((u) => s.checkedIn[u]).length} checked in.`;
+      opts.forEach((o) => { o.default = !!s.checkedIn[o.value]; });
+    }
     const checked = list.filter((u) => s.checkedIn[u]);
-    return U.say(i, `☑️ Check In · Session #${s.no}`, [`**${checked.length}/${list.length}** checked in. Pick everyone who is here (the list keeps who you already checked in), or check in everyone in the waiting room.`], 'info', [
-      list.length ? U.menu(`to:sciset:${c.id}:${s.id}`, 'Who is here?', list.slice(0, 25).map((u) => ({ label: c.apps[u]?.name ?? u, value: u, default: !!s.checkedIn[u], description: `${s.invites[u]?.status} · ${S.shortRank(c.apps[u]?.current)}` })), { min: 0, max: Math.min(25, list.length) }) : null,
+    return U.say(i, `☑️ Check In · Session #${s.no}`, [top, `**${checked.length}/${list.length}** checked in. Pick everyone who is here (the list keeps who you already checked in), or check in everyone in the waiting room.`, list.length > 25 ? '-# More than 25 people: the list has pages (▶ More… at the bottom). Each page saves on its own.' : null].filter(Boolean), 'info', [
+      list.length ? U.pagedMenu(i, `to:sciset:${c.id}:${s.id}`, 'Who is here?', opts, { min: 0, max: 25 }) : null,
       U.buttons([[`to:scivc:${c.id}:${s.id}`, 'Check In Everyone in the Waiting Room', '🎧', ButtonStyle.Primary], [`to:s:${c.id}:${s.id}`, 'Back', null, ButtonStyle.Secondary]]),
     ]);
-  }
-  if (action === 'sciset') {
-    const list = invitees(s, ['confirmed', 'pending', 'reschedule']).slice(0, 25);
-    const picked = new Set(i.values ?? []);
-    for (const u of list) {
-      if (picked.has(u) && !s.checkedIn[u]) s.checkedIn[u] = Date.now();
-      if (!picked.has(u) && s.checkedIn[u]) delete s.checkedIn[u];
-    }
-    await grantSessionAccess(i.client, gid, c, s, [...picked]).catch(() => {});
-    store.save();
-    return U.show(i, sessionScreen(i, c, s, `☑️ ${Object.keys(s.checkedIn).length} checked in.`));
   }
   if (action === 'scivc') {
     const wait = await fetchCh(i.client, s.channels?.waitingId);

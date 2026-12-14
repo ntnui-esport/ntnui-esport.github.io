@@ -154,7 +154,9 @@ async function postBackup(client, gid, reason = 'Nightly backup') {
   if (!fs.existsSync(file)) return false;
   const stamp = DateTime.now().setZone(TZ).toFormat('yyyy-LL-dd_HHmm');
   // Discord takes files up to 10 MB: a big database is sent compressed (.json.gz — the bot can restore both)
-  let attachment = fs.readFileSync(file);
+  // The backup channel is seen by inhouse staff: recruitment applications and check-in notes are left out of this copy
+  // (they are board/manager-only). The local backups on the server keep everything. See docs/PRIVACY.md.
+  let attachment = Buffer.from(JSON.stringify(require('../tryouts/privacy').redactForSharing(JSON.parse(fs.readFileSync(file, 'utf8')))));
   let name = `ntnui-bot-backup_${stamp}.json`;
   if (attachment.length > 8 * 1024 * 1024) { attachment = require('zlib').gzipSync(attachment); name += '.gz'; }
   const sent = await ch.send({

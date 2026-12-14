@@ -41,6 +41,36 @@ Changed your mind before restarting? Open Backups & Restore again and press **Ca
 2. SparkedHost → **File Manager** → open `data/backups/safety/` (create the folders if they're missing) → **Upload** the file.
 3. Then follow "Restore a backup from Discord" above: the file shows up in the list.
 
+## Recovery mode (1.8.0)
+
+If `db.json` can't be read **and** no backup can be read either, the bot does **not** start with an empty database
+(that would quietly replace everyone's data the next time it saves). Instead it starts in **recovery mode**:
+
+- Its status says *Maintenance: data recovery needed*; every button and command answers "under maintenance", and
+  people with Manage Server see the steps below.
+- Nothing is written to disk. The unreadable file is kept as `data/db.json.corrupt-…`.
+
+**To fix:**
+1. SparkedHost → **Stop**.
+2. File Manager → `data/backups/safety/`: upload the newest nightly backup file from Discord (`ntnui-bot-backup_….json`
+   or `.json.gz`, no need to rename it). Or upload any good backup you have.
+3. **Start**. The bot picks the newest readable backup by itself and the console says which one.
+
+The same happens if a data upgrade (migration) fails after an update: `db.json` stays exactly as it was. Roll back the
+update (below) and tell whoever maintains the bot.
+
+Note: the nightly backups posted in Discord leave out recruitment applications and Team Check-In notes (privacy, see
+`docs/PRIVACY.md`). Everything else is in them. The backups on the server (`data/backups/`) have everything.
+
+## Checks the bot does by itself (1.8.0)
+
+- Every backup is **read back** after it's written. A backup that can't be read shows red in Bot Health and the board
+  gets an alert.
+- At start-up the data is checked (inhouse, recruitment, check-in). Counters that fell behind are moved forward so no
+  id is ever handed out twice. **Records are never deleted or rewritten automatically**: anything else is listed in
+  Bot Health and sent to the board as an alert.
+- If saving keeps failing for 5 minutes (disk full?), the board gets an alert.
+
 ## If the bot won't start at all
 
 1. SparkedHost → **Stop**.

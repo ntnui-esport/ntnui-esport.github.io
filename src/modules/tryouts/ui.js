@@ -40,6 +40,53 @@ function menu(id, placeholder, options, { min = 1, max = 1, disabled = false } =
     .setMinValues(Math.min(min, opts.length)).setMaxValues(Math.max(1, Math.min(max, opts.length))).setDisabled(disabled)
     .addOptions(opts.map((o) => ({ label: fit(o.label, 100), value: fit(String(o.value), 100), description: o.description ? fit(o.description, 100) : undefined, emoji: o.emoji || undefined, default: !!o.default }))));
 }
+// ── Long lists (Discord shows at most 25 entries in one dropdown) ──
+// pagedMenu shows 23 entries per page plus "◀ Previous" / "▶ More" entries inside the same dropdown, so a screen never
+// needs an extra row and nobody is silently left out. Which page someone is on is remembered per person and dropdown.
+const PAGE_NAV = '__pg:';
+const PER_PAGE = 23;
+const pageState = new Map(); // `${userId}|${customId}` → page
+const pageKey = (i, id) => `${i?.user?.id ?? '?'}|${id}`;
+function pageOf(i, id, total) {
+  const pages = Math.max(1, Math.ceil(total / PER_PAGE));
+  return Math.max(0, Math.min(pageState.get(pageKey(i, id)) ?? 0, pages - 1));
+}
+/** The options on the page this person is looking at (all of them when they fit in one dropdown). */
+function onPage(i, id, options) {
+  if (options.length <= 25) return options;
+  const p = pageOf(i, id, options.length);
+  return options.slice(p * PER_PAGE, (p + 1) * PER_PAGE);
+}
+/** Like menu(), but with pages when there are more than 25 options. Pass the interaction so the page is per person. */
+function pagedMenu(i, id, placeholder, options, opts = {}) {
+  if (options.length <= 25) return menu(id, placeholder, options, opts);
+  const pages = Math.ceil(options.length / PER_PAGE);
+  const p = pageOf(i, id, options.length);
+  const shown = onPage(i, id, options);
+  const nav = [];
+  if (p > 0) nav.push({ label: `◀ Previous page (${p}/${pages})`, value: `${PAGE_NAV}${p - 1}`, emoji: '◀️', description: 'Shows the previous entries' });
+  if (p < pages - 1) nav.push({ label: `▶ More… (page ${p + 2}/${pages})`, value: `${PAGE_NAV}${p + 1}`, emoji: '▶️', description: `${options.length - (p + 1) * PER_PAGE} more not shown on this page` });
+  return menu(id, fit(`${placeholder} · page ${p + 1}/${pages} (${options.length})`, 150), [...shown, ...nav], { ...opts, min: 0, max: Math.min(opts.max ?? 1, shown.length) });
+}
+/** A page entry was picked: remember the new page. Returns true when the pick was (only) a page turn. */
+function turnPage(i) {
+  const v = (i.values ?? []).find((x) => String(x).startsWith(PAGE_NAV));
+  if (v === undefined) return false;
+  pageState.set(pageKey(i, i.customId), Math.max(0, Number(String(v).slice(PAGE_NAV.length)) || 0));
+  if (pageState.size > 5000) pageState.delete(pageState.keys().next().value);
+  return true;
+}
+/** The real picks (page entries removed). */
+const picked = (i) => (i.values ?? []).filter((x) => !String(x).startsWith(PAGE_NAV));
+/**
+ * For dropdowns that hold a whole selection (e.g. "who is here"): the new full selection, changing only the people
+ * on the page that was shown. Everyone on other pages keeps their state.
+ */
+function mergePicks(i, id, options, before) {
+  const shown = new Set(onPage(i, id, options).map((o) => String(o.value)));
+  const now = new Set(picked(i).map(String));
+  return [...new Set([...before.map(String).filter((v) => !shown.has(v)), ...[...now].filter((v) => shown.has(v))])];
+}
 const linkButton = (url, label, emoji) => { const b = new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel(fit(label, 80)); if (emoji) b.setEmoji(emoji); return b; };
 
 /** A private screen: one embed + rows (nulls dropped, max 5). */
@@ -56,4 +103,4 @@ const note = (title, lines, kind = 'info', n) => card({ title, kind, lines: Arra
 const say = (i, title, lines, kind = 'info', rows = [], opts) => show(i, screen(note(title, lines, kind), rows), opts);
 const sayNew = (i, title, lines, kind = 'info', rows = []) => show(i, screen(note(title, lines, kind), rows), { fresh: true });
 
-module.exports = { E, textField, selectField, modal, text, picks, menu, linkButton, screen, show, say, sayNew, note, card, buttons, fit, ts, ButtonStyle, ActionRowBuilder, ButtonBuilder };
+module.exports = { E, PAGE_NAV, PER_PAGE, pagedMenu, turnPage, picked, onPage, mergePicks, textField, selectField, modal, text, picks, menu, linkButton, screen, show, say, sayNew, note, card, buttons, fit, ts, ButtonStyle, ActionRowBuilder, ButtonBuilder };

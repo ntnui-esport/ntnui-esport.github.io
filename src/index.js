@@ -7,28 +7,44 @@ const { Client, GatewayIntentBits, Partials, Events, MessageFlags, ActivityType 
 const { autoDefer } = require('./util/defer');
 const store = require('./store');
 const { fail } = require('./util/embeds');
-const { report, tickStarted, tickDone } = require('./util/safe');
+const { report, describe, redact } = require('./util/safe');
+const { createScheduler, setShared } = require('./util/scheduler');
+const alerts = require('./util/alerts');
+
+// Logs never show secrets or the contents of failed Discord requests (message text, form answers): every error
+// object printed anywhere in the bot goes through the same safe description.
+for (const level of ['error', 'warn']) {
+  const original = console[level].bind(console);
+  console[level] = (...args) => original(...args.map((a) => (a instanceof Error || (a && typeof a === 'object' && a.stack && a.message) ? describe(a) : typeof a === 'string' ? redact(a) : a)));
+}
 
 store.load();
-const modules = require('./modules');
+const RECOVERY = store.status().recovery; // the data couldn't be loaded: start in maintenance mode (see below)
+const modules = RECOVERY ? [] : require('./modules');
 
 if (!process.env.DISCORD_TOKEN) {
   console.error('DISCORD_TOKEN is missing — copy bot.env.example to bot.env and fill it in.');
   process.exit(1);
 }
 
-// Safety nets: log problems instead of letting one bad event take the whole bot offline.
-// The data is saved right away after an unexpected error. If errors pile up (20 in a minute), the bot
-// stops in a controlled way (data saved first) so SparkedHost can restart it clean instead of limping on.
+// Safety nets.
+//  • A failed promise somewhere (unhandledRejection) is logged and isolated: it belongs to one click or one job.
+//  • A thrown error nobody caught (uncaughtException) means some part of the bot is in an unknown state. The data is
+//    saved at once. Network blips from Discord are tolerated; anything else counts, and after 5 in 10 minutes the bot
+//    stops in a controlled way (data saved first) so SparkedHost restarts it clean instead of limping on.
+//  • Running out of memory or disk can't be fixed from inside: the bot saves and stops (SparkedHost restarts it).
 process.on('unhandledRejection', (err) => report('unhandled', err));
 const crashes = [];
+const NETWORK = /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|other side closed|UND_ERR/i;
 process.on('uncaughtException', (err) => {
   report('uncaught', err);
   store.flush();
+  if (/heap out of memory|ENOSPC/i.test(String(err?.message))) { console.error('[bot] out of memory or disk — stopping (data saved).'); return shutdown(1); }
+  if (NETWORK.test(`${err?.code} ${err?.message}`)) return; // Discord / network hiccup: discord.js reconnects by itself
   const now = Date.now();
   crashes.push(now);
-  while (crashes.length && now - crashes[0] > 60_000) crashes.shift();
-  if (crashes.length >= 20) { console.error('[bot] too many unexpected errors in one minute — stopping (data saved). Restart the bot.'); shutdown(1); }
+  while (crashes.length && now - crashes[0] > 10 * 60_000) crashes.shift();
+  if (crashes.length >= 5) { console.error('[bot] 5 unexpected errors in 10 minutes — stopping cleanly (data saved). SparkedHost restarts it; check the console above for the cause.'); shutdown(1); }
 });
 let current = null;
 let stopping = false;
@@ -58,31 +74,31 @@ function start(withMembers) {
 
   client.once(Events.ClientReady, (c) => {
     console.log(`✅ Logged in as ${c.user.tag} — serving ${c.guilds.cache.size} server(s)`);
+    if (RECOVERY) {
+      c.user.setPresence({ status: 'dnd', activities: [{ name: '⚠️ Maintenance: data recovery needed', type: ActivityType.Custom, state: '⚠️ Maintenance: data recovery needed' }] });
+      console.error(`[bot] ⛔ started in RECOVERY MODE (${RECOVERY.reason}). Every feature is paused and nothing is saved until a good db.json is put back. See docs/BACKUPS.md → "Recovery mode".`);
+      return;
+    }
+    const s0 = store.status();
+    const notify = (a) => alerts.alert(c, a).catch(() => {});
+    if (s0.loadedFrom && s0.loadedFrom !== 'db.json') notify({ key: 'loaded-backup', kind: 'warn', title: '♻️ Data Loaded From a Backup', lines: [`The main data file couldn't be read when I started, so I loaded the backup **${s0.loadedFrom}**. Changes made after that backup may be missing. The unreadable file was kept on the server (data/db.json.corrupt-…).`] });
+    if (s0.problems?.length) notify({ key: 'integrity', kind: 'warn', title: '🩺 Data Check Found Problems', lines: [`${s0.problems.length} problem(s) in the saved data. Counters were fixed; nothing was deleted. First ones:`, ...s0.problems.slice(0, 5).map((x) => `• ${x}`), 'Details: Staff Control Centre → Bot Health.'] });
     // One module failing to start must never take the others (or the bot) down
     for (const m of modules) {
       try { const r = m.init?.(client); if (r?.catch) r.catch((err) => console.error(`[init ${m.name}]`, err)); } catch (err) { console.error(`[init ${m.name}]`, err); }
     }
 
     // One shared scheduler (every 30 s). Each module ticks on its own: a slow or stuck module never holds up
-    // the others (e.g. a hanging Discord call in one feature can't stop queue schedules or backups).
-    const busy = new Map(); // module name → when its current tick started
-    const tick = () => {
-      if (stopping) return;
-      for (const m of modules) {
-        if (!m.tick) continue;
-        const since = busy.get(m.name);
-        if (since) {
-          if (Date.now() - since > 5 * 60_000 && !m._slowWarned) { m._slowWarned = true; console.warn(`[scheduler ${m.name}] still busy after 5 minutes — its next runs are skipped until it finishes`); }
-          continue;
-        }
-        busy.set(m.name, Date.now());
-        tickStarted(m.name);
-        let failed = null;
-        Promise.resolve().then(() => m.tick(client))
-          .catch((err) => { failed = err; report(`scheduler ${m.name}`, err); })
-          .finally(() => { busy.delete(m.name); m._slowWarned = false; tickDone(m.name, failed); });
-      }
-    };
+    // the others, and a stuck module is stopped and restarted instead of blocking itself forever (src/util/scheduler.js).
+    const scheduler = createScheduler({ timeoutMs: 3 * 60_000, alert: notify });
+    for (const m of modules) if (m.tick) scheduler.add(m.name, (cl, ctx) => m.tick(cl, ctx));
+    scheduler.add('data file', () => { // saving keeps failing (disk full?) → staff hear about it
+      const st = store.status();
+      if (st.failingSince && Date.now() - st.failingSince > 5 * 60_000) notify({ key: 'save-failing', kind: 'bad', title: '💾 Saving Data Is Failing', lines: [`I haven't been able to save since <t:${Math.floor(st.failingSince / 1000)}:R> (${st.lastSaveError?.message ?? 'unknown error'}). Changes are only in memory: check the disk space in SparkedHost, then restart.`] });
+      if (st.backupCheck && !st.backupCheck.ok) notify({ key: 'backup-bad', kind: 'bad', title: '💾 A Backup Couldn\'t Be Read Back', lines: [`The backup ${st.backupCheck.file} was written but can't be read (disk problem?). Check SparkedHost → disk space.`] });
+    });
+    setShared(scheduler);
+    const tick = () => { if (!stopping) scheduler.run(client); };
     tick();
     setInterval(tick, 30_000);
 
@@ -112,6 +128,13 @@ function start(withMembers) {
   });
 
   client.on(Events.InteractionCreate, async (i) => {
+    if (RECOVERY) { // maintenance mode: say so (staff get the steps), never act on anything
+      const staff = i.memberPermissions?.has?.(1n << 5n); // Manage Server
+      const text = staff
+        ? `⛔ **The bot is in recovery mode.** Its data file couldn't be read and no backup could be loaded, so every feature is paused and nothing is saved (to protect the data).\n\n**To fix:** in SparkedHost → Files, put a good copy in \`data/db.json\` (a file from \`data/backups/\`, or the latest nightly backup file from Discord, renamed to db.json), then restart the bot. The unreadable file is kept as \`data/db.json.corrupt-…\`. Guide: docs/BACKUPS.md → "Recovery mode".`
+        : '🛠️ The bot is under maintenance right now. Please try again later.';
+      return i.isRepliable?.() ? i.reply({ content: text, flags: MessageFlags.Ephemeral }).catch(() => {}) : null;
+    }
     // Outside the server (DMs) only buttons/forms built for DMs are handled: their action starts with "dm" (e.g. ih:dmmvp:…)
     if (!i.inGuild() && !((i.isButton?.() || i.isModalSubmit?.() || i.isAnySelectMenu?.()) && /^[a-z]+:dm/.test(i.customId ?? ''))) return;
     try {
@@ -127,8 +150,9 @@ function start(withMembers) {
         return await (i.isModalSubmit() ? m.onModal?.(i) : m.onButton?.(i));
       }
     } catch (err) {
-      report(`interaction ${i.customId ?? i.commandName}`, err);
-      await fail(i, 'Something went wrong on my end. If this keeps happening, tell an admin.').catch(() => {});
+      const ref = Date.now().toString(36).slice(-5).toUpperCase(); // so staff can find this exact error in the console
+      report(`interaction ${String(i.customId ?? i.commandName).split(':').slice(0, 2).join(':')} #${ref}`, err);
+      await fail(i, `Something went wrong on my end (error #${ref}). Try again; if it keeps happening, tell an admin and mention #${ref}.`).catch(() => {});
     }
   });
 

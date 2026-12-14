@@ -74,7 +74,7 @@ async function onButton(i) {
     try { require('./inhouse')._.log(i.client, i.guildId, `♻️ <@${i.user.id}> asked to restore the backup **${id}**. It's put back the next time the bot starts.`); } catch { /* no log channel */ }
     return i.update({
       embeds: [new EmbedBuilder().setColor(colors.success).setTitle('♻️ Restore ready')
-        .setDescription(`**${id}** will be put back when the bot restarts.\n\n**Now:** SparkedHost → your server → **Console** → **Restart**.\n-# Changed your mind? Open Backups & Restore again and press **Cancel the restore** before restarting.`)],
+        .setDescription(`**${id}** will be put back when the bot restarts.${r.redacted ? '\n\n⚠️ This is a nightly copy from Discord: recruitment applications and check-in notes are not in it (they were left out for privacy). Everything else is.' : ''}\n\n**Now:** SparkedHost → your server → **Console** → **Restart**.\n-# Changed your mind? Open Backups & Restore again and press **Cancel the restore** before restarting.`)],
       components: [],
     });
   }

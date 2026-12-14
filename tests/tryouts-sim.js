@@ -383,9 +383,12 @@ const camp = (id) => St.campaign('G', id);
     check(Teams.teamIssues(c, purple).some((x) => x.level === 'block' && /only applied for Competitive/.test(x.text)), 'competitive-only on a community team not blocked');
     await press(MGR, `to:tagree:${c.id}:${purple.id}:${P(7)}`);
     check(!Teams.teamIssues(c, purple).some((x) => x.level === 'block'), 'agreement not accepted');
-    // moving never duplicates
+    // never on two teams. 1.8.0: an "add" from an outdated list no longer silently moves someone off another team
+    // (another manager may have just placed them); it's refused with a message, and Move does it on purpose.
     await press(MGR, `to:tadd:${c.id}:${purple.id}`, { values: [P(3)] });
-    check(!blue.members.some((m) => m.uid === P(3)) && purple.members.some((m) => m.uid === P(3)), 'adding to a second team did not move');
+    check(blue.members.some((m) => m.uid === P(3)) && !purple.members.some((m) => m.uid === P(3)) && /already on another team/.test(txt(MGR)), 'adding someone already on a team moved them silently');
+    await press(MGR, `to:tmove:${c.id}:${blue.id}:${P(3)}`, { values: [purple.id] });
+    check(!blue.members.some((m) => m.uid === P(3)) && purple.members.some((m) => m.uid === P(3)), 'move failed');
     await press(MGR, `to:tmove:${c.id}:${purple.id}:${P(3)}`, { values: [blue.id] });
     check(blue.members.some((m) => m.uid === P(3)) && !purple.members.some((m) => m.uid === P(3)), 'move failed');
     await press(MGR, `to:tcap:${c.id}:${blue.id}:${P(1)}`); await press(MGR, `to:trole:${c.id}:${blue.id}:${P(3)}`, { values: ['top'] });
