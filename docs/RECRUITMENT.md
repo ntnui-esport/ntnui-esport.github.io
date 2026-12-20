@@ -49,7 +49,8 @@ Every click is checked on the server side: a CS2 manager can't open League appli
    - **Session reminders** (default: 1 day and 1 hour before) and **Team channel naming** (default `{game}-{team}`)
    - **Post or move the public recruitment panel** (e.g. in #teams or #recruitment)
 3. The bot needs **Manage Channels**, **Manage Roles** (its role above the team roles), **Move Members** and
-   **Manage Events** (each game's tryout day gets a matching server event, kept in sync; test rounds never do).
+   **Manage Events** (each game's tryout day gets a matching server event, kept in sync; test rounds never do). The day
+   comes from the round's **Tryout day and start time** (Round Settings → Edit Dates) or from its sessions.
 
 ## The dashboard (start here)
 

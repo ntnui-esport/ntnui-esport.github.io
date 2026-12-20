@@ -143,8 +143,8 @@ function sessionScreen(i, c, s, top) {
 
 function sessionModal(c, s) {
   return U.modal(s ? `to:m:sedit:${c.id}:${s.id}` : `to:m:snew:${c.id}`, s ? `Edit Session #${s.no}` : 'Create Tryout Session', [
-    U.textField('day', 'Date', { value: s ? DateTime.fromMillis(s.start, { zone: TZ }).toFormat('dd.MM.yyyy') : '', placeholder: 'DD.MM.YYYY, e.g. 20.01.2027', max: 12 }),
-    U.textField('from', 'Start time', { value: s ? hhmm(s.start) : '18:00', placeholder: '18:00', max: 5 }),
+    U.textField('day', 'Date', { value: (s?.start ?? c.tryoutAt) ? DateTime.fromMillis(s?.start ?? c.tryoutAt, { zone: TZ }).toFormat('dd.MM.yyyy') : '', placeholder: 'DD.MM.YYYY, e.g. 20.01.2027', max: 12 }),
+    U.textField('from', 'Start time', { value: s ? hhmm(s.start) : c.tryoutAt ? hhmm(c.tryoutAt) : '18:00', placeholder: '18:00', max: 5 }),
     U.textField('to', 'End time (optional)', { value: s && !s.openEnd ? hhmm(s.end) : '', placeholder: 'Leave empty: no fixed end', max: 5, required: false, hint: 'Tryouts usually have a start time only' }),
     U.textField('plan', 'Planned game times (optional)', { value: s ? (s.plan ?? []).map(hhmm).join(', ') : '', placeholder: '18:00, 19:00, 20:00, 21:00 (empty = one every hour)', max: 120, required: false, hint: 'You can always add, move or cancel games on the day' }),
     U.textField('notes', 'Instructions for players (optional)', { value: s?.notes, long: true, max: 500, required: false, placeholder: 'e.g. Join the waiting room 10 minutes early. Have your client updated.' }),

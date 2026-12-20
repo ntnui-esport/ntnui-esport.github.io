@@ -141,15 +141,30 @@ const camp = (id) => St.campaign('G', id);
   let c;
   await step('create + open a round', async () => {
     await press(MGR, 'to:new'); modalOf(MGR);
-    await submitModal(MGR, 'to:m:new', { name: 'Spring 2027', deadline: '01.12.2099 23:59', announce: '10.12.2099 18:00', req: 'NTNUI membership' }, { game: ['lol'] });
+    await submitModal(MGR, 'to:m:new', { name: 'Spring 2027', tryout: '16.12.2099 14:00', deadline: '01.12.2099 23:59', announce: '10.12.2099 18:00' }, { game: ['lol'] });
     c = St.campaigns('G')[0];
     check(c && c.game === 'lol' && c.status === 'draft', 'round not created');
+    // the tryout day set on the round: shown everywhere and in the server's Events before any session exists
+    const Ev0 = require('../src/modules/tryouts/events');
+    await new Promise((r) => setImmediate(r));
+    check(c.tryoutAt && events.size === 1 && [...events.values()][0].name === '🎮 League of Legends Tryouts' && +[...events.values()][0].scheduledStartTime === c.tryoutAt, `round tryout time made no server event (${events.size})`);
+    check(/planned start time/.test([...events.values()][0].description), 'round-only event should say planned start time');
+    check(/Tryout:/.test(txt(MGR)), 'Round Settings does not show the tryout time');
+    await press(MGR, `to:dash:${c.id}`); check(!/No tryout day and start time/.test(txt(MGR)), 'dashboard asks for a tryout time that is set');
+    const pubR = require('../src/modules/tryouts/web/views').publicRound({ ...c, status: 'open' });
+    check(pubR.sessions.length === 1 && pubR.sessions[0].start === c.tryoutAt && pubR.tryoutAt === c.tryoutAt, 'website does not show the round tryout time');
+    await press(MGR, `to:snew:${c.id}`); check(/16\.12\.2099/.test(JSON.stringify(modalOf(MGR))) && /14:00/.test(JSON.stringify(modalOf(MGR))), 'new session form not prefilled from the round tryout time');
+    const keep = c.tryoutAt; c.tryoutAt = null; await Ev0.syncCampaign(client, 'G', c);
+    check(events.size === 0, 'event stayed after the round tryout time was removed');
+    await press(MGR, `to:dash:${c.id}`); check(/No tryout day and start time/.test(txt(MGR)), 'dashboard does not ask for the tryout time');
+    void keep;
     await press(CSM, `to:dash:${c.id}`); check(/Only Tryout Managers for League/.test(txt(CSM)), 'a CS2 manager could open the League round');
     await press(MGR, `to:copen:${c.id}`); check(c.status === 'open', 'applications not opened');
     await press(BOARD, 'to:postpanel', { values: ['PANEL'] });
     check(chans.PANEL.sent.length === 1 && /Apply/.test(JSON.stringify(chans.PANEL.sent[0])), 'public panel not posted');
     await press(BOARD, 'to:postpanel', { values: ['PANEL'] }); check(chans.PANEL.sent.length === 1, 'posting again made a second panel');
     check(!/TEST/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel shows something it should not');
+    { const pm = JSON.stringify(Apply.panelMessage('G')); check(pm.includes(`to:apply:${c.id}`) && /Apply: LoL/.test(pm) && (pm.match(/Requirements:/g) ?? []).length === 1, 'public panel has no per-game Apply button / repeats shared texts'); }
     report.push('rounds: create, open, per-game access ✓ · public panel posted once, refresh in place ✓');
   });
 

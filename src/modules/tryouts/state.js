@@ -10,7 +10,7 @@
 //   campaigns  { c1: Campaign, … }        one recruitment round for one game
 //
 // Campaign: { id, name, game, status (draft · open · closed · completed · archived), test, opensAt, deadline, announceAt,
-//   tracks, requirements, contact, faq, createdAt, createdBy,
+//   tryoutAt (the game's fixed tryout day + planned start time, set on the round; sessions can refine it), tracks, requirements, contact, faq, createdAt, createdBy,
 //   apps { userId: Application }, drafts { userId: unfinished application }, sessions { s1: Session }, teams { t1: Team },
 //   counters { session, team }, announcement { intro, outro, publishedAt, … } }
 //
@@ -20,6 +20,8 @@
 const { PermissionFlagsBits: PF } = require('discord.js');
 const store = require('../../store');
 const { GAMES } = require('./games');
+const { DateTime } = require('luxon');
+const { TZ } = require('../../util/time');
 
 const TRACKS = {
   competitive: { label: 'Competitive Teams', short: 'Competitive', emoji: '🏆', blurb: 'Organised competition and structured practice.' },
@@ -80,7 +82,7 @@ function newCampaign(gid, fields) {
   const id = `c${++r.counter}`;
   const c = {
     id, name: fields.name, game: fields.game, status: 'draft', test: !!fields.test,
-    opensAt: fields.opensAt ?? null, deadline: fields.deadline ?? null, announceAt: fields.announceAt ?? null,
+    opensAt: fields.opensAt ?? null, deadline: fields.deadline ?? null, announceAt: fields.announceAt ?? null, tryoutAt: fields.tryoutAt ?? null,
     tracks: fields.tracks ?? ['competitive', 'community'], requirements: fields.requirements ?? '', contact: fields.contact ?? '', faq: fields.faq ?? '',
     createdAt: Date.now(), createdBy: fields.by ?? null,
     apps: {}, drafts: {}, sessions: {}, teams: {}, counters: { session: 0, team: 0 }, announcement: {},
@@ -281,6 +283,18 @@ function counts(c) {
 const rankLine = (r) => (r?.text ? `${r.text}${r.source ? ` · ${SOURCE[r.source] ?? r.source}` : ''}` : '—');
 const shortRank = (r) => r?.text ?? '—';
 const sessionsSorted = (c) => Object.values(c.sessions ?? {}).sort((a, b) => a.start - b.start);
+/**
+ * The round's upcoming tryout times: every planned or live session, plus the round's own tryout time (c.tryoutAt) when
+ * no session is planned on that day yet. So a round shows its tryout day (panel, website, server event) as soon as the
+ * time is set on the round, before any session exists. Each entry: { start, end (ms or null), live, fromRound, s }.
+ */
+function tryoutTimes(c, { now = Date.now(), openEndMs = 3 * 3_600_000 } = {}) {
+  const day = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('yyyy-LL-dd');
+  const out = sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status) && (s.openEnd ? s.start + openEndMs : s.end) > now)
+    .map((s) => ({ start: s.start, end: s.openEnd ? null : s.end, live: s.status === 'live', fromRound: false, s }));
+  if (c?.tryoutAt && c.tryoutAt + openEndMs > now && !out.some((x) => day(x.start) === day(c.tryoutAt))) out.push({ start: c.tryoutAt, end: null, live: false, fromRound: true, s: null });
+  return out.sort((a, b) => a.start - b.start);
+}
 const displayName = (a) => a?.name ?? 'Unknown';
 const userLabel = (a) => (isFake(a.uid) ? `${a.name} (test)` : `<@${a.uid}>`);
 
@@ -302,5 +316,5 @@ module.exports = {
   FAKE_PREFIX, fakeId, isFake, reachable,
   hasRole, isAdmin, isManager, managedGames, canManageCampaign,
   activeApps, wantsCompetitive, wantsCommunity, invitesOf, currentInvite, trialsOf, teamOf, stage, applicantStage, outcomeOf, activeGamesOf, counts,
-  rankLine, shortRank, sessionsSorted, displayName, userLabel, addUpdate, history,
+  rankLine, shortRank, sessionsSorted, tryoutTimes, displayName, userLabel, addUpdate, history,
 };

@@ -3,6 +3,18 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.10.0 · Tryout day on the round + one Apply button per game (December 2026)
+
+- Each recruitment round now has its own **Tryout day and start time** (Round Settings → Edit Dates). As soon as it is
+  set, the game's tryout day shows on the public panel, on the website and as a server event, before any session
+  exists. A session created later on the same day takes over (and is prefilled with that day and time).
+- The dashboard asks for the tryout time while it is missing, and shows a server-event problem (e.g. the missing
+  Manage Events permission) at the top.
+- Requirements moved from Edit Dates to **Requirements & FAQ** (the date form had no room left).
+- Public Team Recruitment panel: games in game order, one compact block each (deadline + tryout time), the shared
+  texts (tracks, announcement day, requirements) said once, and a separate **Apply** button per game.
+- No `npm install`, no `npm run deploy`.
+
 ## 1.9.9 · Server events for tryout days (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset. Only `src` (and docs) changed. The bot needs **Manage Events**.

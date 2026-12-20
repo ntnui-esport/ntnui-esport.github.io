@@ -1,6 +1,6 @@
 // Discord server events for tryout days: each game's tryout day (all planned or live sessions of a real, non-test
 // round on the same date) gets ONE matching event in the server's Events list, e.g. "🎮 League of Legends Tryouts"
-// on Sat 16 Jan from the first session's start time. It is kept in sync by the tryouts tick and right after a manager
+// on Sat 16 Jan from the tryout time set on the round (or the first session's start time). It is kept in sync by the tryouts tick and right after a manager
 // creates, edits, cancels or ends a session: a moved session moves the event, a day with no sessions left (cancelled,
 // ended, archived round) loses its event, and an event deleted by hand is made again.
 //
@@ -12,32 +12,34 @@ const { DateTime } = require('luxon');
 const store = require('../../store');
 const { TZ } = require('../../util/time');
 const { GAMES } = require('./games');
+const S = require('./state');
 
 const OPEN_END_MS = 3 * 3_600_000; // Discord needs an end time; start-time-only sessions count as 3 hours
 const SITE = 'https://ntnuiesport.com/tryouts/';
 
-const endOf = (s) => (s.openEnd ? s.start + OPEN_END_MS : s.end);
 const dayKey = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('yyyy-LL-dd');
 const roundWanted = (c) => !c.test && !['archived', 'completed'].includes(c.status);
 
-/** The tryout days a round should have events for: { day: { start, end, sessions[] } }. */
+/** The tryout days a round should have events for: { day: { start, end, sessions[], open } }. A day comes from the
+ *  round's own tryout time (set in Round Settings) or from its sessions; sessions on that day take over its times. */
 function days(c) {
   const out = {};
   if (!roundWanted(c)) return out;
-  for (const s of Object.values(c.sessions ?? {})) {
-    if (!['planned', 'live'].includes(s.status) || endOf(s) <= Date.now()) continue;
-    const k = dayKey(s.start);
-    const d = (out[k] ??= { start: s.start, end: endOf(s), sessions: [] });
-    d.start = Math.min(d.start, s.start);
-    d.end = Math.max(d.end, endOf(s));
-    d.sessions.push(s);
+  for (const t of S.tryoutTimes(c, { openEndMs: OPEN_END_MS })) {
+    const end = t.end ?? t.start + OPEN_END_MS;
+    const k = dayKey(t.start);
+    const d = (out[k] ??= { start: t.start, end, sessions: [], open: false });
+    d.start = Math.min(d.start, t.start);
+    d.end = Math.max(d.end, end);
+    if (t.s) d.sessions.push(t.s);
+    if (!t.end) d.open = true;
   }
   return out;
 }
 
 function spec(c, day) {
   const g = GAMES[c.game];
-  const open = day.sessions.some((s) => s.openEnd);
+  const open = day.open;
   const lines = [
     `${g.name} tryouts for NTNUI E-Sport (${c.name}).`,
     open ? 'The time shown is the planned start time.' : null,

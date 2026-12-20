@@ -24,51 +24,70 @@ const IHCore = () => require('../inhouse/core');
 
 // ── Public panel ─────────────────────────────────────────────
 const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : null);
-function campaignBlock(c) {
+/** One game, compact: its name, then one line with where applications stand, the tryout time and the announcement. */
+function campaignBlock(c, { withName = true } = {}) {
   const g = GAMES[c.game];
   const open = S.acceptsApplications(c);
-  const sessions = S.sessionsSorted(c).filter((s) => s.status !== 'cancelled');
-  let when;
-  if (c.status === 'completed') when = `🏁 **Teams announced**${c.announcement?.publishedAt ? ` ${d(c.announcement.publishedAt)}` : ''}. Thank you to everyone who applied!`;
-  else if (open) when = `🟢 **Applications open**${c.deadline ? ` until ${d(c.deadline, 'f')} (${d(c.deadline, 'R')})` : ''}`;
-  else if (c.status === 'open' && c.opensAt && Date.now() < c.opensAt) when = `⚪ **Applications open ${d(c.opensAt, 'f')}**`;
-  else when = `🟡 **Applications closed**${c.deadline ? ` ${d(c.deadline)}` : ''}`;
-  const lines = [`## ${g.logo()} ${c.name}`, when];
-  if (sessions.length && c.status !== 'completed') lines.push(`📅 Tryouts: ${sessions.slice(0, 4).map((s) => d(s.start, 'f')).join(' · ')}${sessions.length > 4 ? ` +${sessions.length - 4} more` : ''}`);
-  if (c.announceAt && c.status !== 'completed') lines.push(`📣 Teams announced: ${d(c.announceAt)}`);
-  if (c.status !== 'completed') {
-    const tracks = c.tracks.map((t) => `${S.TRACKS[t].emoji} **${S.TRACKS[t].label}**: ${S.TRACKS[t].blurb}`);
-    lines.push('', ...tracks);
-    if (c.tracks.length > 1) lines.push('-# Apply for one track or both. Community applicants may be placed without a tryout.');
-    if (c.requirements) lines.push(`**Requirements:** ${U.fit(c.requirements, 300)}`);
-  }
+  const times = c.status === 'completed' ? [] : S.tryoutTimes(c);
+  const bits = [];
+  if (c.status === 'completed') bits.push(`🏁 Teams announced${c.announcement?.publishedAt ? ` ${d(c.announcement.publishedAt)}` : ''}. Thank you to everyone who applied!`);
+  else if (open) bits.push(`🟢 Apply by ${c.deadline ? `${d(c.deadline, 'f')} (${d(c.deadline, 'R')})` : 'the deadline'}`);
+  else if (c.status === 'open' && c.opensAt && Date.now() < c.opensAt) bits.push(`⚪ Applications open ${d(c.opensAt, 'f')}`);
+  else bits.push('🟡 Applications closed');
+  if (times.length) bits.push(`📅 Tryout ${times.slice(0, 3).map((t) => `${t.live ? '🔴 ' : ''}${d(t.start, 'f')}`).join(' · ')}${times.length > 3 ? ` +${times.length - 3}` : ''}`);
+  return `### ${g.logo()} ${g.name}${withName ? ` · ${c.name}` : ''}\n${bits.join('\n')}`;
+}
+
+/** Things every round shares (tracks, requirements, announcement day) are said once, under the games. */
+function sharedBlock(list) {
+  const live = list.filter((c) => c.status !== 'completed');
+  if (!live.length) return null;
+  const tracks = ['competitive', 'community'].filter((t) => live.some((c) => c.tracks.includes(t)));
+  const lines = tracks.map((t) => `${S.TRACKS[t].emoji} **${S.TRACKS[t].label}**: ${S.TRACKS[t].blurb}`);
+  if (tracks.length > 1) lines.push('-# Apply for one track or both. Community applicants may be placed without a tryout.');
+  const ann = [...new Set(live.map((c) => c.announceAt).filter(Boolean))];
+  if (ann.length === 1) lines.push(`📣 **Teams announced:** ${d(ann[0])}`);
+  const req = live.map((c) => c.requirements).filter(Boolean);
+  const common = req.sort((x, y) => req.filter((r) => r === y).length - req.filter((r) => r === x).length)[0];
+  if (common) lines.push(`**Requirements:** ${U.fit(common, 300)}`);
   return lines.join('\n');
 }
 
 function panelMessage(gid, { only = null } = {}) {
-  const list = only ? [only] : S.publicCampaigns(gid).slice(0, 5);
+  const { ORDER } = require('./games');
+  const list = only ? [only] : S.publicCampaigns(gid).sort((x, y) => ORDER.indexOf(x.game) - ORDER.indexOf(y.game) || (y.createdAt ?? 0) - (x.createdAt ?? 0)).slice(0, 10);
+  const names = [...new Set(list.map((x) => x.name))];
+  const sameName = names.length === 1;
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
   const c = new ContainerBuilder().setAccentColor(colors.primary)
     .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(BANNER)))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. With Competitive and Community Teams, we'll try to find a place for every rank.`));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${sameName ? ` · ${names[0]}` : ''}${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. With Competitive and Community Teams, we'll try to find a place for every rank.`));
   if (!list.length) {
     c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent('No recruitment is running right now. New rounds are announced here and in the announcements channel.'));
   }
-  let used = 400; // header, contact line and buttons
+  let used = 900; // header, shared texts, contact line and buttons
   let hidden = 0;
+  const blocks = [];
   for (const camp of list) {
-    const block = campaignBlock(camp);
+    const block = campaignBlock(camp, { withName: !sameName });
     if (used + block.length > 3800) { hidden++; continue; } // Discord allows 4000 characters of text per message
     used += block.length;
-    c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent(block));
+    blocks.push(block);
   }
-  if (hidden) c.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# +${hidden} more recruitment round${hidden > 1 ? 's' : ''}: press Apply to see all games.`));
+  if (blocks.length) c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent(blocks.join('\n')));
+  if (hidden) c.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# +${hidden} more recruitment round${hidden > 1 ? 's' : ''}: see the Tryouts page on the website.`));
+  const shared = sharedBlock(list);
+  if (shared) c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent(shared));
   const contact = list.map((x) => x.contact).find(Boolean);
-  if (contact) c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Questions? ${U.fit(contact, 300)}`));
-  const anyOpen = list.some(S.acceptsApplications);
+  if (contact) c.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Questions? ${U.fit(contact, 300)}`));
   const suffix = only ? `:${only.id}` : '';
-  c.addSeparatorComponents(sep()).addActionRowComponents(new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`to:apply${suffix}`).setLabel('Apply').setEmoji('📝').setStyle(ButtonStyle.Success).setDisabled(!anyOpen),
+  // One Apply button per game (in game order), so nobody has to pick their game in a second step
+  const applyBtns = list.filter((x) => x.status !== 'completed').map((x) => new ButtonBuilder().setCustomId(`to:apply:${x.id}`)
+    .setLabel(`Apply: ${list.filter((y) => y.game === x.game).length > 1 ? `${GAMES[x.game].short} ${U.fit(x.name, 20)}` : GAMES[x.game].short}`)
+    .setEmoji(GAMES[x.game].logo()).setStyle(ButtonStyle.Success).setDisabled(!S.acceptsApplications(x)));
+  c.addSeparatorComponents(sep());
+  for (let k = 0; k < applyBtns.length && k < 10; k += 5) c.addActionRowComponents(new ActionRowBuilder().addComponents(applyBtns.slice(k, k + 5)));
+  c.addActionRowComponents(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`to:mine${suffix}`).setLabel('View My Application').setEmoji('📋').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(`to:faq${suffix}`).setLabel('FAQ').setEmoji('❔').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`to:contact${suffix}`).setLabel('Contact Tryout Managers').setEmoji('✉️').setStyle(ButtonStyle.Secondary),

@@ -34,7 +34,7 @@ function canOpenApplications(c) {
   if (!c) return no('not_found', 'That recruitment round no longer exists.');
   if (FINAL_ROUND.includes(c.status) || publishing(c)) return no('closed', `This round is ${c.status === 'archived' ? 'archived' : 'finished (teams announced)'} and can't be reopened. Use Copy as New Round instead.`);
   if (c.status === 'open') return no('closed', 'Applications are already open.');
-  if (!c.deadline && !c.test) return no('invalid', 'Set an application deadline first (Edit Dates & Texts).');
+  if (!c.deadline && !c.test) return no('invalid', 'Set an application deadline first (Round Settings → Edit Dates).');
   if (c.deadline && c.deadline < Date.now()) return no('invalid', 'The deadline has passed. Set a new one first.');
   return null;
 }
