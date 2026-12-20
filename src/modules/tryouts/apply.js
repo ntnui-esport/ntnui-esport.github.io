@@ -50,7 +50,7 @@ function panelMessage(gid, { only = null } = {}) {
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
   const c = new ContainerBuilder().setAccentColor(colors.primary)
     .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(BANNER)))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. Competitive and Community Teams: there's a place for every rank.`));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. With Competitive and Community Teams, we'll try to find a place for every rank.`));
   if (!list.length) {
     c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent('No recruitment is running right now. New rounds are announced here and in the announcements channel.'));
   }
@@ -252,7 +252,7 @@ const siteUrl = () => (process.env.RECRUIT_SITE_URL || '').replace(/[#?].*$/, ''
 // ── FAQ ──────────────────────────────────────────────────────
 function faqScreen(c) {
   const g = c ? GAMES[c.game] : null;
-  const lines = S.FAQ.map((x) => `**${x.q}** ${x.a}`);
+  const lines = S.FAQ.flatMap((x, k) => [...(k ? [''] : []), `**${x.q}**`, x.a]);
   if (c?.faq) lines.push('', U.fit(c.faq, 1200));
   return U.screen(U.note(`❔ Team Recruitment FAQ${g ? ` · ${g.name}` : ''}`, lines, 'info', 'Something else? Use Contact Tryout Managers.'));
 }

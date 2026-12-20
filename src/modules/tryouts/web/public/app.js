@@ -454,7 +454,7 @@
     if (kind === 'contact') return act('POST', base + '/contact', { message: f.elements.message.value }).then(function (r) { done(r, 'Message sent. The Tryout Managers answer on Discord.'); });
     if (kind === 'resched') {
       var picks = Array.prototype.slice.call(f.querySelectorAll('input[name="canAttend"]:checked')).map(function (el) { return el.value; });
-      return act('POST', base + '/invites/' + encodeURIComponent(f.getAttribute('data-sid')) + '/reschedule', { ver: f.getAttribute('data-ver'), note: f.elements.note.value, canAttend: picks }).then(function (r) { done(r, 'Thanks for letting us know. The Tryout Managers will contact you.'); });
+      return act('POST', base + '/invites/' + encodeURIComponent(f.getAttribute('data-sid')) + '/reschedule', { ver: f.getAttribute('data-ver'), note: f.elements.note.value, canAttend: picks }).then(function (r) { done(r, 'Thanks for letting us know. The Tryout Managers will try to get back to you.'); });
     }
   });
   // Coming back to the tab: pick up changes made on Discord meanwhile (not while typing in a form)

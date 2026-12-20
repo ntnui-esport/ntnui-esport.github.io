@@ -323,7 +323,7 @@ async function onRescheduleModal(i, parts) {
     const e = U.note('Invitation Closed', `${res.error} Check My Application for the latest.`, 'quiet');
     return dm ? i.reply({ embeds: [e] }) : U.show(i, U.screen(e));
   }
-  const text = 'Thanks for letting us know. The Tryout Managers will contact you. Any update also shows up in **My Application**.';
+  const text = 'Thanks for letting us know. The Tryout Managers will try to get back to you. Any update also shows up in **My Application**.';
   if (dm) return i.update?.({ embeds: [U.note('🔁 Thanks for Letting Us Know', text)], components: [] }).catch(() => i.reply({ embeds: [U.note('🔁 Thanks for Letting Us Know', text)] }));
   return U.show(i, Apply().mineScreen(gid, c, i.user.id, `🔁 ${text}`));
 }
