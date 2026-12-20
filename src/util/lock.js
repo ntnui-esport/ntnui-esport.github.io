@@ -16,7 +16,9 @@ async function withLock(key, fn) {
   chains.set(key, tail);
   await before.catch(() => {});
   try { return await fn(); } finally {
-    release();
+    // Let the caller finish storing what fn returned (e.g. the new message id) before the next job re-reads it:
+    // the caller's code after `await withLock(...)` runs in microtasks, and setImmediate waits for all of them.
+    setImmediate(release);
     if (chains.get(key) === tail) chains.delete(key);
   }
 }
