@@ -99,6 +99,7 @@ function panelMessage(gid, game, media = null) {
     .addActionRowComponents(...chunk(joinButtons, 5).map((b) => new ActionRowBuilder().addComponents(b)))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`ih:leave:${game}`).setLabel('Leave Queue').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('ih:hub').setLabel('My Inhouse').setEmoji('🏠').setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId('cp:prefs').setLabel('My Preferences').setEmoji('🎛️').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`ih:manage:${game}`).setLabel('Manage Queue').setEmoji('⚙️').setStyle(ButtonStyle.Secondary),
     ));

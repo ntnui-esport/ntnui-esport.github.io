@@ -358,7 +358,7 @@ function registrationPanel() {
     .setImage(BANNER);
   const row = new ActionRowBuilder().addComponents(
     ...Object.values(GAMES).map((g) => new ButtonBuilder().setCustomId(`ih:regbtn:${g.key}`).setLabel(g.name).setEmoji(g.logo).setStyle(ButtonStyle.Primary)),
-    new ButtonBuilder().setCustomId('ih:mystats').setLabel('My stats').setEmoji('📊').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('ih:hub').setLabel('My Inhouse').setEmoji('🏠').setStyle(ButtonStyle.Success),
   );
   return { embeds: [e], components: [row] };
 }
