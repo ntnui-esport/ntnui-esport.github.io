@@ -459,6 +459,7 @@ const camp = (id) => St.campaign('G', id);
     // publishing: managers can't, admins can
     await press(MGR, `to:tpubask:${c.id}`); check(/Only Recruitment Admins/.test(txt(MGR)), 'a manager could publish');
     await press(BOARD, `to:tprev:${c.id}`); check(/PREVIEW/.test(txt(BOARD)) && (last[BOARD].flags & 64), 'preview not private');
+    await press(BOARD, `to:tdmprev:${c.id}`); check(/Placed on a team/.test(txt(BOARD)) && /Not placed this round/.test(txt(BOARD)) && (last[BOARD].flags & 64), 'player message preview missing or not private');
     await press(BOARD, `to:ttext:${c.id}`); modalOf(BOARD);
     await submitModal(BOARD, `to:m:ttext:${c.id}`, { intro: 'Thank you all! Here are the teams.', outro: 'Check your team channels.' });
     // the first try fails for Purple's voice channel → nothing announced, no duplicates on retry

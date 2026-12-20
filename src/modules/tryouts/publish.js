@@ -613,4 +613,4 @@ async function tick(client, ctx) {
   }
 }
 
-module.exports = { LINK_KINDS, LINK_FIELD, LINK_TYPE, LINK_LABEL, adoptLegacy, run, repair, decideOutcomes, cancel, tick, preflight, prepareTeam, revealTeam, classify, rosterKey, rosterLocked, interrupted, isRunning, unresolvedOf, WHY, ACTIVE, _running: running };
+module.exports = { LINK_KINDS, LINK_FIELD, LINK_TYPE, LINK_LABEL, adoptLegacy, run, repair, decideOutcomes, resultText, cancel, tick, preflight, prepareTeam, revealTeam, classify, rosterKey, rosterLocked, interrupted, isRunning, unresolvedOf, WHY, ACTIVE, _running: running };

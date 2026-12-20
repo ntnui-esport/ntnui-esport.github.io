@@ -36,7 +36,7 @@ const ROUTES = {
     'afg', 'afset', 'asearch', 'aquick', 'arevn', 'abulk', 'abulkprep', 'abulkinv', 'abulkgo', 'export', 'exportgo', 'guide'],
   sessions: ['sess', 'snew', 'rs', 'rspick', 'ainvgo', 'sopen', 's', 'sedit', 'smgr', 'smgrset', 'sinv', 'sinvpick', 'sinvsend', 'sinvs', 'sinvx', 'sremind', 'scancel', 'scancelyes', 'sstart', 'sopenvc', 'sci', 'sciset', 'scivc', 'send', 'sendyes', 'sply'],
   lobby: ['rot', 'rotpick', 'rotpage', 'gnew', 'gopen', 'g', 'gmore', 'gslot', 'gfil', 'gpl', 'gclr', 'gclrt', 'gcopy', 'gtime', 'gprev', 'gnote', 'gcancel', 'gpub', 'gdisc', 'gmove', 'gret', 'gdone'],
-  teams: ['tf', 'tun', 'tnew', 'topen', 'tann', 'tprev', 'ttext', 'tpubask', 'tpubyes', 'tretry', 't', 'tedit', 'tmem', 'tdel', 'tdelyes', 'tadd', 'trole', 'tcap', 'tsub', 'tagree', 'trem', 'tmove', 'tra', 'traall', 'traone', 'traretry', 'tradis', 'tpubstop', 'tlink', 'tlinkset', 'tunlink'],
+  teams: ['tf', 'tun', 'tnew', 'topen', 'tann', 'tprev', 'tdmprev', 'ttext', 'tpubask', 'tpubyes', 'tretry', 't', 'tedit', 'tmem', 'tdel', 'tdelyes', 'tadd', 'trole', 'tcap', 'tsub', 'tagree', 'trem', 'tmove', 'tra', 'traall', 'traone', 'traretry', 'tradis', 'tpubstop', 'tlink', 'tlinkset', 'tunlink'],
   test: ['test', 'treal', 'tadd10', 'tqs', 'tcin', 'tclean', 'tcleanyes'],
 };
 const MODAL_ROUTES = {
