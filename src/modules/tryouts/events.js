@@ -7,6 +7,8 @@
 // Stored on the round: c.dayEvents = { 'YYYY-MM-DD': { eventId, hash, error } }.
 // The website's events feed reads Discord's events, so tryout days also show up there (that is intended).
 
+const fs = require('fs');
+const path = require('path');
 const { GuildScheduledEventEntityType, GuildScheduledEventPrivacyLevel } = require('discord.js');
 const { DateTime } = require('luxon');
 const store = require('../../store');
@@ -16,6 +18,15 @@ const S = require('./state');
 
 const OPEN_END_MS = 3 * 3_600_000; // Discord needs an end time; start-time-only sessions count as 3 hours
 const SITE = 'https://ntnuiesport.com/tryouts/';
+// Event covers (800x320, same style as the tryout posters; source in the project's posters folder). No dates on them,
+// so they work every semester. COVER_V goes in the hash: bump it when the pictures change and every event updates.
+const COVERS = path.join(__dirname, '..', '..', '..', 'assets', 'event-covers');
+const COVER_V = 1;
+const coverCache = {};
+function coverOf(game) {
+  if (!(game in coverCache)) { try { coverCache[game] = fs.readFileSync(path.join(COVERS, `tryouts-${game}.jpg`)); } catch { coverCache[game] = null; } }
+  return coverCache[game];
+}
 
 const dayKey = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('yyyy-LL-dd');
 const roundWanted = (c) => !c.test && !['archived', 'completed'].includes(c.status);
@@ -51,9 +62,10 @@ function spec(c, day) {
     scheduledStartTime: new Date(day.start),
     scheduledEndTime: new Date(day.end),
     entityMetadata: { location: 'NTNUI E-Sport Discord · tryout channels open shortly before' },
+    ...(coverOf(c.game) ? { image: coverOf(c.game) } : {}),
   };
 }
-const hashOf = (x) => JSON.stringify([x.name, x.description, +x.scheduledStartTime, +x.scheduledEndTime, x.entityMetadata.location]);
+const hashOf = (x) => JSON.stringify([x.name, x.description, +x.scheduledStartTime, +x.scheduledEndTime, x.entityMetadata.location, x.image ? COVER_V : 0]);
 
 async function guildOf(client, gid) {
   return client?.guilds?.cache?.get?.(gid) ?? await client?.guilds?.fetch?.(gid).catch(() => null) ?? null;
@@ -125,4 +137,4 @@ async function tick(client, ctx) {
   }
 }
 
-module.exports = { syncCampaign, tick, spec, days, dayKey, eventFor, OPEN_END_MS };
+module.exports = { coverOf, syncCampaign, tick, spec, days, dayKey, eventFor, OPEN_END_MS };

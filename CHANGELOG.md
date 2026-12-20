@@ -3,6 +3,12 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.10.1 · Cover pictures for the tryout events (December 2026)
+
+- Every game's tryout-day server event gets a cover picture in the style of the tryout posters
+  (assets/event-covers/, 800x320, no dates so they work every semester). Existing events get it on the next sync.
+- Update: upload src and assets/event-covers (the zip has both). No `npm install`, no `npm run deploy`.
+
 ## 1.10.0 · Tryout day on the round + one Apply button per game (December 2026)
 
 - Each recruitment round now has its own **Tryout day and start time** (Round Settings → Edit Dates). As soon as it is
