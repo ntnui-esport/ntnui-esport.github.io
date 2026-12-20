@@ -215,7 +215,7 @@
     if (mineCount) html += '<div class="ntr-msg ok">You have ' + (mineCount === 1 ? 'an application' : mineCount + ' applications') + ' in progress. <a href="#my-application">View My Application</a></div>';
     html += '<section class="ntr-sec" style="margin-top:0"><h2>Recruitment rounds</h2>';
     if (!rounds.length) {
-      html += '<div class="ntr-card flat"><h3>No rounds right now</h3><p>There is no recruitment round running at the moment. New rounds are announced on Discord and Instagram, usually at the start of each semester.</p><div class="ntr-btns"><a class="ntr-btn pri" href="' + esc(DISCORD) + '" target="_blank" rel="noopener">Join our Discord</a></div></div>';
+      html += '<div class="ntr-card flat"><h3>Applications are closed</h3><p>You can\'t apply right now. Want to join a team? Ask in the <strong>#recruitment</strong> channel on our Discord, and keep an eye on it: new rounds are announced there, usually at the start of each semester.</p><div class="ntr-btns"><a class="ntr-btn pri" href="' + esc(DISCORD) + '" target="_blank" rel="noopener">Go to #recruitment on Discord</a></div></div>';
     } else {
       html += '<div class="ntr-grid">' + rounds.map(roundCard).join('') + '</div>';
     }
@@ -234,7 +234,7 @@
     if (a && !a.withdrawn) btn = '<a class="ntr-btn pri" href="#my-application">View My Application</a>';
     else if (dr && !dr.editing) btn = '<a class="ntr-btn pri" href="#apply-' + esc(r.id) + '">Continue Application</a>';
     else if (r.acceptsApplications) btn = '<a class="ntr-btn pri" href="#apply-' + esc(r.id) + '">Apply</a>';
-    else btn = '';
+    else btn = '<a class="ntr-btn" href="' + esc(DISCORD) + '" target="_blank" rel="noopener">' + (r.status === 'upcoming' ? 'Questions? Ask in #recruitment' : 'Missed it? Ask in #recruitment') + '</a>';
     var sess = (r.sessions || []).slice(0, 4).map(function (s) { return esc(when(s)) + (s.live ? ' <span class="ntr-pill open" style="padding:2px 8px">live</span>' : ''); }).join('<br>');
     return '<article class="ntr-card lift">' +
       '<div class="ntr-pills"><span class="ntr-pill ' + esc(r.status) + '">' + esc(STATUS_LABEL[r.status] || r.status) + '</span>' + (r.test ? '<span class="ntr-pill test">Test round (only managers see this)</span>' : '') + '</div>' +
