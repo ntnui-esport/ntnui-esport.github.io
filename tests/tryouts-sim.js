@@ -247,7 +247,7 @@ const camp = (id) => St.campaign('G', id);
     // stage dashboard: applications are open → the green button reviews, and the attention item jumps to the filtered list
     const Mg = require('../src/modules/tryouts/manage');
     check(Mg.stageOf(c) === 'open' && /Review Applications/.test(txt(MGR)) && txt(MGR).includes(`to:af:${c.id}:st.review`), 'open-stage dashboard has no review shortcut');
-    await press(MGR, `to:af:${c.id}:st.review`); check(/Filters:.*Awaiting review/.test(txt(MGR)), 'shortcut did not open the filtered applications');
+    await press(MGR, `to:af:${c.id}:st.review`); check(/Showing:.*Awaiting review/.test(txt(MGR)), 'shortcut did not open the filtered applications');
     await press(MGR, `to:tools:${c.id}`); check(/All Tools/.test(txt(MGR)) && /Placement/.test(txt(MGR)), 'All Tools did not open');
     // a brand-new round is in the set-up stage and asks for a tryout session first
     const fresh = St.newCampaign('G', { name: 'Stage Test', game: 'lol', tracks: ['competitive'], by: BOARD, test: true });
