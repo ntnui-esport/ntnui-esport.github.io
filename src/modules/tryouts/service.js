@@ -328,7 +328,7 @@ async function answerInvite(ctx, sid, action, { note = null, canAttend = [], ver
       v.canAttend = [...new Set(list(canAttend).filter((x) => valid.has(x)))];
       delete v.reconfirm;
       if (v.canAttend.length) a.sessionAvail = [...new Set([...(a.sessionAvail ?? []), ...v.canAttend])];
-      S.addUpdate(a, `You asked for another time instead of Session #${s.no}. The Tryout Managers will send you a new invitation.`);
+      S.addUpdate(a, `You told us you can't make Session #${s.no}. The Tryout Managers will contact you.`);
     }
     try { store.persist('your answer'); } catch {
       const b = JSON.parse(before);

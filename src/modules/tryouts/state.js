@@ -50,12 +50,13 @@ const SOURCE = { verified: '✅ verified', inhouse: '🗂️ from inhouse profil
 
 /** The standard recruitment FAQ: shown in Discord (FAQ button) and on the website's Tryouts page (one source). */
 const FAQ = [
+  { q: 'Who are the teams for?', a: 'Mainly NTNU students. Not at NTNU, not a student, or an alumnus? Contact us (open a ticket on Discord) before you apply and we\'ll see what we can do.' },
   { q: 'Do I need to be good to apply?', a: 'No. We have Competitive and Community Teams, and everyone who applies gets a team.' },
   { q: 'What is the difference?', a: 'Competitive Teams train in a structured way and play organised competitions. Community Teams play organised team games with more flexible commitments. Both are real teams.' },
   { q: 'Can I apply for both?', a: 'Yes, pick Open to Both. If you aren\'t placed on a Competitive Team, we consider you for a Community Team.' },
   { q: 'Do I have to attend a tryout?', a: 'Competitive applicants are invited to a tryout session. Many Community applicants are placed without one.' },
-  { q: 'When are tryouts?', a: 'We pick a session for you from the dates you can attend and send you an invitation. Confirm it in My Application, on Discord or on the website (also if you missed the DM).' },
-  { q: 'Can\'t make it?', a: 'Press Request Another Time and we\'ll find another slot.' },
+  { q: 'When are tryouts?', a: 'Each game has a fixed tryout date and start time, shown on the Tryouts page and in the Team Recruitment panel on Discord. After you apply you get an invitation to your game\'s tryout: confirm it in My Application, on Discord or on the website (also if you missed the DM).' },
+  { q: 'Can\'t make it?', a: 'Tell us when you apply (Anything else), or press Can\'t Make It in My Application. The Tryout Managers will contact you.' },
   { q: 'When do I find out?', a: 'All teams are announced together. You also get a private message, and the result shows in My Application.' },
   { q: 'Do I need a membership?', a: 'To play on a team you need NTNUI membership and the NTNUI E-Sport kontingent.' },
 ];
@@ -208,7 +209,7 @@ function applicantStage(c, a) {
   const inv = currentInvite(c, a.uid);
   if (inv?.invite.status === 'confirmed') return { id: 'confirmed', label: `Confirmed for Session #${inv.session.no}`, dot: '🟢' };
   if (inv?.invite.status === 'pending') return { id: 'invited', label: `Invited to Session #${inv.session.no}${inv.invite.reconfirm ? ' (new time: please confirm again)' : ''}`, dot: '📨' };
-  if (inv?.invite.status === 'reschedule') return { id: 'reschedule', label: 'Asked for another time', dot: '🔁' };
+  if (inv?.invite.status === 'reschedule') return { id: 'reschedule', label: 'You told us you can\'t make it: the Tryout Managers will contact you', dot: '🔁' };
   if (c.status === 'completed' || c.status === 'archived') return { id: 'closed', label: 'Recruitment finished', dot: '⚪' };
   return { id: 'review', label: 'Awaiting review', dot: '🟡' };
 }

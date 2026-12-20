@@ -160,6 +160,16 @@ async function preflight(client, gid, c, i) {
       else if (!thing && k !== 'role') toMake++;
     }
   }
+  // the shared category for team voice channels (🧰 Setup): must exist, and Discord allows 50 channels in a category
+  const vc = await voiceCategory(client, gid, c);
+  if (S.settings(gid).teamVoiceCategoryId && !vc) errors.push('The category for team voice channels (🧰 Setup) was deleted. Choose it again, or remove it to keep voice channels in each team\'s own category.');
+  else if (vc) {
+    const newVoice = Object.values(c.teams).filter((t) => !t.linked?.voice && !voiceIsLegacy(c, t)).length;
+    const inside = guild.channels?.cache?.filter?.((x) => x.parentId === vc.id)?.size;
+    const already = Object.values(c.teams).filter((t) => t.voiceId && guild.channels?.cache?.get?.(t.voiceId)?.parentId === vc.id).length;
+    if (typeof inside === 'number' && inside - already + newVoice > 50) errors.push(`The category for team voice channels has ${inside} channels and needs room for ${newVoice - already} more: Discord allows 50 per category. Delete old voice channels there or choose another category in 🧰 Setup.`);
+    if (me && !canIn(vc, me, [P.ViewChannel, P.ManageChannels])) errors.push(`I need View Channel and Manage Channels in the category for team voice channels (<#${vc.id}>).`);
+  }
   const have = guild.channels?.cache?.size;
   if (typeof have === 'number' && have + toMake > 500) errors.push(`The server has ${have} channels and publishing needs ${toMake} more: Discord allows 500. Delete old channels, or link existing team categories.`);
   const ch = await Sessions().fetchCh(client, announceChannelId(gid, c, i));
@@ -193,6 +203,43 @@ function overwrites(client, gid, c, guild, role, { open }) {
     open ? { id: role.id, type: OverwriteType.Role, allow: teamPerms } : { id: role.id, type: OverwriteType.Role, deny: [P.ViewChannel] },
     ...[...new Set(managers)].map((id) => ({ id, type: OverwriteType.Role, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.Connect, P.Speak, P.MoveMembers] })),
   ];
+}
+// Team voice channels can instead go in ONE shared category (🧰 Setup → Category for team voice channels), so everyone
+// sees who is on voice: after the announcement the channel is visible to the whole server, but only the team (and
+// staff) can join. Before the announcement it is hidden like everything else. Test rounds never make it visible.
+async function voiceCategory(client, gid, c) {
+  const id = S.settings(gid).teamVoiceCategoryId;
+  if (!id) return null;
+  const cat = await Sessions().fetchCh(client, id);
+  return cat?.type === ChannelType.GuildCategory ? cat : null;
+}
+/** A team announced before 1.9.1 keeps its voice channel where it is. */
+const voiceIsLegacy = (c, t) => Boolean((t.opened || c.announcement?.publishedAt) && !t.categoryId && !t.linked?.category);
+/** Is this team's voice channel the "everyone can see, only the team can join" kind? */
+const sharedVoice = (gid, c, t, voice) => Boolean(voice && !t.linked?.voice && S.settings(gid).teamVoiceCategoryId && voice.parentId === S.settings(gid).teamVoiceCategoryId);
+/** After the announcement: let the whole server see the team's voice channel, but not join it. */
+async function showVoice(client, gid, c, t, guild, voice) {
+  if (c.test || !sharedVoice(gid, c, t, voice)) return;
+  await withRetry(() => voice.permissionOverwrites.edit(guild.roles.everyone.id, { ViewChannel: true, Connect: false }, { reason: `Team Recruitment: ${t.name} voice is visible to everyone, team-only to join` }));
+}
+/**
+ * Keep an existing team voice channel where 🧰 Setup says it belongs (Check & Fix Team Channels): in the shared voice
+ * category (visible to everyone once announced, team-only to join), or back in the team's own category, private again.
+ * Linked voice channels and teams announced before 1.9.1 are left alone.
+ */
+async function placeVoice(client, gid, c, t, guild) {
+  if (t.linked?.voice || voiceIsLegacy(c, t)) return;
+  const voice = await Sessions().fetchCh(client, t.voiceId);
+  if (!voice?.setParent) return;
+  const vcat = await voiceCategory(client, gid, c);
+  const reason = `Team Recruitment: ${t.name} voice channel`;
+  if (vcat) {
+    if (voice.parentId !== vcat.id) await withRetry(() => voice.setParent(vcat.id, { lockPermissions: false, reason }));
+    if (t.opened) await showVoice(client, gid, c, t, guild, voice);
+  } else if (t.categoryId && voice.parentId !== t.categoryId) {
+    await withRetry(() => voice.setParent(t.categoryId, { lockPermissions: false, reason }));
+    await withRetry(() => voice.permissionOverwrites.edit(guild.roles.everyone.id, { ViewChannel: false, Connect: null }, { reason }));
+  }
 }
 // Each team gets its OWN private category (named after the team) with its text and voice channel inside, matching
 // how the server is organised. Anything a manager linked (Team Formation → team → Link Existing) is reused as it is:
@@ -238,6 +285,8 @@ async function prepareTeam(client, gid, c, t, guild) {
     track('channel', cat.id);
     t.categoryId = cat.id; checkpoint();
   } else if (t.linked.category) await ensureStaff(client, gid, c, cat);
+  const vcat = legacy ? null : await voiceCategory(client, gid, c);
+  const parentOf = (k) => (k === 'voice' && vcat ? vcat.id : cat?.id);
   for (const [k, field, type, make] of [
     ['text', 'textId', ChannelType.GuildText, () => ({ name, type: ChannelType.GuildText })],
     ['voice', 'voiceId', ChannelType.GuildVoice, () => ({ name: `🔊 ${c.test ? 'Test ' : ''}${GAMES[c.game].short} ${t.name}`.slice(0, 90), type: ChannelType.GuildVoice })],
@@ -246,13 +295,14 @@ async function prepareTeam(client, gid, c, t, guild) {
     if (ch && ch.type !== type) ch = null;
     if (!ch && t.linked[k]) throw gone(t, k);
     if (!ch) {
-      ch = await withRetry(() => guild.channels.create({ ...make(), parent: cat?.id, permissionOverwrites: ow, reason }));
+      ch = await withRetry(() => guild.channels.create({ ...make(), parent: parentOf(k), permissionOverwrites: ow, reason }));
       track('channel', ch.id);
       t[field] = ch.id; if (k === 'text') t.welcomeId = null; checkpoint();
     } else if (t.linked[k]) await ensureStaff(client, gid, c, ch);
-    else if (cat && !cat.legacy && ch.parentId !== cat.id && ch.setParent) {
-      // made by an older version in the shared team category: move it into the team's own category, access unchanged
-      await withRetry(() => ch.setParent(cat.id, { lockPermissions: false, reason }));
+    else if (cat && !cat.legacy && parentOf(k) && ch.parentId !== parentOf(k) && ch.setParent) {
+      // made by an older version, or the voice category setting changed: move it to where it belongs now, access unchanged
+      await withRetry(() => ch.setParent(parentOf(k), { lockPermissions: false, reason }));
+      if (k === 'voice' && t.opened) await showVoice(client, gid, c, t, guild, await Sessions().fetchCh(client, ch.id));
     }
   }
   t.provisioned = true;
@@ -303,6 +353,7 @@ async function revealTeam(client, gid, c, t, guild, me, { only = null } = {}) {
     const teamPerms = { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, Connect: true, Speak: true, UseVAD: true, AttachFiles: true, EmbedLinks: true };
     const cat = await Sessions().fetchCh(client, t.categoryId);
     for (const ch of [cat, text, voice].filter(Boolean)) await withRetry(() => ch.permissionOverwrites.edit(role.id, teamPerms, { reason: `Team Recruitment: ${c.name} announced` }));
+    await showVoice(client, gid, c, t, guild, voice);
     t.opened = true;
     checkpoint();
   }
@@ -329,7 +380,7 @@ async function revealTeam(client, gid, c, t, guild, me, { only = null } = {}) {
       const roster = t.members.map((m) => `${roleLabel(c.game, m.role)} · ${S.isFake(m.uid) ? `**${c.apps[m.uid]?.name}**` : `<@${m.uid}>`}${m.captain ? ' ⭐ Captain' : ''}${m.sub ? ' (substitute)' : ''}`);
       const ping = t.members.filter((m) => S.reachable(c, m.uid)).map((m) => m.uid);
       const msg = await withRetry(() => text.send({ content: c.test ? undefined : `<@&${role.id}>`, allowedMentions: c.test ? { parse: [], users: ping } : { roles: [role.id], users: ping }, nonce: nonce(c.id, t.id, 'w'), enforceNonce: true,
-        embeds: [U.card({ title: `👋 Welcome to ${t.name}!${c.test ? ' (TEST)' : ''}`, lines: [`Your new ${S.TRACKS[t.track].short} Team for **${g.name}**.`, '', ...roster, '', `This channel and <#${voice.id}> are only for your team and the Tryout Managers.${t.members.some((m) => m.captain) ? ' Your captain organises practice times: agree on a first one this week!' : ' Agree on a first practice time this week!'}`], note: c.name })] }));
+        embeds: [U.card({ title: `👋 Welcome to ${t.name}!${c.test ? ' (TEST)' : ''}`, lines: [`Your new ${S.TRACKS[t.track].short} Team for **${g.name}**.`, '', ...roster, '', (sharedVoice(gid, c, t, voice) ? `This channel is only for your team and the Tryout Managers. Your voice channel is <#${voice.id}>: everyone can see who's in it, but only your team can join.` : `This channel and <#${voice.id}> are only for your team and the Tryout Managers.`) + `${t.members.some((m) => m.captain) ? ' Your captain organises practice times: agree on a first one this week!' : ' Agree on a first practice time this week!'}`], note: c.name })] }));
       t.welcomeId = msg?.id ?? 'sent';
     }
     t.welcomed = true;
@@ -513,7 +564,7 @@ async function repair(client, gid, c, { by = 'bot', only = null } = {}) {
         t.opened = false; // something was deleted by hand: make it again (hidden first), then open it
         await prepareTeam(client, gid, c, t, guild);
         for (const m of t.members) if (t.assign?.[m.uid]?.status === 'ok') t.assign[m.uid].status = 'pending';
-      }
+      } else await placeVoice(client, gid, c, t, guild);
       await revealTeam(client, gid, c, t, guild, me, { only });
     } catch (err) { if (isPersist(err)) throw err; problems.push(`${t.name}: ${err.code === 'GONE' ? err.message : WHY[classify(err)] ?? 'error'}`); }
   }

@@ -67,6 +67,7 @@ const mkCh = (id, o = {}) => {
     send: async (p) => { const b = render(p); limits(`send→${ch.name}`, b); ch.sent.push(b); return { id: 'm' + (++n), channelId: id, pin: async () => {} }; },
     messages: { edit: async (mid, p) => { const b = render(p); limits(`edit→${ch.name}`, b); ch.edits.push({ mid, b }); return { id: mid }; }, delete: async () => {}, fetch: async () => null },
     permissionOverwrites: { edit: async (u, v) => { ch.overwrites.push({ id: u, allow: v }); }, set: async (ow) => { ch.overwrites = ow; }, delete: async () => {} },
+    setParent: async (p) => { ch.parentId = p; },
     delete: async () => { ch.deleted = true; delete chans[id]; } };
   return ch;
 };
@@ -442,8 +443,25 @@ const camp = (id) => St.campaign('G', id);
     // publishing again does nothing new
     await press(BOARD, `to:tretry:${c.id}`);
     check(chans.ANNOUNCE.sent.length === 1 && created.filter((x) => x.kind === 'channel').length === chansAfterLegacy, 'retry after publishing duplicated something');
+    // shared category for team voice channels: voice moves there, everyone can see it, only the team can join; chat stays private
+    chans.VOICECAT = mkCh('VOICECAT', { name: 'Team Voice', type: 4 });
+    await press(BOARD, 'to:setv:teamVoiceCategoryId', { values: ['VOICECAT'] });
+    check(St.settings('G').teamVoiceCategoryId === 'VOICECAT', 'voice category setting not saved');
+    await press(BOARD, `to:tretry:${c.id}`);
+    for (const tm of [blue, purple]) {
+      const v = chans[tm.voiceId];
+      check(v.parentId === 'VOICECAT' && chans[tm.textId].parentId === tm.categoryId, `${tm.name}: voice not in the shared category, or chat moved`);
+      check(v.overwrites.some((o) => o.id === 'G' && o.allow?.ViewChannel === true && o.allow?.Connect === false), `${tm.name}: voice not visible-but-locked for everyone`);
+      check(v.overwrites.some((o) => o.id === tm.roleId && o.allow?.Connect), `${tm.name}: team can't join its voice`);
+      check(!chans[tm.textId].overwrites.some((o) => o.id === 'G' && o.allow?.ViewChannel), `${tm.name}: team chat became public`);
+    }
+    check(chans.ANNOUNCE.sent.length === 1 && created.filter((x) => x.kind === 'channel').length === chansAfterLegacy, 'moving voice channels made new channels');
+    // removing the setting puts them back in each team's own category, private again
+    await press(BOARD, 'to:setv:teamVoiceCategoryId', { values: [] });
+    await press(BOARD, `to:tretry:${c.id}`);
+    check(!St.settings('G').teamVoiceCategoryId && chans[blue.voiceId].parentId === blue.categoryId && chans[blue.voiceId].overwrites.at(-1)?.allow?.ViewChannel === false, 'voice channel not moved back / not private again');
     check(/Teams announced/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel not completed');
-    report.push('teams: drafts private ✓ · no player on two teams ✓ · competitive-only blocked until agreed ✓ · captains, subs, roles ✓ · only admins publish ✓ · failed onboarding → no announcement, retry without duplicates ✓ · roles, channels, welcome, announcement, private results ✓');
+    report.push('teams: drafts private ✓ · no player on two teams ✓ · competitive-only blocked until agreed ✓ · captains, subs, roles ✓ · only admins publish ✓ · failed onboarding → no announcement, retry without duplicates ✓ · roles, channels, welcome, announcement, private results ✓ · shared voice category: visible to all, team-only to join ✓');
   });
 
   await step('test mode', async () => {

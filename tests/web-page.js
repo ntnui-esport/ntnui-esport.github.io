@@ -24,7 +24,7 @@ const cases = [
   ['loading', null, null, '', /Loading tryouts/], ['down', 'down', null, '', /can't load right now/i], ['empty', pub([]), { signedIn: false, signIn: true }, '', /No rounds right now/i],
   ['overview', pub([round, round2]), { signedIn: false, signIn: true }, '', /League of Legends[\s\S]*Valorant[\s\S]*Opens soon/i], ['apply-signin', pub([round]), { signedIn: false, signIn: true }, '#apply-c1', /Sign in with Discord/],
   ['notmember', pub([round]), { ...meDraft, membership: 'not_member', rounds: [] }, '#apply-c1', /Join our Discord first/i],
-  ['apply-step2', pub([round]), meDraft, '#apply-c1', /Team & roles[\s\S]*Primary role/i], ['mine', pub([round]), meApp, '#my-application', /Invited to Session #01[\s\S]*Request Another Time/i],
+  ['apply-step2', pub([round]), meDraft, '#apply-c1', /Team & roles[\s\S]*Primary role/i], ['mine', pub([round]), meApp, '#my-application', /Invited to Session #01[\s\S]*Can't Make It/i],
 ];
 let failures = 0;
 (async () => {

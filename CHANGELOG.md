@@ -3,6 +3,20 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.2 · Fixed tryout times + shared team voice category (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset.
+
+- Tryout dates are fixed by the club, not picked from availability. Sessions can have a **start time only** (end
+  time optional); the bot, DMs and the website then show just the start time. Managers still change dates and times
+  with Edit Session.
+- Applicants press **Can't Make It** (was "Request Another Time"); the website and Discord explain that the tryout
+  time is fixed and the Tryout Managers will contact them. Step 3 asks "Can you attend the tryout?".
+- New optional 🧰 Setup → **Category for team voice channels**: every team's voice channel goes in that shared
+  category. After the announcement everyone can see it, only the team (and staff) can join. Team chats and team
+  categories stay private and hidden. Check & Fix Team Channels moves existing voice channels when it changes.
+- Publishing checks the voice category exists, the bot can manage it, and it has room (Discord allows 50 per category).
+
 ## 1.9.1 · Own category per team (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset.

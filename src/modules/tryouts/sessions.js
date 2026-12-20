@@ -25,6 +25,9 @@ const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : '—');
 const fmtDate = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('ccc d LLL, HH:mm');
 const fmtInput = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('dd.MM.yyyy HH:mm');
 const hhmm = (ms) => DateTime.fromMillis(ms, { zone: TZ }).toFormat('HH:mm');
+/** Sessions can have a start time only ("planned start, open end"): then the end is an estimate used internally. */
+const OPEN_END_MS = 4 * 3_600_000;
+const until = (s, fmt) => (s.openEnd ? '' : `–${fmt(s.end)}`);
 const pad = (n) => String(n).padStart(2, '0');
 
 /** "18:00" on the session's day (or "21.01 18:00" / a full date) → ms. Past midnight counts as the next day. */
@@ -54,10 +57,10 @@ function parseDay(input) {
 }
 
 // ── Session data ─────────────────────────────────────────────
-function newSession(c, { start, end, plan, notes, by }) {
+function newSession(c, { start, end, openEnd = false, plan, notes, by }) {
   c.counters ??= { session: 0, team: 0 };
   const n = ++c.counters.session;
-  const s = { id: `s${n}`, no: pad(n), start, end, plan, notes: notes || null, managers: by && !S.isFake(by) ? [by] : [], status: 'planned', invites: {}, checkedIn: {}, games: {}, gameCounter: 0, channels: {}, createdAt: Date.now(), createdBy: by };
+  const s = { id: `s${n}`, no: pad(n), start, end, openEnd: Boolean(openEnd), plan, notes: notes || null, managers: by && !S.isFake(by) ? [by] : [], status: 'planned', invites: {}, checkedIn: {}, games: {}, gameCounter: 0, channels: {}, createdAt: Date.now(), createdBy: by };
   c.sessions[s.id] = s;
   return s;
 }
@@ -87,7 +90,7 @@ function listScreen(i, c, top) {
   const lines = [];
   if (top) lines.push(top, '');
   if (!list.length) lines.push('No tryout sessions yet. Create one: pick the date and the time span, invite applicants, and organise the games on the day.');
-  for (const s of list) lines.push(`${{ planned: '📅', live: '🔴', ended: '✅', cancelled: '✖️' }[s.status]} **Session #${s.no}** · ${d(s.start, 'f')}–${hhmm(s.end)} · ${inviteSummary(s)}${Object.keys(s.games).length ? ` · ${Object.values(s.games).filter((g) => g.status === 'done').length}/${Object.values(s.games).filter((g) => g.status !== 'cancelled').length} games done` : ''}`);
+  for (const s of list) lines.push(`${{ planned: '📅', live: '🔴', ended: '✅', cancelled: '✖️' }[s.status]} **Session #${s.no}** · ${d(s.start, 'f')}${until(s, hhmm)} · ${inviteSummary(s)}${Object.keys(s.games).length ? ` · ${Object.values(s.games).filter((g) => g.status === 'done').length}/${Object.values(s.games).filter((g) => g.status !== 'cancelled').length} games done` : ''}`);
   return U.screen(U.note(`📅 Tryout Sessions · ${GAMES[c.game].short} · ${c.name}`, lines), [
     list.length ? U.menu(`to:sopen:${c.id}`, 'Open a session', list.slice(-25).map((s) => ({ label: `Session #${s.no} · ${fmtDate(s.start)}`, value: s.id, description: `${s.status} · ${inviteSummary(s)}` }))) : null,
     U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Success], [`to:rs:${c.id}`, 'Another Time Requests', '🔁', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
@@ -98,7 +101,7 @@ function sessionScreen(i, c, s, top) {
   const lines = [];
   if (top) lines.push(top, '');
   const live = s.status === 'live';
-  lines.push(`**${d(s.start, 'F')} – ${hhmm(s.end)}** · ${{ planned: '📅 Planned', live: '🔴 Live now', ended: '✅ Ended', cancelled: '✖️ Cancelled' }[s.status]}`);
+  lines.push(`**${d(s.start, 'F')}${s.openEnd ? '' : ` – ${hhmm(s.end)}`}** · ${{ planned: '📅 Planned', live: '🔴 Live now', ended: '✅ Ended', cancelled: '✖️ Cancelled' }[s.status]}`);
   lines.push(`**Responsible:** ${s.managers.length ? s.managers.map((u) => `<@${u}>`).join(', ') : '—'}`);
   if (s.channels?.textId) lines.push(`**Channels:** <#${s.channels.textId}> · <#${s.channels.waitingId}>`);
   if (s.ver) lines.push(`-# Moved ${s.ver} time${s.ver > 1 ? 's' : ''}: everyone who had confirmed was asked to confirm the new time.`);
@@ -140,8 +143,8 @@ function sessionScreen(i, c, s, top) {
 function sessionModal(c, s) {
   return U.modal(s ? `to:m:sedit:${c.id}:${s.id}` : `to:m:snew:${c.id}`, s ? `Edit Session #${s.no}` : 'Create Tryout Session', [
     U.textField('day', 'Date', { value: s ? DateTime.fromMillis(s.start, { zone: TZ }).toFormat('dd.MM.yyyy') : '', placeholder: 'DD.MM.YYYY, e.g. 20.01.2027', max: 12 }),
-    U.textField('from', 'From', { value: s ? hhmm(s.start) : '18:00', placeholder: '18:00', max: 5 }),
-    U.textField('to', 'Until', { value: s ? hhmm(s.end) : '22:00', placeholder: '22:00', max: 5 }),
+    U.textField('from', 'Start time', { value: s ? hhmm(s.start) : '18:00', placeholder: '18:00', max: 5 }),
+    U.textField('to', 'End time (optional)', { value: s && !s.openEnd ? hhmm(s.end) : '', placeholder: 'Leave empty: no fixed end', max: 5, required: false, hint: 'Tryouts usually have a start time only' }),
     U.textField('plan', 'Planned game times (optional)', { value: s ? (s.plan ?? []).map(hhmm).join(', ') : '', placeholder: '18:00, 19:00, 20:00, 21:00 (empty = one every hour)', max: 120, required: false, hint: 'You can always add, move or cancel games on the day' }),
     U.textField('notes', 'Instructions for players (optional)', { value: s?.notes, long: true, max: 500, required: false, placeholder: 'e.g. Join the waiting room 10 minutes early. Have your client updated.' }),
   ]);
@@ -150,8 +153,10 @@ function readSession(i) {
   const day = parseDay(U.text(i, 'day'));
   if (!day) return { error: `I couldn't read the date "${U.fit(U.text(i, 'day'), 20)}". Write it like 20.01.2027.` };
   const start = timeOnDay(day, U.text(i, 'from'));
-  const end = timeOnDay(day, U.text(i, 'to'));
-  if (!start || !end) return { error: 'Write the times like 18:00.' };
+  const to = U.text(i, 'to');
+  const openEnd = !to; // only a start time: the usual case for tryouts (fixed start, no fixed length)
+  const end = openEnd ? (start ? start + OPEN_END_MS : null) : timeOnDay(day, to);
+  if (!start || !end) return { error: 'Write the times like 14:00.' };
   if (end <= start) return { error: 'The session has to end after it starts.' };
   let plan = [];
   const p = U.text(i, 'plan');
@@ -159,7 +164,7 @@ function readSession(i) {
     for (const bit of p.split(/[,;\s]+/).filter(Boolean)) { const t = timeOnDay(day, bit); if (!t) return { error: `I couldn't read the game time "${U.fit(bit, 10)}".` }; plan.push(t); }
     plan.sort((a, b) => a - b);
   } else for (let t = start; t + 30 * 60_000 <= end; t += 3_600_000) plan.push(t);
-  return { start, end, plan, notes: U.text(i, 'notes') };
+  return { start, end, openEnd, plan, notes: U.text(i, 'notes') };
 }
 
 // ── Invitations ──────────────────────────────────────────────
@@ -203,14 +208,14 @@ function inviteEmbed(gid, c, s) {
   const g = GAMES[c.game];
   return U.card({
     title: `📨 You're Invited · ${g.name} Tryouts${c.test ? ' (TEST)' : ''}`,
-    lines: [`**Date:** ${d(s.start, 'D')}`, `**Time:** ${d(s.start, 't')}–${d(s.end, 't')}`, `**Session:** #${s.no}`, s.managers.length ? `**Tryout Manager${s.managers.length > 1 ? 's' : ''}:** ${s.managers.map((u) => `<@${u}>`).join(', ')}` : null,
+    lines: [`**Date:** ${d(s.start, 'D')}`, `**Time:** ${d(s.start, 't')}${s.openEnd ? ' (start)' : `–${d(s.end, 't')}`}`, `**Session:** #${s.no}`, s.managers.length ? `**Tryout Manager${s.managers.length > 1 ? 's' : ''}:** ${s.managers.map((u) => `<@${u}>`).join(', ')}` : null,
       s.notes ? `\n${U.fit(s.notes, 500)}` : null, '', 'Please confirm whether you can attend this session. You play several games during the evening; no need to confirm each one.'],
     note: `${c.name} · you can also answer in My Application on the recruitment panel`,
   });
 }
 // DM buttons carry the session's version: after the session is moved, old buttons are refused ("new time") and
 // everyone gets new ones, so nobody confirms a time that no longer exists.
-const inviteButtons = (gid, c, s) => [U.buttons([[`to:dmconf:${gid}:${c.id}:${s.id}:${s.ver ?? 0}`, 'Confirm Attendance', '✅', ButtonStyle.Success], [`to:dmresched:${gid}:${c.id}:${s.id}:${s.ver ?? 0}`, 'Request Another Time', '🔁', ButtonStyle.Secondary]])];
+const inviteButtons = (gid, c, s) => [U.buttons([[`to:dmconf:${gid}:${c.id}:${s.id}:${s.ver ?? 0}`, 'Confirm Attendance', '✅', ButtonStyle.Success], [`to:dmresched:${gid}:${c.id}:${s.id}:${s.ver ?? 0}`, 'Can\'t Make It', '🔁', ButtonStyle.Secondary]])];
 
 /** Invite applicants to a session (one at a time, so a slow DM never blocks the rest for long). Returns counts. */
 async function sendInvites(client, gid, c, s, uids, by, opts = {}) {
@@ -227,7 +232,7 @@ async function sendInvites(client, gid, c, s, uids, by, opts = {}) {
     }
     s.invites[uid] = { status: 'pending', sentAt: Date.now(), by, dm: 'sending', reminded: {}, ver: s.ver ?? 0 };
     if (a.status === 'submitted') a.status = 'reviewed';
-    S.addUpdate(a, `You're invited to tryout Session #${s.no} (${fmtDate(s.start)}). Please confirm or ask for another time.`);
+    S.addUpdate(a, `You're invited to tryout Session #${s.no} (${fmtDate(s.start)}). Please confirm, or tell us if you can\'t make it.`);
     store.save();
     const dm = await Apply().dmUser(client, uid, { embeds: [inviteEmbed(gid, c, s)], components: inviteButtons(gid, c, s) }, c);
     s.invites[uid].dm = dm;
@@ -303,7 +308,7 @@ async function applicantAnswer(i, action, gid, cid, sid, ver) {
     const others = S.sessionsSorted(c).filter((x) => x.status === 'planned' && x.id !== sid && x.start > Date.now());
     const fields = [U.textField('note', 'Anything we should know? (optional)', { long: true, max: 300, required: false, placeholder: 'e.g. I have an exam that day; any evening next week works' })];
     if (others.length) fields.push(U.selectField('can', 'Other tryout dates that work for you', others.slice(0, 25).map((x) => ({ label: `Session #${x.no} · ${fmtDate(x.start)}`, value: x.id })), { required: false, max: Math.min(25, others.length) }));
-    return i.showModal(U.modal(id, 'Request Another Time', fields));
+    return i.showModal(U.modal(id, 'Can\'t Make It', fields));
   }
   const res = await Svc.answerInvite({ client: i.client, gid, c, user: i.user, source: 'discord' }, sid, 'confirm', { ver: dm ? (ver ?? '0') : undefined });
   if (res.error) return done('Invitation Not Confirmed', res.error, 'warn');
@@ -318,8 +323,8 @@ async function onRescheduleModal(i, parts) {
     const e = U.note('Invitation Closed', `${res.error} Check My Application for the latest.`, 'quiet');
     return dm ? i.reply({ embeds: [e] }) : U.show(i, U.screen(e));
   }
-  const text = 'Thanks for letting us know. The Tryout Managers will send you an invitation for another time. It also shows up in **My Application**.';
-  if (dm) return i.update?.({ embeds: [U.note('🔁 Another Time Requested', text)], components: [] }).catch(() => i.reply({ embeds: [U.note('🔁 Another Time Requested', text)] }));
+  const text = 'Thanks for letting us know. The Tryout Managers will contact you. Any update also shows up in **My Application**.';
+  if (dm) return i.update?.({ embeds: [U.note('🔁 Thanks for Letting Us Know', text)], components: [] }).catch(() => i.reply({ embeds: [U.note('🔁 Thanks for Letting Us Know', text)] }));
   return U.show(i, Apply().mineScreen(gid, c, i.user.id, `🔁 ${text}`));
 }
 
@@ -454,7 +459,7 @@ async function tick(client, ctx) {
           if (!due.length) continue;
           for (const off of due) v.reminded[off] = Date.now();
           store.save();
-          await Apply().dmUser(client, uid, { embeds: [U.card({ title: `⏰ Tryouts ${d(s.start, 'R')} · ${GAMES[c.game].name}`, lines: [`**Session #${s.no}** starts ${d(s.start, 'F')}.`, s.channels?.waitingId ? `Join the waiting room: <#${s.channels.waitingId}>` : 'The session channels open shortly before it starts.', s.notes ? `\n${U.fit(s.notes, 400)}` : null], note: 'Can\'t make it after all? Use Request Another Time in My Application.' })] }, c);
+          await Apply().dmUser(client, uid, { embeds: [U.card({ title: `⏰ Tryouts ${d(s.start, 'R')} · ${GAMES[c.game].name}`, lines: [`**Session #${s.no}** starts ${d(s.start, 'F')}.`, s.channels?.waitingId ? `Join the waiting room: <#${s.channels.waitingId}>` : 'The session channels open shortly before it starts.', s.notes ? `\n${U.fit(s.notes, 400)}` : null], note: 'Can\'t make it after all? Press Can\'t Make It in My Application.' })] }, c);
         }
       }
     }
@@ -689,8 +694,8 @@ async function onModal(i, parts) {
     const blocked = L.canMoveSession(s, 'planned');
     if (blocked) return s ? U.show(i, sessionScreen(i, c, s, `⚠️ ${blocked.reason}`)) : U.show(i, listScreen(i, c, `⚠️ ${blocked.reason}`));
     if (v.start < Date.now() && !c.test) return U.show(i, sessionScreen(i, c, s, '⚠️ That time is in the past.'));
-    const moved = s.start !== v.start || s.end !== v.end;
-    Object.assign(s, { start: v.start, end: v.end, plan: v.plan, notes: v.notes || null });
+    const moved = s.start !== v.start || (!v.openEnd && s.end !== v.end) || Boolean(s.openEnd) !== Boolean(v.openEnd);
+    Object.assign(s, { start: v.start, end: v.end, openEnd: v.openEnd, plan: v.plan, notes: v.notes || null });
     let asked = 0;
     if (moved) {
       // a new time = a new question: everyone confirms again, reminders start over, old DM buttons stop working
@@ -700,13 +705,13 @@ async function onModal(i, parts) {
         if (!['pending', 'confirmed'].includes(inv.status) || c.apps[uid]?.status === 'withdrawn') continue;
         inv.reminded = {};
         if (inv.status === 'confirmed') { inv.status = 'pending'; inv.reconfirm = true; asked++; }
-        if (c.apps[uid]) S.addUpdate(c.apps[uid], `Session #${s.no} moved to ${fmtDate(s.start)}. Please confirm the new time (or ask for another time) in My Application.`);
+        if (c.apps[uid]) S.addUpdate(c.apps[uid], `Session #${s.no} moved to ${fmtDate(s.start)}. Please confirm the new time in My Application (or tell us if you can\'t make it).`);
         tell.push(uid);
       }
       S.history(c, i.user.id, `moved Session #${s.no} to ${fmtDate(s.start)}`);
       store.save();
       for (const uid of tell) {
-        const dm = await Apply().dmUser(i.client, uid, { embeds: [inviteEmbed(i.guildId, c, s).setTitle(`🕓 New Time · ${GAMES[c.game].name} Tryouts Session #${s.no}`).setDescription(`The session has moved to **${d(s.start, 'F')}**–${d(s.end, 't')}. Please confirm the new time, or ask for another one.`)], components: inviteButtons(i.guildId, c, s) }, c);
+        const dm = await Apply().dmUser(i.client, uid, { embeds: [inviteEmbed(i.guildId, c, s).setTitle(`🕓 New Time · ${GAMES[c.game].name} Tryouts Session #${s.no}`).setDescription(`The session has moved to **${d(s.start, 'F')}**${s.openEnd ? '' : `–${d(s.end, 't')}`}. Please confirm the new time, or tell us if you can\'t make it.`)], components: inviteButtons(i.guildId, c, s) }, c);
         if (s.invites[uid]) s.invites[uid].dm = dm;
       }
     }

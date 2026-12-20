@@ -42,6 +42,10 @@ Every click is checked on the server side: a CS2 manager can't open League appli
    - **Managers' channel**: new applications, messages from applicants, test announcements
    - **Team announcement channel**: where the final teams are announced
    - **Category for tryout sessions** (permanent teams don't need a setting: each gets its own category, see step 8)
+   - **Category for team voice channels** (optional): one shared category, e.g. "Team Voice", where every team's voice
+     channel goes. After the announcement everyone can see who is in a team's voice channel, but only that team (and
+     the staff) can join. The team chat and the team's own category stay private. Empty: voice stays in the team's
+     own category. Changing it later and pressing **Check & Fix Team Channels** moves existing team voice channels.
    - **Session reminders** (default: 1 day and 1 hour before) and **Team channel naming** (default `{game}-{team}`)
    - **Post or move the public recruitment panel** (e.g. in #teams or #recruitment)
 3. The bot needs **Manage Channels**, **Manage Roles** (its role above the team roles) and **Move Members**.
@@ -58,11 +62,15 @@ Every click is checked on the server side: a CS2 manager can't open League appli
 3. **Review**: Dashboard → **Applications**. Filter (track, status, roles, rank, season peak, sessions, trial games,
    placement), sort, open someone. On a profile: Mark Reviewed, Invite to Session, Direct Community Candidate,
    Recommendation (internal), Add Observation, History.
-4. **Sessions**: **Create Session** (date, time span, planned game times, instructions). **Invite Applicants** (25 at a
+4. **Sessions**: tryout dates are **fixed by the club**, not chosen from applicants' availability. **Create Session**
+   (date, **start time**; the end time is optional, leave it empty for "start time only"; planned game times,
+   instructions). Managers can change the date or start time later with **Edit Session** (everyone invited is asked to
+   confirm again). **Invite Applicants** (25 at a
    time, as many as you like; 🟢 = said they can attend that date). They get a DM *and* see it in My Application,
    so a closed DM never blocks them. Invitation Status shows delivery and answers; **Remind Everyone Pending**.
-5. **Applicants answer**: Confirm Attendance or Request Another Time (with a note and other dates). Requests land in
-   **Another Time Requests**: pick someone → pick a session → replacement invitation. Confirmed players get reminders.
+5. **Applicants answer**: Confirm Attendance or **Can't Make It** (with a note). Those land in **Another Time
+   Requests** so the managers can contact them; if there is another session, pick someone → pick a session →
+   replacement invitation. Confirmed players get reminders.
 6. **Tryout day**: **Start Session** opens a private session chat and a ⏳ waiting room (managers + confirmed players).
    **Check In** (pick names, or everyone in the waiting room). **New Game** → the lobby builder:
    pick a slot, then a player (picking someone already in the game swaps them), filters (checked in, hasn't played
@@ -87,7 +95,9 @@ Every click is checked on the server side: a CS2 manager can't open League appli
       **🔗 Link Existing**, Recruitment Admins): its category, chat, voice channel and/or role are then reused as they
       are, nobody already in them loses access, and the bot never deletes them (not on Delete Team, not on test
       Clean Up). Anything not linked is made new. Retries reuse whatever was already made, never duplicating.
-      Teams announced before 1.9.1 stay where they are (nothing is moved).
+      Teams announced before 1.9.1 stay where they are (nothing is moved). With a **Category for team voice channels**
+      set (🧰 Setup), the voice channel goes there instead of in the team's category: hidden until the announcement,
+      then visible to everyone but only joinable by the team.
    3. **Checks again** that every role and channel exists and the rosters didn't change.
    4. **Reveals**: the joint announcement, then the team channels open, players get their role, each team gets one
       welcome, and everyone gets a private message (placed: their team; others: a respectful thank-you, or "still being
@@ -110,11 +120,11 @@ games, and inviting someone who was just invited to the same session doesn't sen
 ## On the website
 
 Applicants can do everything from My Application on ntnuiesport.com/tryouts/ too: apply (4 steps), continue a draft
-started on Discord, edit, update availability, confirm or ask for another time, contact you, withdraw, and see the
+started on Discord, edit, update availability, confirm or say they can't make it, contact you, withdraw, and see the
 result after the announcement. It's the same application: there are never two. Applications from the website show
 "via the website" in the managers' log. Setup: docs/WEBSITE.md.
 
-What applicants see is their own status only: "Awaiting review", invited/confirmed, another time asked, withdrawn,
+What applicants see is their own status only: "Awaiting review", invited/confirmed, can't make it, withdrawn,
 then after the announcement placed / not placed / decision pending. Your notes, recommendations, the direct Community
 mark, draft teams and rank checks are never shown, on Discord or on the website.
 
