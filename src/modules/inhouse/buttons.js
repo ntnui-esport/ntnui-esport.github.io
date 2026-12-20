@@ -101,6 +101,11 @@ async function onButton(i) {
     return i.showModal(Results.reportModal(m));
   }
 
+  if (action === 'hub') { // 🏠 My Inhouse (2.0)
+    const payload = require('./hub').hubMessage(gid, i.user);
+    if (i.message?.flags?.has?.(MessageFlags.Ephemeral)) { const { flags, ...rest } = payload; return i.update(rest); }
+    return i.reply(payload);
+  }
   if (action === 'mystats') {
     const first = Profile.statsGames(gid, i.user.id)[0];
     return i.reply({ ...Profile.statsMessage(gid, i.user, first), flags: MessageFlags.Ephemeral });

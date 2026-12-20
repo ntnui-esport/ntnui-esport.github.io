@@ -171,8 +171,11 @@ async function refreshLeaderboardNow(client, gid, game) {
   const ch = await client.channels.fetch(cfg.leaderboardChannelId).catch(() => null);
   if (!ch) return;
   const payload = await leaderboardMessage(client, gid, game);
-  const edited = cfg.leaderboardMessageId ? await ch.messages.edit(cfg.leaderboardMessageId, payload).catch(() => null) : null;
+  let lastErr = null;
+  const edited = cfg.leaderboardMessageId ? await ch.messages.edit(cfg.leaderboardMessageId, payload).catch((err) => { lastErr = err; return null; }) : null;
   if (edited) return;
+  const Dc = require('../../util/dc');
+  if (lastErr && (Dc.isTransient(lastErr) || Dc.isDenied(lastErr))) return; // 2.0: a hiccup never posts a second leaderboard
   // Old-style (or deleted) leaderboard → replace it
   if (cfg.leaderboardMessageId) await ch.messages.delete(cfg.leaderboardMessageId).catch(() => {});
   const msg = await ch.send(payload).catch(() => null);

@@ -21,7 +21,7 @@ const store = require('../store');
 const { colors } = require('../config');
 const { ok, fail } = require('../util/embeds');
 const { autoDefer } = require('../util/defer');
-const { BANNER, titleCase, keepCase } = require('../util/brand');
+const { bannerFor, titleCase, keepCase } = require('../util/brand');
 
 const allModules = () => require('./index');
 const IH = () => require('./inhouse')._;
@@ -41,16 +41,16 @@ const MEMBER_COMMANDS = new Set(['stats', 'leaderboard', 'profile', 'win', 'sett
 const SECTIONS = [
   // ── Board Panel ──
   { id: 'members', panel: 'board', access: 'board', emoji: '🛡️', label: 'Members & Support', blurb: 'Board messages and warnings, member lookup, the board inbox, membership checks',
-    menus: [{ commands: ['membership:status,check,unlink,sync'] }], extra: ['inbox', 'dm', 'warn', 'warnings', 'lookup'] },
+    menus: [{ commands: ['membership:status,check,unlink,sync'] }], extra: ['inbox', 'tickets', 'lookup', 'dm', 'warn', 'warnings'] },
   { id: 'events', panel: 'board', access: 'board', emoji: '🏐', label: 'Events & EVOLLEY', blurb: 'EVOLLEY sign-up boards and event reminders',
     menus: [{ placeholder: '🏐 EVOLLEY — choose what to do', commands: ['volleyball'] }, { placeholder: '📅 Event reminders — choose what to do', commands: ['event'] }], extra: ['vbcancel'] },
   { id: 'server', panel: 'board', access: 'board', emoji: '📣', label: 'Server & Posts', blurb: 'Announcements and embeds, Twitch streamers, the weekly digest',
     menus: [{ commands: ['embed', 'twitch:add,remove,list'] }], extra: ['announce', 'digest'] },
-  { id: 'health', panel: 'board', access: 'board', emoji: '🩺', label: 'Bot Health & Backups', blurb: 'Is the bot healthy? Data file, backups, outside services, errors',
-    menus: [{ commands: ['inhouse:backup'] }], extra: ['cchealth', 'backups'] },
+  { id: 'health', panel: 'board', access: 'board', emoji: '🩺', label: 'Bot Health & Panels', blurb: 'Is the bot healthy? Every posted panel (Panel Directory), data file, backups, outside services, errors',
+    menus: [{ commands: ['inhouse:backup'] }], extra: ['cchealth', 'directory', 'backups'] },
   { id: 'setup', panel: 'board', access: 'board', emoji: '🧰', label: 'Setup', blurb: 'One-time things: board role, tickets, feedback, guidelines, moderation log, spam trap, member counters, join-to-create voice, Twitch alerts, posting the feature panels',
     menus: [{ placeholder: '🧰 Setup — choose what to set up', commands: ['ticketsetup', 'feedback-setup', 'guidelines', 'membership:autoremove', 'twitch:setup', 'modlog', 'honeypot', 'serverstats', 'tempvoice'] }],
-    extra: ['boardrole', 'postinhouse', 'postaktiv', 'posttryouts'], quiet: true },
+    extra: ['checklist', 'boardrole', 'postinhouse', 'postaktiv', 'posttryouts'], quiet: true },
   // ── Inhouse Staff Panel ──
   { id: 'ihlive', panel: 'inhouse', access: 'inhouse', emoji: '🔴', label: 'Live Matches', blurb: 'Live matches with their teams, subs, swaps, rebalancing, setting a winner, cancelling',
     menus: [{ commands: ['inhouse:matches,result,sub,swap,rebalance,cancel'] }], extra: ['cclive'] },
@@ -82,6 +82,7 @@ const QUICK = [
   ['inbox', '📥', 'Board Inbox', ButtonStyle.Primary], ['dm', '📨', 'Message Someone', ButtonStyle.Secondary],
   ['warn', '⚠️', 'Warn Someone', ButtonStyle.Secondary], ['lookup', '🔎', 'Member Lookup', ButtonStyle.Secondary],
   ['vbcancel', '❌', 'Cancel Next EVOLLEY', ButtonStyle.Secondary], ['announce', '📢', 'Post an Announcement', ButtonStyle.Secondary],
+  ['tickets', '🎫', 'Ticket Inbox', ButtonStyle.Secondary],
 ];
 const NICE = { // friendly names for the panel's actions
   'inhouse staffrole': 'Set the Inhouse Staff Role', 'inhouse setup': 'Set Up a Game', 'inhouse registerpanel': 'Post the Registration Panel',
@@ -220,6 +221,14 @@ function statusOf(gid, id) {
       return next ? `🗓️ Next shift: ${next.date.split('-').reverse().slice(0, 2).join('.')} · <@&${next.roleId}> · ${next.joining?.length ?? 0} joining` : '⚪ No upcoming shifts';
     }
     if (id === 'tryouts') return require('./tryouts/manage').statusLine(gid);
+    if (id === 'health') {
+      const st = store.status();
+      const broken = [g.board?.panelBroken, ...Object.values(g.panels ?? {}).map((r) => r?.broken), g.recruitment?.panel?.broken, ...Object.values(g.inhouse?.games ?? {}).map((c) => c?.panelBroken)].filter(Boolean).length;
+      const failing = require('../util/scheduler').sharedState().filter((j) => j.failures >= 3 || j.abandoned).length;
+      if (st.failingSince) return '🔴 The bot can\'t save its data: check the disk space';
+      if (broken || failing) return `🟡 ${[broken ? `${broken} panel${broken > 1 ? 's' : ''} need${broken > 1 ? '' : 's'} repair` : null, failing ? `${failing} background job${failing > 1 ? 's' : ''} failing` : null].filter(Boolean).join(' · ')}`;
+      return '🟢 Healthy: data saving normally, no broken panels';
+    }
     if (id === 'checkin') return require('./checkin/manage').statusLine(gid);
     if (id === 'members') {
       const tickets = Object.keys(g.tickets?.open ?? {}).length;
@@ -235,14 +244,20 @@ function panelMessage(gid) {
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
   let season = '';
   try { const st = require('./inhouse/season').status(gid); season = `-# 🏁 ${st.name}${st.startedAt ? ` · started <t:${Math.floor(st.startedAt / 1000)}:D>` : ''}${st.canUndo ? ' · ↩️ the last season end can still be undone' : ''}`; } catch { /* inhouse not loaded */ }
-  const q = (k) => { const [id, emoji, label, style] = QUICK[k]; return new ButtonBuilder().setCustomId(`bd:${id}`).setLabel(label).setEmoji(emoji).setStyle(style); };
+  const waiting = safe(() => require('./inbox').gather(null, gid)) ?? [];
+  const urgent = waiting.filter((x) => x.level === 'now').length;
+  const q = (k) => {
+    const [id, emoji, label, style] = QUICK[k];
+    const text = id === 'inbox' && waiting.length ? `${label} (${urgent ? `${urgent} urgent` : waiting.length})` : label;
+    return new ButtonBuilder().setCustomId(`bd:${id}`).setLabel(text).setEmoji(emoji).setStyle(id === 'inbox' && urgent ? ButtonStyle.Danger : style);
+  };
   const c = new ContainerBuilder().setAccentColor(colors.primary)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(BANNER)))
+    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(bannerFor('board'))))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('# 🛠️ Board Panel\nEach button opens a **private menu only you can see**.\n-# Only the board can use these buttons. For anyone else they do nothing.'))
     .addSeparatorComponents(sep())
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('**⚡ Quick Actions**'))
     .addActionRowComponents(new ActionRowBuilder().addComponents(q(0), q(1), q(2), q(3)))
-    .addActionRowComponents(new ActionRowBuilder().addComponents(q(4), q(5)))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(q(4), q(5), q(6)))
     .addSeparatorComponents(sep());
   const row = (emoji, label, text, id, style = ButtonStyle.Primary, button = 'Open') => c.addSectionComponents(new SectionBuilder()
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${emoji} ${label}**\n-# ${text}`))
@@ -282,6 +297,9 @@ const EXTRA = {
   warn: () => new ButtonBuilder().setCustomId('bd:warn').setLabel('Warn Someone').setEmoji('⚠️').setStyle(ButtonStyle.Danger),
   lookup: () => new ButtonBuilder().setCustomId('bd:lookup').setLabel('Member Lookup').setEmoji('🔎').setStyle(ButtonStyle.Secondary),
   inbox: () => new ButtonBuilder().setCustomId('bd:inbox').setLabel('Board Inbox').setEmoji('📥').setStyle(ButtonStyle.Primary),
+  tickets: () => new ButtonBuilder().setCustomId('bd:tickets').setLabel('Ticket Inbox').setEmoji('🎫').setStyle(ButtonStyle.Secondary),
+  directory: () => new ButtonBuilder().setCustomId('pd:list').setLabel('Panel Directory').setEmoji('🧭').setStyle(ButtonStyle.Primary),
+  checklist: () => new ButtonBuilder().setCustomId('pd:setup').setLabel('Setup Checklist').setEmoji('✅').setStyle(ButtonStyle.Primary),
   draftmode: (i) => {
     const mode = store.guild(i.guildId).inhouse.draftMode ?? 'discord';
     const [label, emoji] = DRAFT_MODES[mode] ?? DRAFT_MODES.discord;
@@ -494,34 +512,8 @@ async function lookupMessage(i, u) {
   return { embeds: [embed], allowedMentions: { parse: [] } };
 }
 
-// ── 📥 Board inbox: everything waiting on the board ────────
-function inboxMessage(client, gid) {
-  const items = [];
-  const links = [];
-  const g = store.guild(gid);
-  safe(() => { // aktivHverdag games to approve
-    for (const [roleId, t] of Object.entries(g.aktiv?.teams ?? {})) {
-      if (t.game && t.gameStatus === 'pending') {
-        items.push(`🎮 aktivHverdag: <@&${roleId}> wants to host **${t.game}** — approve or deny it`);
-        if (t.approvalUrl && links.length < 5) links.push(['Game approval', '🎮', t.approvalUrl]);
-      }
-    }
-  });
-  safe(() => { // duo requests waiting for staff
-    const n = Object.keys(g.inhouse?.duoPending ?? {}).length;
-    if (n) items.push(`👯 **${n} duo request${n > 1 ? 's' : ''}** waiting — approve them in the queue's ⚙️ **Manage Queue → 👯 Duo Requests**`);
-  });
-  safe(() => { // tickets, feedback, shoutouts, short aktivHverdag, stuck matches, quiet EVOLLEY — from the weekly digest
-    const d = require('./digest').gather(client, gid);
-    items.push(...d.attention);
-    for (const l of d.links) if (links.length < 5) links.push([l.label, l.emoji, l.url]);
-  });
-  const embed = new EmbedBuilder().setColor(items.length ? 0xf59e0b : colors.success).setTitle(`📥 Board Inbox${items.length ? ` (${items.length})` : ''}`)
-    .setDescription(items.length ? items.slice(0, 20).map((x) => `• ${x}`).join('\n').slice(0, 4000) : '✅ **Nothing is waiting on the board right now.** Nice!')
-    .setFooter({ text: 'Updates every time you open it' });
-  const components = links.length ? [new ActionRowBuilder().addComponents(links.map(([label, emoji, url]) => new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel(label.slice(0, 80)).setEmoji(emoji)))] : [];
-  return { embeds: [embed], components, allowedMentions: { parse: [] } };
-}
+// ── 📥 Board inbox: everything waiting on the board (2.0: src/modules/inbox.js) ──
+const inboxMessage = (client, gid) => require('./inbox').inboxMessage(client, gid);
 
 // ── Command: /panel posts the panel ────────────────────────
 const commands = [new SlashCommandBuilder().setName('panel').setDescription('Post the board panel (buttons for everything admin) in this channel')
@@ -529,20 +521,29 @@ const commands = [new SlashCommandBuilder().setName('panel').setDescription('Pos
 
 async function onCommand(i) {
   // Posting again in the same channel refreshes the panel in place; posting somewhere else moves it (never two panels)
-  const b = board(i.guildId);
-  const res = await require('./panels').placeMessage(i.client, b.panelChannelId ? { channelId: b.panelChannelId, messageId: b.panelMessageId } : null, i.channel, panelMessage(i.guildId));
-  if (!res) return fail(i, 'I couldn\'t post here — check that I can send messages in this channel.');
-  Object.assign(b, { channelId: i.channelId, panelChannelId: i.channelId, panelMessageId: res.message.id });
+  const P = require('./panels');
+  const res = await P.placeMessage(i.client, () => { const b = board(i.guildId); return b.panelChannelId ? { channelId: b.panelChannelId, messageId: b.panelMessageId } : null; },
+    i.channel, panelMessage(i.guildId), { lockKey: `panel:${i.guildId}:board` });
+  if (res.failed) return fail(i, P.placeText(res, i.channel));
+  Object.assign(board(i.guildId), { channelId: i.channelId, panelChannelId: i.channelId, panelMessageId: res.message.id, panelUpdatedAt: Date.now(), panelBroken: null });
   store.save();
   if (res.how === 'refreshed') return ok(i, 'The board panel in this channel is refreshed with the newest buttons. Nothing else was changed.', '🛠️ Board Panel Refreshed');
-  return ok(i, `The board panel is ${res.how === 'moved' ? 'moved here (the old one was removed)' : 'posted'} and pinned. **Keep this channel private to the board.**\nReplies to "Message Someone as the Board" also arrive here.`, '🛠️ Board Panel Posted');
+  return ok(i, `${P.placeText(res, i.channel).replace('The panel', 'The board panel')}\n**Keep this channel private to the board.** Replies to "Message Someone as the Board" also arrive here.`, '🛠️ Board Panel Posted');
 }
 
 async function refreshPanel(client, gid) {
-  const b = board(gid);
-  if (!b.panelChannelId) return;
-  const ch = await client.channels.fetch(b.panelChannelId).catch(() => null);
-  await ch?.messages.edit(b.panelMessageId, panelMessage(gid)).catch(() => {});
+  if (!board(gid).panelChannelId) return;
+  await require('../util/lock').withLock(`panel:${gid}:board`, async () => {
+    const b = board(gid);
+    if (!b.panelChannelId) return;
+    const Dc = require('../util/dc');
+    const oc = await Dc.fetchChannel(client, b.panelChannelId);
+    if (!oc.channel) { if (oc.error !== 'temporary') { b.panelBroken = { at: Date.now(), reason: oc.error === 'gone' ? 'channel deleted' : 'no access to the channel' }; store.save(); } return; }
+    try { await oc.channel.messages.edit(b.panelMessageId, panelMessage(gid)); b.panelUpdatedAt = Date.now(); b.panelBroken = null; } catch (err) {
+      if (Dc.kind(err) !== 'temporary') b.panelBroken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : Dc.isDenied(err) ? 'no permission to edit it' : 'can\'t be edited (post it again)' };
+    }
+    store.save();
+  });
 }
 
 // ── Buttons & menus ────────────────────────────────────────
@@ -613,7 +614,8 @@ async function onButton(i) {
   if (!staffish) return fail(i, 'Only the board can use this panel.');
 
   // ⚡ Quick actions that start a normal panel action
-  if ((action === 'vbcancel' || action === 'announce') && isBoard(i)) {
+  if (action === 'announce' && isBoard(i)) return require('./announce').onButton(Object.assign(Object.create(i), { customId: 'an:new' }));
+  if (action === 'vbcancel' && isBoard(i)) {
     const act = findAction(action === 'vbcancel' ? 'volleyball cancel' : 'embed post');
     if (!act) return fail(i, 'That part of the bot isn\'t loaded.');
     return startAction(i, act);
@@ -667,7 +669,17 @@ async function onButton(i) {
   }
 
   // 📥 Board inbox
-  if (action === 'inbox') return i.reply({ flags: MessageFlags.Ephemeral, ...inboxMessage(i.client, gid) });
+  if (action === 'inbox') {
+    if (!isBoard(i)) return fail(i, DENIED.board);
+    const payload = inboxMessage(i.client, gid);
+    return i.message?.flags?.has?.(MessageFlags.Ephemeral) && i.message?.embeds?.[0]?.title?.startsWith?.('📥') ? i.update(payload) : i.reply({ flags: MessageFlags.Ephemeral, ...payload });
+  }
+  if (action === 'tickets') { // 🎫 the staff ticket inbox, with filters
+    if (!isBoard(i)) return fail(i, DENIED.board);
+    const payload = require('./tickets').inboxScreen(gid, i.user.id, a ?? 'all');
+    if (a && i.message?.flags?.has?.(MessageFlags.Ephemeral)) { const { flags, ...rest } = payload; return i.update(rest); }
+    return i.reply(payload);
+  }
 
   if (action === 'warnings') {
     return i.reply({ flags: MessageFlags.Ephemeral, embeds: [new EmbedBuilder().setColor(colors.primary).setTitle('📋 View Warnings').setDescription('Whose warnings do you want to see?')],

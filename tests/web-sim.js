@@ -353,7 +353,8 @@ async function webApply(c, uid, k, { track = 'competitive' } = {}) {
   let s1;
   await step('invitations across platforms', async () => {
     reset();
-    s1 = { id: 's1', no: '01', start: Date.now() + 3 * 86_400_000, end: Date.now() + 3 * 86_400_000 + 3 * 3_600_000, status: 'planned', invites: {}, games: {}, checkedIn: {}, managers: [], channels: {}, plan: [], ver: 0 };
+    const noon = Date.now() + 3 * 86_400_000 - ((Date.now() + 3 * 86_400_000) % 86_400_000) + 10 * 3_600_000; // 11:00/12:00 Norwegian time, so moving it by an hour never crosses midnight
+    s1 = { id: 's1', no: '01', start: noon, end: noon + 3 * 3_600_000, status: 'planned', invites: {}, games: {}, checkedIn: {}, managers: [], channels: {}, plan: [], ver: 0 };
     const s2 = { ...s1, id: 's2', no: '02', start: s1.start + 86_400_000, end: s1.end + 86_400_000, invites: {}, games: {}, checkedIn: {}, channels: {} };
     c.sessions.s1 = s1; c.sessions.s2 = s2; c.counters.session = 2;
     closedDms.add(P(1));
@@ -381,7 +382,8 @@ async function webApply(c, uid, k, { track = 'competitive' } = {}) {
     // the session moves: everyone confirms again, old buttons stop working
     s1.invites[P(3)].status = 'pending';
     const newDay = new Date(s1.start + 3_600_000);
-    const dd = `${String(newDay.getDate()).padStart(2, '0')}.${String(newDay.getMonth() + 1).padStart(2, '0')}.${newDay.getFullYear()}`;
+    // the day in Norwegian time (the container runs in UTC: late in the evening the two dates differ)
+    const dd = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(newDay).replace(/\//g, '.');
     const hh = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', hour: '2-digit', minute: '2-digit' });
     await submitModal(MGR, `to:m:sedit:${c.id}:s1`, { day: dd, from: hh.format(new Date(s1.start + 3_600_000)), to: hh.format(new Date(s1.end + 3_600_000)), plan: '', notes: '' });
     check(s1.ver === 1 && s1.invites[P(1)].status === 'pending' && s1.invites[P(1)].reconfirm, 'moving the session did not ask for a new confirmation');

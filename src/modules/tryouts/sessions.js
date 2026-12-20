@@ -117,9 +117,17 @@ function sessionScreen(i, c, s, top) {
   if (live) {
     const missing = confirmed.filter((u) => !s.checkedIn[u]);
     const free = checked.filter((u) => !busy.has(u));
-    fields.push({ name: `Checked In (${checked.length})`, value: U.fit(checked.map((u) => `${busy.has(u) ? `🎮G${busy.get(u)}` : '🟢'} ${name(u)}`).join(' · ') || '—', 1000) });
-    fields.push({ name: `Missing (${missing.length})`, value: U.fit(missing.map(name).join(' · ') || '—', 1000), inline: true });
+    // 2.0 live view: who is playing, who is free, how many trial games each person has played, who hasn't played yet
+    const played = (u) => S.trialsOf(c, u).filter((t) => t.done).length;
+    const notYet = checked.filter((u) => !played(u) && !busy.has(u));
+    const resched = invitees(s, ['reschedule']);
+    fields.push({ name: `Checked In (${checked.length}) · 🎮 playing ${checked.filter((u) => busy.has(u)).length}`, value: U.fit(checked.sort((x, y) => played(x) - played(y)).map((u) => `${busy.has(u) ? `🎮G${busy.get(u)}` : '🟢'} ${name(u)} (${played(u)})`).join(' · ') || '—', 1000) });
     fields.push({ name: `Available Now (${free.length})`, value: U.fit(free.map(name).join(' · ') || '—', 1000), inline: true });
+    fields.push({ name: `Not Played Yet (${notYet.length})`, value: U.fit(notYet.map(name).join(' · ') || '✅ everyone has played', 1000), inline: true });
+    fields.push({ name: `Absent (${missing.length})${resched.length ? ` · Can't Make It (${resched.length})` : ''}`, value: U.fit([missing.map(name).join(' · ') || '—', resched.length ? `🔁 ${resched.map(name).join(' · ')}` : null].filter(Boolean).join('\n'), 1000) });
+    const fails = Object.entries(s.invites).filter(([u, v]) => v.dm === 'failed' && v.status === 'confirmed' && c.apps[u]?.status !== 'withdrawn').length;
+    if (fails) lines.push(`📭 ${fails} confirmed player${fails > 1 ? 's have' : ' has'} closed DMs: game cards still reach them in the session chat.`);
+    lines.push('-# The number after each name = trial games played. The list starts with whoever has played least.');
   } else if (s.status === 'planned') {
     fields.push({ name: 'Planned Games', value: planText(s), inline: true });
     if (s.notes) fields.push({ name: 'Instructions for Players', value: U.fit(s.notes, 500), inline: true });
@@ -134,6 +142,7 @@ function sessionScreen(i, c, s, top) {
   } else if (live) {
     rows.push(U.buttons([[`to:sci:${c.id}:${s.id}`, 'Check In', '☑️', ButtonStyle.Primary], [`to:gnew:${c.id}:${s.id}`, 'New Game', '➕', ButtonStyle.Success], [`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sinv:${c.id}:${s.id}`, 'Invite More', '📨', ButtonStyle.Secondary], [`to:send:${c.id}:${s.id}`, 'End Session', '🏁', ButtonStyle.Danger]]));
     if (games.length) rows.push(U.menu(`to:gopen:${c.id}:${s.id}`, 'Open a trial game', games.slice(-25).map((g) => ({ label: `Game ${pad(g.no)} · ${hhmm(g.at)}`, value: String(g.no), description: `${g.status} · ${Lobby().filled(c, g)} players`, emoji: Lobby().GAME_STATUS[g.status] }))));
+    if (checked.length) rows.push(U.pagedMenu(i, `to:sply:${c.id}:${s.id}`, 'Open a player: profile, observations, invite', checked.map((u) => ({ label: name(u), value: u, description: `${S.trialsOf(c, u).filter((t) => t.done).length} trial games · ${S.shortRank(c.apps[u]?.current)} · ${busy.has(u) ? `playing G${busy.get(u)}` : 'free'}`, emoji: busy.has(u) ? '🎮' : '🟢' }))));
     rows.push(U.buttons([[`to:sinvs:${c.id}:${s.id}`, 'Invitation Status', '📋', ButtonStyle.Secondary], [`to:sopenvc:${c.id}:${s.id}`, 'Fix Session Channels', '🔧', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
   } else {
     rows.push(U.buttons([[`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
@@ -606,6 +615,10 @@ async function onButton(i, parts) {
     }
     const warn = res.problems.length ? `\n⚠️ ${res.problems.join('\n⚠️ ')}` : '';
     return U.show(i, sessionScreen(i, c, s, `${first ? `🔴 Session started. Channels: <#${res.text.id}> · <#${res.wait.id}>` : '🔧 Session channels checked: missing ones were made again, and everyone\'s access matches the current invitations (people who withdrew or were moved lost it).'}${warn}`));
+  }
+  if (action === 'sply') { // a player picked on the live session screen
+    if (U.turnPage(i)) return U.show(i, sessionScreen(i, c, s));
+    return U.show(i, Manage().applicantScreen(i, c, U.picked(i)[0], null, { back: [`to:s:${c.id}:${s.id}`, `Back to Session #${s.no}`, '🔴', ButtonStyle.Primary] }));
   }
   if (action === 'sci' || action === 'sciset') {
     // one list for showing and saving, so the people on the screen are exactly the people that get updated

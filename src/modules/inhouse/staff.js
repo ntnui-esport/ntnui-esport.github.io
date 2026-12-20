@@ -183,11 +183,14 @@ async function onStaff(i) {
 
   if (sub === 'registerpanel') {
     const ch = i.options.getChannel('channel') ?? i.channel;
-    const msg = await ch.send(Registration.registrationPanel()).catch(() => null);
-    if (!msg) return fail(i, `I can't post in ${ch}.`);
+    const P = require('../panels');
+    // Same channel = refresh in place, another channel = move (2.0: posting twice no longer leaves two panels)
+    const res = await P.placeMessage(i.client, () => Core.ih(gid).registrationPanel, ch, Registration.registrationPanel(), { lockKey: `panel:${gid}:registration` });
+    if (res.failed) return fail(i, P.placeText(res, ch));
     data.registrationChannelId = ch.id;
+    data.registrationPanel = { channelId: ch.id, messageId: res.message.id, updatedAt: Date.now() };
     store.save();
-    return ok(i, `Registration panel posted in ${ch}.`, '📝 Registration panel');
+    return ok(i, P.placeText(res, ch).replace('The panel', 'The registration panel'), '📝 Registration panel');
   }
 
   if (sub === 'schedule') {

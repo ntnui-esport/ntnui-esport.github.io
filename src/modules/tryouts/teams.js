@@ -65,6 +65,9 @@ function teamIssues(c, t) {
   const missing = (g.needsRoles ?? []).filter((r) => !roles.has(r));
   if (t.members.length && missing.length) out.push({ level: 'warn', text: `No ${missing.map((r) => roleLabel(c.game, r)).join(', ')}` });
   if (t.members.length && !t.members.some((m) => m.captain)) out.push({ level: 'warn', text: 'No captain' });
+  // free days: only players who told us; a team with no shared day will struggle to practise
+  const told = starters.map((m) => c.apps[m.uid]?.days).filter((x) => Array.isArray(x) && x.length);
+  if (told.length >= 2 && !S.DAYS.some(([id]) => told.every((x) => x.includes(id)))) out.push({ level: 'warn', text: 'No free day that all starting players share' });
   return out;
 }
 function allIssues(c) {
@@ -323,7 +326,7 @@ function announceScreen(i, c, top) {
   const noChannel = !c.test && !S.settings(i.guildId).announceChannelId;
   const canStop = admin && p && ['preflight', 'preparing', 'ready'].includes(p.status) && !busy;
   return U.screen(U.note(`📣 Joint Team Announcement · ${GAMES[c.game].short}`, lines, done && !unresolved.length ? 'good' : blocks.length || stuck ? 'warn' : 'info', admin ? 'Publishing asks once more before it starts. Nothing is revealed until every team is ready.' : 'Only Recruitment Admins can publish.'), [
-    U.buttons([[`to:tprev:${c.id}`, 'Preview Announcement', '👁️', ButtonStyle.Secondary], [`to:ttext:${c.id}`, 'Edit Text', '✏️', ButtonStyle.Secondary, done || Pub().rosterLocked(c)],
+    U.buttons([[`to:tprev:${c.id}`, 'Preview Announcement', '👁️', ButtonStyle.Secondary], [`to:tdmprev:${c.id}`, 'Preview Player Messages', '✉️', ButtonStyle.Secondary], [`to:ttext:${c.id}`, 'Edit Text', '✏️', ButtonStyle.Secondary, done || Pub().rosterLocked(c)],
       done ? [`to:tretry:${c.id}`, 'Check & Fix Team Channels', '🔧', ButtonStyle.Secondary, !admin || busy]
         : stuck ? [`to:tpubyes:${c.id}`, 'Resume Publishing', '▶️', ButtonStyle.Success, !admin]
           : [`to:tpubask:${c.id}`, 'Publish Teams', '📣', ButtonStyle.Success, !admin || busy || blocks.length > 0 || noChannel],
@@ -332,6 +335,24 @@ function announceScreen(i, c, top) {
       ...(done ? [[`to:tra:${c.id}`, `Role Assignments${unresolved.length ? ` (${unresolved.length})` : ''}`, '🧾', unresolved.length ? ButtonStyle.Primary : ButtonStyle.Secondary]] : []),
       ...(canStop ? [[`to:tpubstop:${c.id}`, 'Stop & Unlock Rosters', '✋', ButtonStyle.Danger]] : [])]) : null,
   ]);
+}
+
+/** What each applicant will get in their DMs when the teams are published (private observations are never included). */
+function playerMessagesPreview(c) {
+  const groups = { placed: [], pending: [], notplaced: [] };
+  for (const a of S.activeApps(c)) {
+    const t = S.teamOf(c, a.uid);
+    groups[a.outcome && c.announcement?.publishedAt ? a.outcome : t ? 'placed' : (a.decision === 'pending' || a.rec === 'further') ? 'pending' : 'notplaced'].push(a);
+  }
+  const sample = Object.values(c.teams).find((t) => t.members.length);
+  const fake = sample ? { ...sample, textId: sample.textId ?? '0' } : { name: 'Example Team', track: 'competitive', textId: '0' };
+  const lines = [
+    `**🎉 Placed on a team (${groups.placed.length})**`, `> ${Pub().resultText(c, {}, fake).replace(/<#0>/, '#team-chat')}`, '',
+    `**⏳ Still being decided (${groups.pending.length})**`, '-# Applicants marked "decision pending" or "needs another look".', `> ${Pub().resultText(c, { outcome: 'pending' }, null)}`, '',
+    `**💜 Not placed this round (${groups.notplaced.length})**`, `> ${Pub().resultText(c, { outcome: 'notplaced' }, null)}`,
+  ];
+  if (groups.pending.length) lines.push('', `Still being decided: ${groups.pending.map((a) => a.name).slice(0, 15).join(', ')}${groups.pending.length > 15 ? '…' : ''}`);
+  return U.screen(U.note(`✉️ Player Messages · ${GAMES[c.game].short}`, lines, 'info', 'PREVIEW · only you can see this. Sent privately once, when the teams are published. Notes and observations are never included.'));
 }
 
 /** Admin overview: players who didn't get their team role, why, and retry (one, or all). */
@@ -403,6 +424,7 @@ async function onButton(i, parts) {
     for (const m of more) await i.followUp(m).catch(() => {});
     return null;
   }
+  if (action === 'tdmprev') return U.show(i, playerMessagesPreview(c), { fresh: true });
   if (action === 'ttext') {
     if (locked) return U.show(i, announceScreen(i, c, LOCKED_MSG(c)));
     return i.showModal(U.modal(`to:m:ttext:${c.id}`, 'Announcement text', [

@@ -25,4 +25,6 @@ module.exports = [
   require('./panels'),
   require('./tryouts'),
   require('./checkin'),
+  require('./directory'),
+  require('./announce'),
 ];

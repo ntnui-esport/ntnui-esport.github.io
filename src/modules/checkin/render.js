@@ -139,7 +139,8 @@ function overviewMessages(x) {
   return pack([summaryCard(x), ...gameCards(x)]).map((embeds) => ({ embeds, components: [], allowedMentions: { parse: [] } }));
 }
 
-const csvCell = (v) => { const s = String(v ?? ''); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+// 2.0: the shared CSV cell also blocks formula injection (a note starting with "=" stays text in Excel)
+const csvCell = require('../../util/csv').cell;
 /** Everything as a spreadsheet (opens in Excel / Google Sheets). */
 function csv(x) {
   const rows = [['Game', 'Team', 'Player', 'Discord ID', 'Answer', 'Note', 'Answered at', 'Set by the board', 'Got a DM']];

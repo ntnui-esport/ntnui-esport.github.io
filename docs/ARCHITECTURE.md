@@ -180,10 +180,26 @@ signed session cookie; `views.js` = the ONLY place that decides what the website
 which Discord's screens use too, and `tryouts/lifecycle.js` decides what is still allowed. Details: docs/API.md,
 docs/WEBSITE.md.
 
+## Polish release (2.0.0)
+
+| File | What it does |
+|---|---|
+| `src/util/lock.js` | `withLock(key, fn)`: one job at a time per key (panel posting, refreshes). Re-read stored ids INSIDE fn. |
+| `src/util/dc.js` | Discord error kinds: `gone` (deleted), `denied` (no permission), `temporary` (try later), `other`. Only `gone` may lead to a repost. |
+| `src/util/csv.js` | Spreadsheet exports: BOM + CRLF, formula injection blocked (`=`, `+`, `-`, `@` cells start with `'`). |
+| `src/modules/panels.js` `placeMessage()` | The one way to post a panel: refresh in place, repost only when deleted, move, never two. `placeText()` says honestly what happened. |
+| `src/modules/inbox.js` | Board Inbox: gathers everything waiting on the board (Do now / This week / FYI) with shortcuts. |
+| `src/modules/directory.js` (`pd`) | Panel Directory (every posted panel, where, permissions, Refresh / Repair / Jump) and the Setup Checklist. |
+| `src/modules/announce.js` (`an`) | Announcement builder: templates, preview, role ping, scheduling (sent exactly once, even across restarts). |
+| `src/modules/inhouse/hub.js` | My Inhouse: registration, queue status and why you can't join, current match, position, Studiepoeng. |
+| `src/modules/tryouts/export.js` | Applicant spreadsheet (internal observations only for Recruitment Admins). |
+| `src/util/brand.js` `bannerFor()` | Optional feature banners from `assets/banners/` with fallbacks (docs/ASSETS.md). |
+
 ## Decisions
 
 | Decision | Why |
 |---|---|
+| Panels are edited in place; only a deleted message is reposted | A Discord hiccup or a missing permission used to post a second panel. Now those change nothing and are reported. |
 | Keep the JSON file, no SQLite (for now) | Small data, one process, SparkedHost-friendly. Hardened instead: atomic fsync'd writes, backups, integrity check, migrations. Revisit if the file grows past ~20 MB or writes get slow (see `status()` in store.js). |
 | Website API inside the bot, on the existing tunnel | One source of truth (the bot's data), no second server or database, no paid hosting; WordPress only shows a page. |
 | One process, no extra services | Free hosting on SparkedHost; nothing to run or pay for. |

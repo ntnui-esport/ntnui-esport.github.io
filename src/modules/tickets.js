@@ -8,14 +8,42 @@
 const {
   SlashCommandBuilder, PermissionFlagsBits, ChannelType, EmbedBuilder, ActionRowBuilder,
   ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, MessageFlags,
-  AttachmentBuilder,
+  AttachmentBuilder, StringSelectMenuBuilder,
 } = require('discord.js');
 const store = require('../store');
 const { colors, tickets: cfg } = require('../config');
 const { ok, fail, respond, chunk } = require('../util/embeds');
-const { BANNER } = require('../util/brand');
+const { bannerFor } = require('../util/brand');
 
 const P = PermissionFlagsBits;
+const CLOSE_REASONS = [['resolved', 'Resolved', '✅'], ['answered', 'Question answered', '💬'], ['noreply', 'No reply from the member', '⏳'], ['duplicate', 'Duplicate ticket', '📑'], ['other', 'Other (type a reason)', '✏️']];
+/** Update the ticket card on the message the button is on (falls back to an ephemeral confirmation). */
+async function updateCard(i, ticket, type) {
+  return i.update({ embeds: [ticketEmbed(ticket, type)], components: ticketButtons(ticket, type) }).catch(() => i.deferUpdate?.().catch(() => {}));
+}
+
+// ── 2.0: the staff ticket inbox (Board Panel → Members & Support, and the Board Inbox) ──
+const age = (ms) => { const h = Math.floor((Date.now() - ms) / 3_600_000); return h < 1 ? 'under 1 h' : h < 48 ? `${h} h` : `${Math.floor(h / 24)} days`; };
+function inboxScreen(gid, viewer, filter = 'all') {
+  const settings = store.guild(gid).tickets ?? { open: {} };
+  const all = Object.entries(settings.open ?? {}).map(([ch, t]) => ({ ch, ...t, type: typeById(t.typeId) }));
+  const pick = { all: () => true, unclaimed: (t) => !t.claimedBy, waiting: (t) => t.waiting, mine: (t) => t.claimedBy === viewer }[filter] ?? (() => true);
+  const list = all.filter(pick).sort((a, b) => Number(!!a.claimedBy) - Number(!!b.claimedBy) || (a.openedAt ?? 0) - (b.openedAt ?? 0));
+  const lines = [];
+  const unclaimed = all.filter((t) => !t.claimedBy).length;
+  lines.push(all.length ? `**${all.length}** open · ${unclaimed ? `🟢 **${unclaimed} unclaimed**` : 'all claimed'} · ⏳ ${all.filter((t) => t.waiting).length} waiting on the member` : '✅ **No open tickets.**');
+  if (all.length) lines.push('');
+  for (const t of list.slice(0, 20)) {
+    lines.push(`${t.claimedBy ? (t.waiting ? '⏳' : '🟡') : '🟢'} <#${t.ch}> · ${t.type.emoji} ${t.type.label} #${pad(t.number)} · <@${t.ownerId}> · open ${age(t.openedAt ?? Date.now())}${t.claimedBy ? ` · <@${t.claimedBy}>` : ' · **nobody yet**'}`);
+  }
+  if (list.length > 20) lines.push(`-# …and ${list.length - 20} more.`);
+  if (all.length && !list.length) lines.push('Nothing matches this filter.');
+  const btn = (f, label, emoji) => new ButtonBuilder().setCustomId(`bd:tickets:${f}`).setLabel(label).setEmoji(emoji).setStyle(filter === f ? ButtonStyle.Primary : ButtonStyle.Secondary);
+  return { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] },
+    embeds: [new EmbedBuilder().setColor(unclaimed ? colors.warning : colors.success).setTitle('🎫 Ticket Inbox').setDescription(lines.join('\n').slice(0, 4000))
+      .setFooter({ text: 'Open a ticket channel to claim, take over, mark "waiting on member" or close it.' })],
+    components: [new ActionRowBuilder().addComponents(btn('all', 'All', '📋'), btn('unclaimed', 'Unclaimed', '🟢'), btn('waiting', 'Waiting on Member', '⏳'), btn('mine', 'Mine', '🙋'))] };
+}
 const typeById = (id) => cfg.types.find((t) => t.id === id) ?? cfg.types[0];
 const pad = (n) => String(n).padStart(4, '0');
 const membership = () => require('./membership');
@@ -39,7 +67,7 @@ function panelMessage(guild) {
     .setColor(colors.ticket)
     .setTitle(cfg.panelTitle)
     .setDescription(`${cfg.panelIntro}\n\n## Support Types:\n${sections}`)
-    .setImage(BANNER)
+    .setImage(bannerFor('support'))
     .setFooter({ text: cfg.panelFooter ?? `${guild.name} • Support`, iconURL: guild.iconURL() ?? undefined });
 
   const buttons = cfg.types.filter((t) => !t.hidden).map((t) =>
@@ -56,6 +84,7 @@ function answersOf(ticket) {
 
 function ticketEmbed(ticket, type) {
   let status = ticket.claimedBy ? `🟡 Claimed by <@${ticket.claimedBy}>` : '🟢 Open — waiting for staff';
+  if (ticket.waiting) status += `\n⏳ Waiting for <@${ticket.ownerId}> to reply`;
   if (ticket.verifiedBy) status += `\n✅ Verified by <@${ticket.verifiedBy}>`;
   const e = new EmbedBuilder()
     .setColor(type.boardOnly ? colors.primary : colors.ticket)
@@ -77,9 +106,14 @@ function ticketEmbed(ticket, type) {
 }
 
 function ticketButtons(ticket, type) {
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('ticket:claim').setLabel(ticket.claimedBy ? 'Claimed' : 'Claim').setEmoji('🙋').setStyle(ButtonStyle.Primary).setDisabled(Boolean(ticket.claimedBy)),
-  );
+  // 2.0: claim → unclaim or take over (reassign), "waiting on member", and closing asks for a resolution reason
+  const row = new ActionRowBuilder();
+  if (!ticket.claimedBy) row.addComponents(new ButtonBuilder().setCustomId('ticket:claim').setLabel('Claim').setEmoji('🙋').setStyle(ButtonStyle.Primary));
+  else {
+    row.addComponents(new ButtonBuilder().setCustomId('ticket:unclaim').setLabel('Unclaim').setEmoji('↩️').setStyle(ButtonStyle.Secondary));
+    row.addComponents(new ButtonBuilder().setCustomId('ticket:claim').setLabel('Take Over').setEmoji('🙋').setStyle(ButtonStyle.Secondary));
+  }
+  row.addComponents(new ButtonBuilder().setCustomId('ticket:waiting').setLabel(ticket.waiting ? 'Member Replied' : 'Waiting on Member').setEmoji(ticket.waiting ? '💬' : '⏳').setStyle(ButtonStyle.Secondary));
   if (type.verifyButton) {
     row.addComponents(new ButtonBuilder().setCustomId('ticket:verify').setLabel(ticket.verifiedBy ? 'Verified' : 'Verify member').setEmoji('✅').setStyle(ButtonStyle.Primary).setDisabled(Boolean(ticket.verifiedBy)));
   }
@@ -137,8 +171,13 @@ async function onCommand(i) {
     }
     if (sub === 'panel') {
       const channel = i.options.getChannel('channel') ?? i.channel;
-      await channel.send(panelMessage(i.guild));
-      return ok(i, `Ticket panel posted in ${channel}.`);
+      const Pn = require('./panels');
+      // Same channel = refresh in place, another channel = move (2.0: never two ticket panels)
+      const res = await Pn.placeMessage(i.client, () => store.guild(i.guildId).tickets.panel, channel, panelMessage(i.guild), { lockKey: `panel:${i.guildId}:tickets` });
+      if (res.failed) return fail(i, Pn.placeText(res, channel));
+      settings.panel = { channelId: channel.id, messageId: res.message.id, updatedAt: Date.now() };
+      store.save();
+      return ok(i, Pn.placeText(res, channel).replace('The panel', 'The ticket panel'));
     }
   }
 
@@ -207,10 +246,29 @@ async function onButton(i) {
 
   if (action === 'claim') {
     if (!isStaff(i.member, settings, type.boardOnly)) return fail(i, 'Only staff can claim tickets.');
+    if (ticket.claimedBy === i.user.id) return fail(i, 'You already handle this ticket.');
+    const before = ticket.claimedBy;
     ticket.claimedBy = i.user.id;
+    ticket.claimedAt = Date.now();
     store.save();
-    await i.update({ embeds: [ticketEmbed(ticket, type)], components: ticketButtons(ticket, type) });
-    return i.followUp({ embeds: [new EmbedBuilder().setColor(colors.primary).setDescription(`🙋 ${i.user} will be handling your ticket, <@${ticket.ownerId}>.`)] });
+    await updateCard(i, ticket, type);
+    return i.followUp({ embeds: [new EmbedBuilder().setColor(colors.primary).setDescription(before ? `🙋 ${i.user} took over this ticket from <@${before}>.` : `🙋 ${i.user} will be handling your ticket, <@${ticket.ownerId}>.`)], allowedMentions: { parse: [] } });
+  }
+  if (action === 'unclaim') {
+    if (!isStaff(i.member, settings, type.boardOnly)) return fail(i, 'Only staff can do that.');
+    if (ticket.claimedBy !== i.user.id && !isBoard(i.member, settings)) return fail(i, `Only <@${ticket.claimedBy}> (or the board) can unclaim this. You can **Take Over** instead.`);
+    ticket.claimedBy = null;
+    store.save();
+    await updateCard(i, ticket, type);
+    return i.followUp({ embeds: [new EmbedBuilder().setColor(colors.muted).setDescription(`↩️ ${i.user} unclaimed this ticket. Another staff member will pick it up.`)], allowedMentions: { parse: [] } });
+  }
+  if (action === 'waiting') {
+    const staff = isStaff(i.member, settings, type.boardOnly);
+    if (!staff && !(ticket.waiting && i.user.id === ticket.ownerId)) return fail(i, 'Only staff can change this.');
+    ticket.waiting = ticket.waiting ? null : Date.now();
+    store.save();
+    await updateCard(i, ticket, type);
+    return null;
   }
 
   if (action === 'verify') {
@@ -241,13 +299,25 @@ async function onButton(i) {
 
   if (action === 'close') {
     if (!isStaff(i.member, settings, type.boardOnly)) return fail(i, 'Only staff can close tickets. Let us know here when your issue is sorted!');
-    return respond(i, 'Are you sure you want to close this ticket? A transcript will be saved.', {
+    return respond(i, 'Why is it being closed? The reason goes in the transcript and the DM to the member. A transcript is saved first; if that fails, the channel is kept.', {
       title: '🔒 Close ticket?', color: colors.danger,
-      components: [new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('ticket:confirmclose').setLabel('Yes, close it').setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId('ticket:cancelclose').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
-      )],
+      components: [
+        new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('ticket:closewhy').setPlaceholder('Pick a reason to close').addOptions(
+          CLOSE_REASONS.map(([value, label, emoji]) => ({ label, value, emoji })))),
+        new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('ticket:cancelclose').setLabel('Cancel').setStyle(ButtonStyle.Secondary)),
+      ],
     });
+  }
+  if (action === 'closewhy') {
+    if (!isStaff(i.member, settings, type.boardOnly)) return fail(i, 'Only staff can close tickets.');
+    const v = i.values?.[0];
+    if (v === 'other') {
+      return i.showModal(new ModalBuilder().setCustomId('ticket:closeform').setTitle('Close ticket').addComponents(new ActionRowBuilder().addComponents(
+        new TextInputBuilder().setCustomId('reason').setLabel('Reason').setStyle(TextInputStyle.Paragraph).setMaxLength(500).setRequired(true))));
+    }
+    const r = CLOSE_REASONS.find((x) => x[0] === v);
+    await i.update({ embeds: [new EmbedBuilder().setColor(colors.danger).setDescription('🔒 Closing ticket…')], components: [] });
+    return closeTicket(i, r?.[1] ?? 'Resolved');
   }
 
   if (action === 'cancelclose') {
@@ -263,6 +333,14 @@ async function onButton(i) {
 
 async function onModal(i) {
   const [, action, typeId] = i.customId.split(':');
+  if (action === 'closeform') {
+    const settings = store.guild(i.guildId).tickets;
+    const ticket = settings.open[i.channelId];
+    if (!ticket) return fail(i, 'This ticket no longer exists.');
+    if (!isStaff(i.member, settings, typeById(ticket.typeId).boardOnly)) return fail(i, 'Only staff can close tickets.');
+    await respond(i, '🔒 Closing ticket…', { color: colors.danger });
+    return closeTicket(i, i.fields.getTextInputValue('reason')?.trim() || 'Other');
+  }
   if (action !== 'modal') return;
   const type = cfg.types.find((t) => t.id === typeId);
   const settings = store.guild(i.guildId).tickets;
@@ -356,15 +434,17 @@ async function buildTranscript(channel) {
   return `Transcript of #${channel.name}\n${'='.repeat(50)}\n\n${lines.join('\n')}\n`;
 }
 
+const closing = new Set();
 async function closeTicket(i, reason) {
   const settings = store.guild(i.guildId).tickets;
   const channel = i.channel;
   const ticket = settings.open[channel.id];
-  if (!ticket) return;
+  if (!ticket || closing.has(channel.id)) return; // two quick clicks close (and log) only once
+  closing.add(channel.id);
+  try { await closeNow(i, settings, channel, ticket, reason); } finally { closing.delete(channel.id); }
+}
+async function closeNow(i, settings, channel, ticket, reason) {
   const type = typeById(ticket.typeId);
-  delete settings.open[channel.id];
-  store.save();
-
   const transcript = await buildTranscript(channel);
   const file = () => new AttachmentBuilder(Buffer.from(transcript, 'utf8'), { name: `transcript-${channel.name}.txt` });
   const firstAnswer = answersOf(ticket)[0];
@@ -383,10 +463,18 @@ async function closeTicket(i, reason) {
     )
     .setTimestamp();
 
+  // 2.0: the transcript is saved BEFORE anything is deleted. If it can't be saved, the channel stays (nothing is lost).
   if (settings.logChannelId) {
     const log = await i.client.channels.fetch(settings.logChannelId).catch(() => null);
-    await log?.send({ embeds: [summary], files: [file()] }).catch((e) => console.error('[tickets] log failed', e.message));
+    const saved = log ? await log.send({ embeds: [summary], files: [file()] }).then(() => true).catch((e) => { console.warn('[tickets] transcript not saved', e.message); return false; }) : false;
+    if (!saved) {
+      await channel.send({ embeds: [new EmbedBuilder().setColor(colors.warning).setTitle('⚠️ Ticket Not Closed')
+        .setDescription(`I couldn't save the transcript in <#${settings.logChannelId}> (deleted channel or missing permissions: I need View Channel, Send Messages and Attach Files there). So I kept this channel, and nothing was deleted.\n\nFix the log channel (Board Panel → 🧰 Setup → Ticket Settings) and press **Close** again.`)] }).catch(() => {});
+      return;
+    }
   }
+  delete settings.open[channel.id];
+  store.save();
   const owner = await i.client.users.fetch(ticket.ownerId).catch(() => null);
   await owner?.send({
     embeds: [EmbedBuilder.from(summary).setDescription(`Your ticket in **${i.guild.name}** has been closed. A copy of the conversation is attached.`)],
@@ -411,5 +499,5 @@ function init(client) {
 
 module.exports = {
   name: 'tickets', commands: [setupCommand, ticketCommand], commandNames: ['ticketsetup', 'ticket'],
-  prefix: 'ticket', onCommand, onButton, onModal, init, panelMessage, ticketEmbed, ticketButtons, openTicket,
+  prefix: 'ticket', onCommand, onButton, onModal, init, panelMessage, ticketEmbed, ticketButtons, openTicket, inboxScreen, CLOSE_REASONS,
 };

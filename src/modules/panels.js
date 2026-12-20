@@ -19,7 +19,9 @@ const {
 const store = require('../store');
 const { colors } = require('../config');
 const { fail } = require('../util/embeds');
-const { BANNER } = require('../util/brand');
+const { bannerFor } = require('../util/brand');
+const { withLock } = require('../util/lock');
+const Dc = require('../util/dc');
 
 const Board = () => require('./board');
 
@@ -49,12 +51,13 @@ const PANELS = {
     foot: () => '-# Wednesdays at Arkaden · every team hosts one night per semester',
   },
   tryouts: {
+    banner: 'tryouts-staff',
     title: '🏆 Tryouts Panel',
     who: 'For Tryout Managers and the board',
     status: ['tryouts'],
     rows: () => [
       [btn('to:dash', 'Dashboard', '📊'), btn('to:games', 'Games', '🎮'), btn('to:rounds', 'Recruitment Rounds', '📋'), btn('to:newtest', 'Test Mode', '🧪', ButtonStyle.Secondary)],
-      [btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary)],
+      [btn('to:guide:0', 'Manager Guide', '📘', ButtonStyle.Secondary), btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary)],
     ],
     foot: () => '-# Team Recruitment: applications, tryout sessions, trial games, team formation and the joint announcement',
   },
@@ -68,7 +71,7 @@ function entryMessage(gid, kind) {
   const p = PANELS[kind];
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
   const c = new ContainerBuilder().setAccentColor(colors.primary)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(BANNER)))
+    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(bannerFor(p.banner ?? kind))))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${p.title}\nEach button opens a **private menu only you can see**.\n-# ${p.who}. For anyone else the buttons do nothing.`))
     .addSeparatorComponents(sep());
   const st = statusLines(gid, kind);
@@ -90,50 +93,91 @@ function hubMessage(gid, kind) {
 }
 
 /**
- * Put a panel message in `channel`, never leaving two behind:
- * same channel as before → edit it in place ("refreshed"); somewhere else → post, pin, then remove the old one ("moved").
- * One at a time per message, so a double click can't post twice.
+ * Put a panel message in `channel`, never leaving two behind (2.0: locked and honest about what happened):
+ *   same channel as before → edit it in place ("refreshed"); if that message was deleted → post a new one ("reposted");
+ *   somewhere else → post, pin, then remove the old one ("moved").
+ * `old` may be a function: it is called INSIDE the lock, so a second click sees what the first one stored.
+ * A temporary Discord failure while editing never posts a duplicate: it returns { failed: true, reason: 'temporary' }.
+ * The result says whether pinning and removing the old message really worked (pinned / oldRemoved).
+ * lockKey: one lock per panel (e.g. 'panel:<guild>:board'); defaults to the channel.
  */
-const placing = new Map();
-async function placeMessage(client, old, channel, payload) {
-  const key = `${channel?.guildId ?? channel?.guild?.id ?? ''}:${old?.messageId ?? channel?.id}`;
-  while (placing.has(key)) await placing.get(key).catch(() => {});
-  const job = (async () => {
-    if (!channel?.send) return null;
-    if (old?.messageId && old.channelId === channel.id) {
-      const msg = await channel.messages?.edit(old.messageId, payload).catch(() => null);
-      if (msg) return { message: { ...msg, id: msg.id ?? old.messageId }, how: 'refreshed' };
-    }
-    const msg = await channel.send(payload).catch(() => null);
-    if (!msg) return null;
-    await msg.pin?.().catch(() => {});
+async function placeMessage(client, old, channel, payload, { lockKey } = {}) {
+  const gid = channel?.guildId ?? channel?.guild?.id ?? '';
+  return withLock(lockKey ?? `place:${gid}:${channel?.id}`, async () => {
+    const prev = typeof old === 'function' ? old() : old;
+    if (!channel?.send) return { failed: true, reason: 'gone' };
     let how = 'posted';
-    if (old?.messageId && old.channelId !== channel.id) {
-      const oc = await client.channels.fetch(old.channelId).catch(() => null);
-      await oc?.messages?.delete(old.messageId).catch(() => {});
-      how = 'moved';
+    if (prev?.messageId && prev.channelId === channel.id) {
+      try {
+        const msg = await channel.messages.edit(prev.messageId, payload);
+        return { message: { ...msg, id: msg?.id ?? prev.messageId }, how: 'refreshed', pinned: null, oldRemoved: null };
+      } catch (err) {
+        const k = Dc.kind(err);
+        if (k === 'temporary' || k === 'denied') return { failed: true, reason: k, error: Dc.code(err) || String(err?.message ?? err).slice(0, 120) };
+        how = k === 'gone' ? 'reposted' : 'replaced'; // deleted by someone → post a fresh one; can't be edited (old layout) → replace it
+      }
     }
-    return { message: msg, how };
-  })();
-  placing.set(key, job);
-  try { return await job; } finally { placing.delete(key); }
+    let msg;
+    try { msg = await channel.send(payload); } catch (err) { return { failed: true, reason: Dc.kind(err), error: Dc.code(err) || String(err?.message ?? err).slice(0, 120) }; }
+    if (!msg) return { failed: true, reason: 'temporary' };
+    const pinned = msg.pin ? await msg.pin().then(() => true).catch(() => false) : false;
+    let oldRemoved = null;
+    if (how === 'replaced') { try { await channel.messages.delete(prev.messageId); oldRemoved = true; } catch (err) { oldRemoved = Dc.isGone(err); } }
+    if (prev?.messageId && prev.channelId !== channel.id) {
+      how = 'moved';
+      const oc = await Dc.fetchChannel(client, prev.channelId);
+      if (oc.channel) {
+        try { await oc.channel.messages.delete(prev.messageId); oldRemoved = true; } catch (err) { oldRemoved = Dc.isGone(err); }
+      } else oldRemoved = oc.error === 'gone'; // the old channel is gone, so the old panel is gone too
+    }
+    return { message: msg, how, pinned, oldRemoved };
+  });
+}
+/** A short, honest sentence about what placeMessage did. */
+function placeText(res, ch) {
+  if (!res || res.failed) {
+    return res?.reason === 'denied' ? `I'm not allowed to post in ${ch}. Give me **View Channel**, **Send Messages**, **Embed Links** and **Attach Files** there.`
+      : res?.reason === 'temporary' ? `Discord didn't answer just now, so I changed nothing (no second panel was posted). Try again in a minute.`
+        : `I couldn't post in ${ch}.`;
+  }
+  const pin = res.pinned === false ? ' I couldn\'t pin it (I need **Pin Messages**); it works fine unpinned.' : '';
+  if (res.how === 'refreshed') return `The panel in ${ch} is refreshed. Nothing else was changed.`;
+  if (res.how === 'replaced') return `The panel in ${ch} is replaced with the new layout.${res.oldRemoved ? '' : ' ⚠️ I couldn\'t remove the old one: delete it by hand.'}${pin}`;
+  if (res.how === 'reposted') return `The old panel in ${ch} had been deleted, so I posted a new one.${pin}`;
+  if (res.how === 'moved') return `The panel is moved to ${ch}.${res.oldRemoved ? ' The old one was removed.' : ' ⚠️ I couldn\'t remove the old one: delete it by hand.'}${pin}`;
+  return `The panel is posted in ${ch}.${res.pinned ? ' It\'s pinned.' : pin}`;
 }
 
 async function post(client, gid, kind, channel) {
-  const res = await placeMessage(client, rec(gid)[kind], channel, entryMessage(gid, kind));
-  if (!res) return null;
-  rec(gid)[kind] = { channelId: channel.id, messageId: res.message.id };
+  const res = await placeMessage(client, () => rec(gid)[kind], channel, entryMessage(gid, kind), { lockKey: `panel:${gid}:${kind}` });
+  if (res.failed) return res;
+  rec(gid)[kind] = { channelId: channel.id, messageId: res.message.id, updatedAt: Date.now() };
   store.save();
   return res;
 }
 
-/** Update the posted panels' status lines (never posts a new message). */
+/**
+ * Update the posted panels' status lines (never posts a new message). A panel whose message or channel was deleted
+ * is marked broken (the Panel Directory shows it with a Repair button); a temporary failure changes nothing.
+ */
 async function refresh(client, gid) {
   for (const kind of Object.keys(PANELS)) {
     const r = rec(gid)[kind];
     if (!r?.messageId) continue;
-    const ch = await client.channels.fetch(r.channelId).catch(() => null);
-    await ch?.messages?.edit(r.messageId, entryMessage(gid, kind)).catch(() => {});
+    await withLock(`panel:${gid}:${kind}`, async () => {
+      const cur = rec(gid)[kind];
+      if (!cur?.messageId) return;
+      const oc = await Dc.fetchChannel(client, cur.channelId);
+      if (!oc.channel) { if (oc.error !== 'temporary') cur.broken = { at: Date.now(), reason: oc.error === 'gone' ? 'channel deleted' : 'no access to the channel' }; store.save(); return; }
+      try {
+        await oc.channel.messages.edit(cur.messageId, entryMessage(gid, kind));
+        cur.updatedAt = Date.now();
+        if (cur.broken) delete cur.broken;
+      } catch (err) {
+        if (Dc.kind(err) !== 'temporary') cur.broken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : Dc.isDenied(err) ? 'no permission to edit it' : 'can\'t be edited (post it again)' };
+      }
+      store.save();
+    });
   }
 }
 
@@ -171,10 +215,9 @@ async function onButton(i) {
     if (!ch) return fail(i, 'I can\'t see that channel.');
     await i.deferUpdate?.().catch(() => {});
     const res = await post(i.client, gid, kind, ch);
-    const text = !res ? `I couldn't post in ${ch} — check that I can send messages there.`
-      : res.how === 'refreshed' ? `The panel in ${ch} is refreshed. Nothing else was changed.`
-        : `The panel is ${res.how === 'moved' ? 'moved to' : 'posted and pinned in'} ${ch}.${res.how === 'moved' ? ' The old one was removed.' : ''}`;
-    const payload = { embeds: [new EmbedBuilder().setColor(res ? colors.success : colors.danger).setDescription(`${res ? '✅' : '⚠️'} ${text}`)], components: [] };
+    const text = placeText(res, ch);
+    const okay = !res.failed;
+    const payload = { embeds: [new EmbedBuilder().setColor(okay ? colors.success : colors.danger).setDescription(`${okay ? '✅' : '⚠️'} ${text}`)], components: [] };
     return i.deferred ? i.editReply(payload) : i.update(payload);
   }
   return fail(i, 'That button is from an older version. Open the panel again.');
@@ -187,4 +230,4 @@ async function tick(client) {
   for (const gid of store.guildIds()) if (Object.keys(store.guild(gid).panels ?? {}).length) await refresh(client, gid).catch(() => {});
 }
 
-module.exports = { name: 'panels', prefix: 'pn', commands: [], commandNames: [], onButton, tick, entryMessage, hubMessage, placeMessage, post, refresh, PANELS };
+module.exports = { name: 'panels', prefix: 'pn', commands: [], commandNames: [], onButton, tick, entryMessage, hubMessage, placeMessage, placeText, post, refresh, PANELS };

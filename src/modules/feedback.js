@@ -2,6 +2,7 @@
 // Members send feedback with /feedback or the button on the feedback panel.
 // It's posted in a staff channel WITHOUT their name. Staff can:
 //   • ↩️ Reply anonymously — the bot DMs the sender (staff still don't see who it is)
+//   • ✅ Mark handled / reopen — case status, optionally tells the sender (still anonymous)
 //   • 🚫 Block sender — stops that (still hidden) person from sending more
 // The bot keeps the link "feedback #12 → sender" only so replies and blocks work,
 // and forgets it after 30 days.
@@ -61,16 +62,18 @@ function panelMessage() {
 
 function staffCard(n, topic, text, state = {}) {
   const t = topicOf(topic);
-  const e = new EmbedBuilder().setColor(state.blocked ? colors.muted : colors.primary)
+  const e = new EmbedBuilder().setColor(state.blocked || state.resolved ? colors.muted : colors.primary)
     .setTitle(`📬 Anonymous feedback #${n}`)
     .setDescription(`${t.emoji} **${t.label}**\n\n${text}`)
     .setTimestamp();
   if (state.replies) e.addFields({ name: '↩️ Replies sent', value: String(state.replies), inline: true });
   if (state.blocked) e.addFields({ name: '🚫', value: 'Sender blocked', inline: true });
+  e.addFields({ name: 'Status', value: state.resolved ? `✅ Handled by <@${state.resolvedBy}>${state.resolvedAt ? ` <t:${Math.floor(state.resolvedAt / 1000)}:R>` : ''}` : state.replies ? '↩️ Replied, still open' : '🆕 Open', inline: true });
   return {
     embeds: [e], allowedMentions: { parse: [] }, keepEmbeds: true,
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`fb:reply:${n}`).setLabel('Reply anonymously').setEmoji('↩️').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`fb:done:${n}`).setLabel(state.resolved ? 'Reopen' : 'Mark Handled').setEmoji(state.resolved ? '↩️' : '✅').setStyle(state.resolved ? ButtonStyle.Secondary : ButtonStyle.Success),
       new ButtonBuilder().setCustomId(`fb:block:${n}`).setLabel(state.blocked ? 'Unblock sender' : 'Block sender').setEmoji('🚫').setStyle(state.blocked ? ButtonStyle.Secondary : ButtonStyle.Danger),
     )],
   };
@@ -87,9 +90,11 @@ async function onCommand(i) {
   d.staffRoleId = i.options.getRole('staff_role')?.id ?? d.staffRoleId ?? null;
   const panelCh = i.options.getChannel('panel_channel');
   let panelNote = '';
-  if (panelCh) {
-    const msg = await panelCh.send(panelMessage()).catch(() => null);
-    panelNote = msg ? `\n**Button posted in:** ${panelCh}` : `\n⚠️ I couldn't post in ${panelCh}.`;
+  if (panelCh) { // posting again refreshes or moves the one button message (2.0: never a second one)
+    const P = require('./panels');
+    const res = await P.placeMessage(i.client, () => fb(i.guildId).panel, panelCh, panelMessage(), { lockKey: `panel:${i.guildId}:feedback` });
+    if (!res.failed) d.panel = { channelId: panelCh.id, messageId: res.message.id, updatedAt: Date.now() };
+    panelNote = res.failed ? `\n⚠️ ${P.placeText(res, panelCh)}` : `\n**Button:** ${P.placeText(res, panelCh)}`;
   }
   store.save();
   return ok(i, `**Feedback goes to:** <#${d.channelId}> (keep this channel private to the board)\n**Can reply / block:** admins${d.staffRoleId ? ` and <@&${d.staffRoleId}>` : ''}${panelNote}\n\nMembers use **/feedback** or the button. Their names are never shown.`, '📬 Anonymous feedback is on');
@@ -110,13 +115,33 @@ async function onButton(i) {
       new LabelBuilder().setLabel('Your reply').setDescription('Sent by the bot as "the NTNUI E-Sport board". They still stay anonymous.')
         .setTextInputComponent(new TextInputBuilder().setCustomId('text').setStyle(TextInputStyle.Paragraph).setMaxLength(1500).setRequired(true))));
   }
+  if (action === 'done') {
+    if (!item) return fail(i, `Feedback #${arg} is no longer stored.`);
+    if (item.resolved) { delete item.resolved; delete item.resolvedBy; delete item.resolvedAt; } else Object.assign(item, { resolved: true, resolvedBy: i.user.id, resolvedAt: Date.now() });
+    store.save();
+    await i.update(staffCard(arg, item.topic, item.text ?? '*(text forgotten after 30 days)*', item)).catch(() => {});
+    if (!item.resolved || !item.userId) return null;
+    // Optional: let the (still anonymous) sender know it was handled
+    return i.followUp({ flags: MessageFlags.Ephemeral, embeds: [new EmbedBuilder().setColor(colors.success).setDescription(`#${arg} is marked as handled. Want to let the sender know? They stay anonymous.`)],
+      components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`fb:tell:${arg}`).setLabel('Tell the Sender It Was Handled').setEmoji('📨').setStyle(ButtonStyle.Secondary))] }).catch(() => {});
+  }
+  if (action === 'tell') {
+    if (!item?.userId) return fail(i, `I no longer know who sent #${arg}.`);
+    if (item.told) return fail(i, `The sender of #${arg} was already told.`);
+    item.told = true; store.save();
+    const user = await i.client.users.fetch(item.userId).catch(() => null);
+    const sent = await user?.send({ embeds: [new EmbedBuilder().setColor(colors.success).setTitle(`✅ Your feedback #${arg} was handled`)
+      .setDescription('Thanks for telling us. The board has looked at your feedback and followed it up.\n\n-# You\'re still anonymous. To add something, send new feedback with /feedback.').setFooter({ text: i.guild?.name ?? 'NTNUI E-Sport' })] }).catch(() => null);
+    if (!sent) { item.told = false; store.save(); }
+    return i.update({ embeds: [new EmbedBuilder().setColor(sent ? colors.success : colors.muted).setDescription(sent ? `The sender of #${arg} was told it was handled. They're still anonymous.` : 'I couldn\'t DM them (DMs closed). They\'re still anonymous.')], components: [] }).catch(() => {});
+  }
   if (action === 'block') {
     if (!item?.userId) return fail(i, `I no longer know who sent #${arg}, so I can't block them.`);
     const blocked = d.blocked.includes(item.userId);
     d.blocked = blocked ? d.blocked.filter((u) => u !== item.userId) : [...d.blocked, item.userId];
     item.blocked = !blocked;
     store.save();
-    await i.update(staffCard(arg, item.topic, item.text, item)).catch(() => {});
+    await i.update(staffCard(arg, item.topic, item.text ?? '*(text forgotten after 30 days)*', item)).catch(() => {});
     return i.followUp({ embeds: [new EmbedBuilder().setColor(colors.success).setDescription(blocked ? `The sender of #${arg} can send feedback again.` : `The sender of #${arg} can't send more feedback. They're still anonymous — press again to undo.`)], flags: MessageFlags.Ephemeral }).catch(() => {});
   }
 }

@@ -237,7 +237,7 @@ function dashboard(i, c, top) {
   return U.screen(e, [
     U.buttons([act.main, ...act.more].slice(0, 5)),
     shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
-    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary]]),
+    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
     others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
   ]);
 }
@@ -421,32 +421,57 @@ function setupPicker(i, key, game) {
 // ── Applications: filters, sorting, pages ───────────────────
 const browse = new Map(); // `${guildId}:${userId}` → { cid, filters: [], sort, page } (each manager's own view)
 const bkey = (i) => `${i.guildId}:${i.user.id}`;
-const SORTS = { newest: 'Newest first', rank: 'Current rank', peak: 'Season peak', name: 'Name' };
-function filterOptions(c) {
+const SORTS = { newest: 'Newest first', rank: 'Current rank', peak: 'Season peak', name: 'Name', trials: 'Fewest trial games' };
+// 2.0: filters are grouped (Discord shows at most 25 entries per dropdown, so one big menu used to cut options off).
+// Pick a group, then tick what you want in it. Inside a group the picks are OR (Top or Jungle), between groups AND.
+const FILTER_GROUPS = {
+  status: { label: 'Application status', emoji: '🟡', keys: ['st'] },
+  track: { label: 'Track', emoji: '🏆', keys: ['track'] },
+  roles: { label: 'Roles', emoji: '🎭', keys: ['role', 'sec'] },
+  rank: { label: 'Rank', emoji: '📈', keys: ['rank', 'peak'] },
+  avail: { label: 'Availability', emoji: '🗓️', keys: ['day', 'com'] },
+  sessions: { label: 'Tryout sessions', emoji: '📅', keys: ['sess', 'avail', 'ci'] },
+  trials: { label: 'Trial games', emoji: '🎮', keys: ['tr'] },
+  placement: { label: 'Team placement & notes', emoji: '🧩', keys: ['pl', 'rec'] },
+};
+const groupOf = (value) => Object.entries(FILTER_GROUPS).find(([, g]) => g.keys.includes(String(value).split(':')[0]))?.[0] ?? null;
+function filterOptions(c, group = null) {
   const g = GAMES[c.game];
-  const o = [
-    ...['competitive', 'community', 'both'].filter((t) => t === 'both' ? c.tracks.length > 1 : c.tracks.includes(t)).map((t) => ({ label: `Track: ${S.TRACKS[t].short}`, value: `track:${t}` })),
-    { label: 'Status: Awaiting review', value: 'st:review' }, { label: 'Status: Reviewed', value: 'st:reviewed' }, { label: 'Status: Invited (pending)', value: 'st:invited' },
-    { label: 'Status: Confirmed', value: 'st:confirmed' }, { label: 'Status: Wants another time', value: 'st:reschedule' }, { label: 'Direct Community candidate', value: 'st:direct' },
-    { label: 'Updated since review', value: 'st:changed' }, { label: 'DM failed (closed DMs)', value: 'st:dmfail' }, { label: 'Decision pending', value: 'st:pending' },
-    ...g.roles.map((r) => ({ label: `Role: ${r.label} (primary)`, value: `role:${r.id}` })),
-    ...g.roles.slice(0, 4).map((r) => ({ label: `Role: ${r.label} (secondary)`, value: `sec:${r.id}` })),
-    ...rankBands(c.game).slice(1, 4).map((b) => ({ label: `Rank: ${b.label}`, value: `rank:${b.min}` })),
-    ...rankBands(c.game).slice(2, 4).map((b) => ({ label: `Peak: ${b.label}`, value: `peak:${b.min}` })),
-    { label: 'Has played trial games', value: 'tr:yes' }, { label: 'Has not played yet', value: 'tr:no' },
-    { label: 'On a draft team', value: 'pl:yes' }, { label: 'Not on a team yet', value: 'pl:no' },
-    { label: 'Withdrawn', value: 'st:withdrawn' },
-  ];
-  for (const s of S.sessionsSorted(c).filter((x) => x.status !== 'cancelled').slice(0, 3)) {
-    o.push({ label: `Invited to Session #${s.no}`, value: `sess:${s.id}` }, { label: `Can attend Session #${s.no}`, value: `avail:${s.id}` });
-  }
-  return o.slice(0, 25);
+  const all = {
+    status: [
+      { label: 'Awaiting review', value: 'st:review' }, { label: 'Reviewed', value: 'st:reviewed' }, { label: 'Invited, not answered yet', value: 'st:invited' },
+      { label: 'Confirmed for a tryout', value: 'st:confirmed' }, { label: 'Can\'t make the tryout', value: 'st:reschedule' }, { label: 'Direct Community candidate', value: 'st:direct' },
+      { label: 'Updated since review', value: 'st:changed' }, { label: 'DM failed (closed DMs)', value: 'st:dmfail' }, { label: 'Decision pending', value: 'st:pending' },
+      { label: 'Withdrawn', value: 'st:withdrawn' }],
+    track: ['competitive', 'community', 'both'].filter((t) => (t === 'both' ? c.tracks.length > 1 : c.tracks.includes(t))).map((t) => ({ label: S.TRACKS[t].label, value: `track:${t}`, emoji: S.TRACKS[t].emoji })),
+    roles: [...g.roles.map((r) => ({ label: `${r.label} (main role)`, value: `role:${r.id}` })), ...g.roles.map((r) => ({ label: `${r.label} (second role)`, value: `sec:${r.id}` }))],
+    rank: [...rankBands(c.game).map((b) => ({ label: `Now: ${b.label}`, value: `rank:${b.min}` })), ...rankBands(c.game).map((b) => ({ label: `Season peak: ${b.label}`, value: `peak:${b.min}` }))],
+    avail: [...S.DAYS.map(([id, label]) => ({ label: `Free on ${label}s`, value: `day:${id}` })), ...S.COMMITMENT.map((x) => ({ label: `Commitment: ${x.label}`, value: `com:${x.id}` }))],
+    sessions: S.sessionsSorted(c).filter((x) => x.status !== 'cancelled').flatMap((x) => [
+      { label: `Invited to Session #${x.no}`, value: `sess:${x.id}` }, { label: `Said they can attend Session #${x.no}`, value: `avail:${x.id}` }, { label: `Checked in at Session #${x.no}`, value: `ci:${x.id}` }]),
+    trials: [{ label: 'Has played trial games', value: 'tr:yes' }, { label: 'Has not played yet', value: 'tr:no' }, { label: 'Played fewer games than most', value: 'tr:few' }],
+    placement: [{ label: 'On a draft team', value: 'pl:yes' }, { label: 'Not on a team yet', value: 'pl:no' }, { label: 'No recommendation yet', value: 'rec:none' },
+      ...Object.entries(S.REC).map(([k, v]) => ({ label: `Recommendation: ${v.label}`, value: `rec:${k}`, emoji: v.emoji }))],
+  };
+  if (group) return all[group] ?? [];
+  return Object.values(all).flat();
 }
-function applyFilters(c, filters, sort) {
+const trialCount = (c, uid) => S.trialsOf(c, uid).filter((t) => t.done).length;
+/** Does an application match a typed search? Name, Discord username, game account (IGN) or Discord id. */
+function matchesSearch(c, a, q) {
+  if (!q) return true;
+  const n = String(q).toLowerCase().trim();
+  let ign = '';
+  try { ign = String(GAMES[c.game].ign(a.account ?? {}) ?? ''); } catch { /* */ }
+  return [a.name, a.username, ign, a.uid, a.account?.riotId, a.account?.battletag].some((x) => x && String(x).toLowerCase().includes(n));
+}
+function applyFilters(c, filters, sort, q = null) {
   const groups = {};
   for (const f of filters) { const [k, v] = f.split(':'); (groups[k] ??= []).push(v); }
   const withdrawn = groups.st?.includes('withdrawn');
-  let list = Object.values(c.apps).filter((a) => (withdrawn ? true : a.status !== 'withdrawn'));
+  let list = Object.values(c.apps).filter((a) => (withdrawn ? true : a.status !== 'withdrawn')).filter((a) => matchesSearch(c, a, q));
+  const played = list.map((a) => trialCount(c, a.uid));
+  const avg = played.length ? played.reduce((x, y) => x + y, 0) / played.length : 0;
   const test = {
     track: (a, v) => a.track === v,
     st: (a, v) => (v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : v === 'changed' ? Boolean(a.changed)
@@ -456,10 +481,14 @@ function applyFilters(c, filters, sort) {
     sec: (a, v) => a.secondary === v,
     rank: (a, v) => (a.current?.score ?? -1) >= Number(v),
     peak: (a, v) => (a.peak?.score ?? -1) >= Number(v),
-    tr: (a, v) => (S.trialsOf(c, a.uid).some((t) => t.done) ? v === 'yes' : v === 'no'),
+    tr: (a, v) => { const k = trialCount(c, a.uid); return v === 'yes' ? k > 0 : v === 'no' ? k === 0 : v === 'few' ? avg >= 1 && k < avg - 0.99 : true; },
     pl: (a, v) => (S.teamOf(c, a.uid) ? v === 'yes' : v === 'no'),
     sess: (a, v) => Boolean(c.sessions[v]?.invites?.[a.uid] && !['replaced', 'withdrawn'].includes(c.sessions[v].invites[a.uid].status)),
     avail: (a, v) => (a.sessionAvail ?? []).includes(v),
+    ci: (a, v) => Boolean(c.sessions[v]?.checkedIn?.[a.uid]),
+    day: (a, v) => (a.days ?? []).includes(v),
+    com: (a, v) => a.commitment === v,
+    rec: (a, v) => (v === 'none' ? !a.rec : a.rec === v),
   };
   for (const [k, vals] of Object.entries(groups)) list = list.filter((a) => vals.some((v) => test[k]?.(a, v) ?? true)); // OR inside a group, AND between groups
   const by = {
@@ -467,38 +496,105 @@ function applyFilters(c, filters, sort) {
     rank: (a, b) => (b.current?.score ?? -1) - (a.current?.score ?? -1),
     peak: (a, b) => (b.peak?.score ?? -1) - (a.peak?.score ?? -1),
     name: (a, b) => String(a.name).localeCompare(String(b.name)),
+    trials: (a, b) => trialCount(c, a.uid) - trialCount(c, b.uid) || String(a.name).localeCompare(String(b.name)),
   }[sort] ?? (() => 0);
   return list.sort(by);
 }
 const PER_PAGE = 10;
-function appsScreen(i, c) {
-  const st = browse.get(bkey(i))?.cid === c.id ? browse.get(bkey(i)) : { cid: c.id, filters: [], sort: 'newest', page: 0 };
+/** This manager's view of a round's applications (filters, search, sort, page): kept while they click around. */
+function viewOf(i, c) {
+  const cur = browse.get(bkey(i));
+  const st = cur?.cid === c.id ? cur : { cid: c.id, filters: [], sort: 'newest', page: 0, q: null, group: null };
   browse.set(bkey(i), st);
+  return st;
+}
+function filterSummary(c, st) {
+  const opts = filterOptions(c);
+  const parts = st.filters.map((f) => opts.find((o) => o.value === f)?.label ?? f);
+  if (st.q) parts.unshift(`🔎 "${U.fit(st.q, 30)}"`);
+  return parts;
+}
+function appsScreen(i, c, top) {
+  const st = viewOf(i, c);
   const g = GAMES[c.game];
-  const list = applyFilters(c, st.filters, st.sort);
+  const list = applyFilters(c, st.filters, st.sort, st.q);
   const pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
   st.page = Math.min(st.page, pages - 1);
   const page = list.slice(st.page * PER_PAGE, (st.page + 1) * PER_PAGE);
-  const opts = filterOptions(c);
   const lines = [];
-  lines.push(st.filters.length ? `**Filters:** ${st.filters.map((f) => opts.find((o) => o.value === f)?.label ?? f).join(' · ')}` : '**All applicants** (use the filter menu to narrow it down)');
-  lines.push(`**Sorted by:** ${SORTS[st.sort]} · **${list.length}** found`, '');
-  if (!page.length) lines.push(Object.keys(c.apps).length ? 'Nobody matches these filters.' : 'No applications yet. They show up here as soon as people apply.');
+  if (top) lines.push(top, '');
+  const parts = filterSummary(c, st);
+  lines.push(parts.length ? `**Showing:** ${parts.join(' · ')}` : '**All applicants.** Narrow it down with **Filter by…**, or search by name or game account.');
+  lines.push(`**Sorted by:** ${SORTS[st.sort] ?? SORTS.newest} · **${list.length}** found`, '');
+  if (!page.length) lines.push(Object.keys(c.apps).length ? 'Nobody matches. Clear a filter or the search to see more.' : 'No applications yet. They show up here as soon as people apply.');
   for (const a of page) {
     const stg = S.stage(c, a);
-    const trials = S.trialsOf(c, a.uid).filter((t) => t.done).length;
-    lines.push(`${stg.dot} **${a.name}**${a.changed ? ' ✏️' : ''} · ${S.TRACKS[a.track]?.emoji} · ${roleLabel(c.game, a.primary)}/${roleLabel(c.game, a.secondary)} · ${S.shortRank(a.current)} (peak ${S.shortRank(a.peak)})${trials ? ` · ${trials} trial game${trials > 1 ? 's' : ''}` : ''}${a.rec ? ` · ${S.REC[a.rec].emoji}` : ''}`);
+    const trials = trialCount(c, a.uid);
+    lines.push(`${stg.dot} **${a.name}**${a.changed ? ' ✏️' : ''} · ${S.TRACKS[a.track]?.emoji} · ${roleLabel(c.game, a.primary)}/${roleLabel(c.game, a.secondary)} · ${S.shortRank(a.current)} (peak ${S.shortRank(a.peak)})${trials ? ` · 🎮 ${trials}` : ''}${a.rec ? ` · ${S.REC[a.rec].emoji}` : ''}`);
   }
-  return U.screen(U.note(`🗂️ Applications · ${g.short} · ${c.name}`, lines, 'info', `Page ${st.page + 1} of ${pages}`), [
-    U.menu(`to:afilter:${c.id}`, 'Filter (pick several, then click away)', opts.map((o) => ({ ...o, default: st.filters.includes(o.value) })), { min: 0, max: opts.length }),
+  const groupMenu = st.group
+    ? U.pagedMenu(i, `to:afset:${c.id}:${st.group}`, `${FILTER_GROUPS[st.group].emoji} ${FILTER_GROUPS[st.group].label}: tick what to show, then click away`,
+      filterOptions(c, st.group).map((o) => ({ ...o, default: st.filters.includes(o.value) })), { min: 0, max: 25 })
+    : U.menu(`to:afg:${c.id}`, 'Filter by…', Object.entries(FILTER_GROUPS).filter(([k]) => filterOptions(c, k).length).map(([k, x]) => {
+      const n = st.filters.filter((f) => groupOf(f) === k).length;
+      return { label: `${x.label}${n ? ` (${n} on)` : ''}`, value: k, emoji: x.emoji, description: U.fit(filterOptions(c, k).slice(0, 4).map((o) => o.label).join(', '), 100) };
+    }));
+  return U.screen(U.note(`🗂️ Applications · ${g.short} · ${c.name}`, lines, 'info', `Page ${st.page + 1} of ${pages}. Your filters are kept while you open applicants and come back.`), [
+    groupMenu,
     page.length ? U.menu(`to:aopen:${c.id}`, 'Open an applicant', page.map((a) => ({ label: a.name, value: a.uid, description: `${S.stage(c, a).label} · ${S.shortRank(a.current)} · ${roleLabel(c.game, a.primary)}`, emoji: S.stage(c, a).dot }))) : null,
     U.buttons([[`to:apage:${c.id}:${st.page - 1}`, 'Previous', '◀️', ButtonStyle.Secondary, st.page <= 0], [`to:apage:${c.id}:${st.page + 1}`, 'Next', '▶️', ButtonStyle.Secondary, st.page >= pages - 1],
-      [`to:asort:${c.id}`, `Sort: ${SORTS[st.sort]}`, '↕️', ButtonStyle.Secondary], [`to:aclear:${c.id}`, 'Clear Filters', null, ButtonStyle.Secondary, !st.filters.length], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+      [`to:asort:${c.id}`, `Sort: ${SORTS[st.sort] ?? SORTS.newest}`, '↕️', ButtonStyle.Secondary], [`to:asearch:${c.id}`, st.q ? 'Change Search' : 'Search', '🔎', ButtonStyle.Secondary],
+      [`to:aclear:${c.id}`, 'Clear All', null, ButtonStyle.Secondary, !st.filters.length && !st.q && !st.group]]),
+    U.buttons([[`to:aquick:${c.id}`, `Quick Review${list.length ? ` (${list.length})` : ''}`, '⚡', ButtonStyle.Success, !list.length], [`to:abulk:${c.id}`, 'Bulk Actions', '📦', ButtonStyle.Secondary, !list.length],
+      [`to:export:${c.id}`, 'Export Spreadsheet', '📄', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary]]),
   ]);
 }
 
+// ── 📦 Bulk actions (always with a preview of exactly who is affected) ──
+const bulkKey = (i, c) => `${bkey(i)}:${c.id}`;
+const bulkPending = new Map(); // bulkKey → { kind, sid, uids, at }
+function bulkPlan(c, kind, list, sid) {
+  const s = sid ? c.sessions[sid] : null;
+  if (kind === 'review') {
+    const go = list.filter((a) => a.status === 'submitted');
+    return { go, skip: list.length - go.length, why: 'already reviewed, invited or withdrawn' };
+  }
+  if (kind === 'invite' && s) {
+    const go = list.filter((a) => a.status !== 'withdrawn' && !['pending', 'confirmed'].includes(s.invites[a.uid]?.status));
+    const moving = go.filter((a) => { const cur = S.currentInvite(c, a.uid); return cur && cur.session.id !== s.id; });
+    return { go, skip: list.length - go.length, why: `already invited to Session #${s.no} or withdrawn`, moving };
+  }
+  return { go: [], skip: list.length, why: '' };
+}
+function bulkScreen(i, c, top) {
+  const st = viewOf(i, c);
+  const list = applyFilters(c, st.filters, st.sort, st.q);
+  const pend = bulkPending.get(bulkKey(i, c));
+  const lines = [];
+  if (top) lines.push(top, '');
+  const parts = filterSummary(c, st);
+  lines.push(`Bulk actions work on the **${list.length}** applicant${list.length === 1 ? '' : 's'} in your current list${parts.length ? ` (${parts.join(' · ')})` : ' (everyone)'}.`, 'Pick an action: you\'ll see exactly who it affects before anything happens.');
+  const rows = [];
+  if (pend) {
+    const plan = bulkPlan(c, pend.kind, list.filter((a) => pend.uids.includes(a.uid)), pend.sid);
+    const s = pend.sid ? c.sessions[pend.sid] : null;
+    lines.push('', pend.kind === 'review' ? `**Mark as reviewed: ${plan.go.length}**` : `**Invite to Session #${s?.no} (${d(s?.start, 'f')}): ${plan.go.length}**`);
+    lines.push(plan.go.length ? U.fit(plan.go.map((a) => a.name).join(', '), 1500) : 'Nobody: everyone in the list is already done.');
+    if (plan.skip) lines.push(`-# ${plan.skip} skipped (${plan.why}).`);
+    if (plan.moving?.length) lines.push(`⚠️ ${plan.moving.length} already have an invitation to another session; it will be replaced: ${U.fit(plan.moving.map((a) => a.name).join(', '), 400)}`);
+    if (pend.kind === 'invite') lines.push('-# Each person gets the invitation by DM (or in My Application if their DMs are closed).');
+    rows.push(U.buttons([[`to:abulkgo:${c.id}`, pend.kind === 'review' ? `Mark ${plan.go.length} Reviewed` : `Send ${plan.go.length} Invitation${plan.go.length === 1 ? '' : 's'}`, '✅', ButtonStyle.Success, !plan.go.length], [`to:abulk:${c.id}`, 'Cancel', null, ButtonStyle.Secondary]]));
+  } else {
+    const sessions = S.sessionsSorted(c).filter((x) => ['planned', 'live'].includes(x.status));
+    rows.push(U.buttons([[`to:abulkprep:${c.id}:review`, 'Mark Reviewed…', '✅', ButtonStyle.Primary, L.finalised(c)]]));
+    if (sessions.length && !L.finalised(c)) rows.push(U.menu(`to:abulkinv:${c.id}`, 'Invite everyone in the list to…', sessions.slice(0, 25).map((x) => ({ label: `Session #${x.no} · ${Sessions().fmtDate(x.start)}`, value: x.id, description: Sessions().inviteSummary(x) }))));
+  }
+  rows.push(U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary]]));
+  return U.screen(U.note('📦 Bulk Actions', lines, pend ? 'warn' : 'info', 'Nothing happens until you press the green button. Rosters and placements are never changed in bulk.'), rows);
+}
+
 // ── One applicant (private, managers only) ───────────────────
-function applicantScreen(i, c, uid, top) {
+function applicantScreen(i, c, uid, top, { back } = {}) {
   const g = GAMES[c.game];
   const a = c.apps[uid];
   if (!a) return U.screen(U.note('⚠️ Not Found', 'That application no longer exists.', 'bad'), [U.buttons([[`to:apps:${c.id}`, 'Back', null, ButtonStyle.Secondary]])]);
@@ -538,7 +634,19 @@ function applicantScreen(i, c, uid, top) {
   const e = U.card({ title: `👤 ${a.name}`, lines, fields, note: 'Private to Tryout Managers. The applicant never sees observations, recommendations or drafts.' });
   const final = L.finalised(c) || a.status === 'withdrawn';
   const pendingAfter = c.announcement?.publishedAt && a.outcome === 'pending';
+  // ⚡ Quick review: previous / next in the manager's current (filtered) list, so they never lose their place
+  const view = browse.get(bkey(i));
+  const order = view?.cid === c.id ? applyFilters(c, view.filters, view.sort, view.q).map((x) => x.uid) : [];
+  const at = order.indexOf(uid);
+  const prev = at > 0 ? order[at - 1] : null;
+  const next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
+  const reviewRow = at >= 0 && !back ? U.buttons([
+    [`to:a:${c.id}:${prev ?? uid}`, 'Previous', '◀️', ButtonStyle.Secondary, !prev],
+    [`to:arevn:${c.id}:${uid}`, a.status === 'submitted' || a.changed ? (next ? 'Mark Reviewed & Next' : 'Mark Reviewed') : (next ? 'Next' : 'Done'), '✅', ButtonStyle.Success, a.status === 'withdrawn' && !next],
+    [`to:a:${c.id}:${next ?? uid}`, 'Next', '▶️', ButtonStyle.Secondary, !next],
+    [`to:apps:${c.id}`, `List (${at + 1}/${order.length})`, '🗂️', ButtonStyle.Secondary]]) : null;
   return U.screen(e, [
+    reviewRow,
     U.menu(`to:arec:${c.id}:${uid}`, 'Recommendation (internal, not a decision)', [{ label: 'No recommendation', value: 'none', default: !a.rec }, ...Object.entries(S.REC).map(([k, v]) => ({ label: v.label, value: k, emoji: v.emoji, default: a.rec === k }))]),
     U.buttons([
       a.changed ? [`to:arev:${c.id}:${uid}`, 'Mark Changes Reviewed', '✅', ButtonStyle.Success, a.status === 'withdrawn'] : [`to:arev:${c.id}:${uid}`, a.status === 'submitted' ? 'Mark Reviewed' : 'Mark Unreviewed', a.status === 'submitted' ? '✅' : '↩️', a.status === 'submitted' ? ButtonStyle.Success : ButtonStyle.Secondary, final],
@@ -546,7 +654,7 @@ function applicantScreen(i, c, uid, top) {
       [`to:adir:${c.id}:${uid}`, a.direct ? 'Not a Direct Community Pick' : 'Direct Community Candidate', '🤝', ButtonStyle.Secondary, final || !S.wantsCommunity(a)],
       [`to:anote:${c.id}:${uid}`, 'Add Observation', '📝', ButtonStyle.Secondary],
       [`to:ahist:${c.id}:${uid}`, 'History', '🕓', ButtonStyle.Secondary]]),
-    U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
+    U.buttons([back ?? [`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
       ...(pendingAfter ? [[`to:apend:${c.id}:${uid}`, 'Send Final Result: Not Placed', '📮', ButtonStyle.Primary]] : !final ? [[`to:adec:${c.id}:${uid}`, a.decision === 'pending' ? 'Decision Not Pending' : 'Mark Decision Pending', '⏳', ButtonStyle.Secondary]] : []),
       ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
   ]);
@@ -579,6 +687,43 @@ function addNote(c, uid, by, textValue, where) {
   return true;
 }
 
+
+// ── 📘 First-time manager guide (2.0) ─────────────────────────
+// Five short pages a new Tryout Manager can read in two minutes, plus a practice round with fake applicants.
+const GUIDE = [
+  { title: 'How Recruitment Works', lines: [
+    'One **recruitment round** = one game, one semester. Every round moves through five stages, and the **Dashboard** always shows the stage and the one thing to do next (the green button):',
+    '🛠️ **Set up** → 📝 **Applications** → 🎮 **Tryouts** → 🧩 **Teams** → 📣 **Published**',
+    '', 'You only ever see the games you manage. Nothing you do here is shown to applicants unless a screen says so: observations, recommendations and draft teams are always private.',
+    'You decide everything. The bot never picks or places players by itself.'] },
+  { title: 'Before Applications Open', lines: [
+    '1. **Round Settings → Edit Dates**: the application deadline, the tryout day and start time, and the expected announcement date. All times are Norwegian time.',
+    '2. **Preview Public Panel** to see what members will see.', '3. **Open Applications**. The round appears on the recruitment panel and the website, and applications close by themselves at the deadline.'] },
+  { title: 'Reviewing and Inviting', lines: [
+    '• **Applications → Filter by…** narrows the list (status, track, roles, rank, availability, sessions, trial games, placement). **Search** finds a name or game account.',
+    '• **⚡ Quick Review** walks through your list one by one: read, add an observation if you like, then **Mark Reviewed & Next**. Your filters stay put.',
+    '• Invite from the applicant\'s profile, from the session (**Invite Applicants**), or for the whole list at once with **📦 Bulk Actions** (you see exactly who is invited before anything is sent).',
+    '• The Dashboard\'s **Needs your attention** list tells you who hasn\'t answered and who can\'t make it.'] },
+  { title: 'On the Tryout Day', lines: [
+    '1. Dashboard → **Start Session**. The bot makes the session chat and waiting room.',
+    '2. **Check In** the players who arrive (or check in everyone in the waiting room).',
+    '3. **New Trial Game**: put players in slots, publish, and the bot moves them to voice. The session screen shows who is playing, who is free, how many games each person has played, and who hasn\'t played yet.',
+    '4. After a game, use **Add an observation about…** on the game screen. Short and factual helps most.',
+    '5. **End Session** when you\'re done. Observations and games are kept.'] },
+  { title: 'Forming and Announcing Teams', lines: [
+    '1. **Form Teams**: create teams or link an existing team (its category, channels and role are reused, never deleted).',
+    '2. **Not on a Team** shows everyone still unplaced.', '3. **Prepare Announcement**: check the public text and the result each applicant will get, then publish. The bot gives roles and makes channels in safe steps and can resume after a restart.',
+    '', '🧪 **Practise first:** a test round is private, full of fake applicants, sends no real DMs and posts nothing public. Clean it up when you\'re done.'] },
+];
+function guideScreen(i, page = 0) {
+  const k = Math.max(0, Math.min(GUIDE.length - 1, Number(page) || 0));
+  const p = GUIDE[k];
+  return U.screen(U.note(`📘 Manager Guide · ${k + 1}/${GUIDE.length} · ${p.title}`, p.lines, 'info', 'Open this guide any time from the Tryouts Panel or the Dashboard.'), [
+    U.buttons([[`to:guide:${k - 1}`, 'Previous', '◀️', ButtonStyle.Secondary, k === 0], [`to:guide:${k + 1}`, 'Next', '▶️', ButtonStyle.Primary, k === GUIDE.length - 1],
+      ['to:newtest', 'Practise With a Test Round', '🧪', ButtonStyle.Success], ['to:dash', 'Dashboard', '📊', ButtonStyle.Secondary]]),
+  ]);
+}
+
 // ── Buttons ──────────────────────────────────────────────────
 /** The campaign in a button, checked: the person must manage that game. */
 function guard(i, cid) {
@@ -593,6 +738,7 @@ async function onButton(i, parts) {
   const gid = i.guildId;
   if (!S.isManager(i)) return U.sayNew(i, '⚠️ Hold up', DENY, 'bad');
 
+  if (action === 'guide') return U.show(i, guideScreen(i, a1));
   if (action === 'rounds' || action === 'hub') return U.show(i, roundsScreen(i));
   if (action === 'games') return U.show(i, gamesScreen(i));
   if (action === 'gamepick' || action === 'game') { const r = guard(i, action === 'game' ? a1 : U.picked(i)[0]); return r.error ? U.say(i, '⚠️ Hold up', r.error, 'bad') : U.show(i, gameScreen(i, r.c)); }
@@ -634,12 +780,12 @@ async function onButton(i, parts) {
     const id = i.values?.[0] ?? i.channels?.first?.()?.id;
     const ch = id ? await i.client.channels.fetch(id).catch(() => null) : null;
     if (!ch) return U.say(i, '⚠️ Hold up', 'I can\'t see that channel.', 'bad');
-    const r = S.rec(gid);
-    const res = await require('../panels').placeMessage(i.client, r.panel, ch, Apply().panelMessage(gid));
-    if (!res) return U.say(i, '⚠️ Hold up', `I couldn't post in ${ch}. Check that I can send messages there.`, 'bad');
-    r.panel = { channelId: ch.id, messageId: res.message.id };
+    const P = require('../panels');
+    const res = await P.placeMessage(i.client, () => S.rec(gid).panel, ch, Apply().panelMessage(gid), { lockKey: `panel:${gid}:recruit` });
+    if (res.failed) return U.say(i, '⚠️ Hold up', P.placeText(res, ch), 'bad');
+    S.rec(gid).panel = { channelId: ch.id, messageId: res.message.id, updatedAt: Date.now() };
     store.save();
-    return U.show(i, setupScreen(i, `✅ The recruitment panel is ${res.how === 'refreshed' ? 'refreshed' : res.how === 'moved' ? 'moved to' : 'posted in'} ${ch}.`));
+    return U.show(i, setupScreen(i, `✅ ${P.placeText(res, ch).replace('The panel', 'The recruitment panel')}`));
   }
   if (action === 'new') return i.showModal(roundModal(null, { create: true }));
   if (action === 'newtest') return i.showModal(U.modal('to:m:newtest', 'New Test Round', [
@@ -719,12 +865,81 @@ async function onButton(i, parts) {
   if (action === 'tools') return U.show(i, toolsScreen(i, c));
   if (action === 'af') { // a shortcut from the dashboard: the applications list with one filter applied
     const f = String(a2 ?? '').replace('.', ':');
-    const st = { cid: c.id, filters: filterOptions(c).some((o) => o.value === f) ? [f] : [], sort: 'newest', page: 0 };
+    const st = { cid: c.id, filters: filterOptions(c).some((o) => o.value === f) ? [f] : [], sort: 'newest', page: 0, q: null, group: null };
     browse.set(bkey(i), st);
     return U.show(i, appsScreen(i, c));
   }
-  if (action === 'afilter') { const st = browse.get(bkey(i)) ?? { cid: c.id, sort: 'newest' }; Object.assign(st, { cid: c.id, filters: i.values ?? [], page: 0 }); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
-  if (action === 'aclear') { const st = browse.get(bkey(i)); if (st) st.filters = []; return U.show(i, appsScreen(i, c)); }
+  if (action === 'afilter') { const st = viewOf(i, c); Object.assign(st, { filters: i.values ?? [], page: 0 }); return U.show(i, appsScreen(i, c)); } // (menus posted before 2.0)
+  if (action === 'afg') { const st = viewOf(i, c); st.group = FILTER_GROUPS[i.values?.[0]] ? i.values[0] : null; return U.show(i, appsScreen(i, c)); }
+  if (action === 'afset') {
+    const st = viewOf(i, c);
+    const grp = FILTER_GROUPS[a2] ? a2 : null;
+    if (!grp) return U.show(i, appsScreen(i, c));
+    const opts = filterOptions(c, grp);
+    const before = st.filters.filter((f) => groupOf(f) === grp);
+    const nowPicks = U.mergePicks(i, i.customId, opts, before); // only the entries on the page shown change
+    if (U.turnPage(i)) { st.filters = [...st.filters.filter((f) => groupOf(f) !== grp), ...nowPicks]; return U.show(i, appsScreen(i, c)); }
+    st.filters = [...st.filters.filter((f) => groupOf(f) !== grp), ...nowPicks];
+    st.group = null; st.page = 0;
+    return U.show(i, appsScreen(i, c));
+  }
+  if (action === 'aclear') { const st = viewOf(i, c); Object.assign(st, { filters: [], q: null, group: null, page: 0 }); return U.show(i, appsScreen(i, c)); }
+  if (action === 'asearch') return i.showModal(U.modal(`to:m:asearch:${c.id}`, 'Search Applications', [U.textField('q', 'Name, Discord username or game account', { value: viewOf(i, c).q ?? '', required: false, max: 60, hint: 'Part of a name works. Empty = clear the search.' })]));
+  if (action === 'aquick') {
+    const st = viewOf(i, c);
+    const list = applyFilters(c, st.filters, st.sort, st.q);
+    const first = list.find((x) => x.status === 'submitted' || x.changed) ?? list[0];
+    return first ? U.show(i, applicantScreen(i, c, first.uid, `⚡ Quick review: ${list.length} in your list. Use **Mark Reviewed & Next** to go through them; your filters stay as they are.`)) : U.show(i, appsScreen(i, c, 'Nobody in the list to review.'));
+  }
+  if (action === 'arevn') { // ✅ Mark Reviewed & Next
+    const a = c.apps[a2];
+    const st = viewOf(i, c);
+    const order = applyFilters(c, st.filters, st.sort, st.q).map((x) => x.uid);
+    let note = null;
+    if (a && a.status !== 'withdrawn' && !L.finalised(c)) {
+      if (a.changed) { delete a.changed; if (a.status === 'submitted') a.status = 'reviewed'; note = `✅ ${a.name}: changes checked.`; S.history(c, i.user.id, `checked the changes ${a.name} made`); }
+      else if (a.status === 'submitted') { a.status = 'reviewed'; note = `✅ ${a.name} marked as reviewed.`; S.history(c, i.user.id, `reviewed ${a.name}`); }
+      if (note) { store.save(); refreshStaffPanel(i.client, gid); }
+    }
+    // the next one in the same list (the list may have changed: if "Awaiting review" is on, they just left it)
+    const after = applyFilters(c, st.filters, st.sort, st.q).map((x) => x.uid);
+    const k = order.indexOf(a2);
+    const nextUid = order.slice(k + 1).find((u) => after.includes(u)) ?? null;
+    if (!nextUid) return U.show(i, appsScreen(i, c, `${note ? `${note} ` : ''}🎉 That was the last one in your list.`));
+    return U.show(i, applicantScreen(i, c, nextUid, note));
+  }
+  if (action === 'abulk') { bulkPending.delete(bulkKey(i, c)); return U.show(i, bulkScreen(i, c)); }
+  if (action === 'abulkprep' || action === 'abulkinv') {
+    const st = viewOf(i, c);
+    const list = applyFilters(c, st.filters, st.sort, st.q);
+    const sid = action === 'abulkinv' ? i.values?.[0] : null;
+    if (sid && !c.sessions[sid]) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
+    bulkPending.set(bulkKey(i, c), { kind: sid ? 'invite' : 'review', sid, uids: list.map((x) => x.uid), at: Date.now() });
+    return U.show(i, bulkScreen(i, c));
+  }
+  if (action === 'abulkgo') {
+    const pend = bulkPending.get(bulkKey(i, c));
+    bulkPending.delete(bulkKey(i, c)); // one press acts once
+    if (!pend || Date.now() - pend.at > 15 * 60_000) return U.show(i, bulkScreen(i, c, '⌛ That preview expired. Pick the action again: nothing was changed.'));
+    if (L.finalised(c)) return U.show(i, bulkScreen(i, c, '⚠️ Recruitment is finished.'));
+    // re-check everyone NOW (another manager may have acted in the meantime): only the previewed people, only if still valid
+    const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
+    if (pend.kind === 'review') {
+      for (const a of plan.go) a.status = 'reviewed';
+      S.history(c, i.user.id, `marked ${plan.go.length} applications reviewed (bulk)`);
+      store.save();
+      refreshStaffPanel(i.client, gid);
+      return U.show(i, appsScreen(i, c, `✅ ${plan.go.length} marked as reviewed.`));
+    }
+    const s = c.sessions[pend.sid];
+    if (!s) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
+    await i.deferUpdate?.().catch(() => {});
+    const out = await Sessions().sendInvites(i.client, gid, c, s, plan.go.map((a) => a.uid), i.user.id);
+    if (out.error) return U.show(i, appsScreen(i, c, `⚠️ ${out.error}`));
+    refreshStaffPanel(i.client, gid);
+    return U.show(i, appsScreen(i, c, `📨 ${plan.go.length - (out.already ?? 0)} invited to Session #${s.no}: ${out.sent} by DM${out.failed ? ` · ⚠️ ${out.failed} DMs failed (they see it in My Application)` : ''}${out.test ? ` · ${out.test} test applicants` : ''}${out.replaced ? ` · ${out.replaced} earlier invitation${out.replaced > 1 ? 's' : ''} replaced` : ''}.`));
+  }
+  if (action === 'export' || action === 'exportgo') return require('./export').onButton(i, c, action, a2);
   if (action === 'apage') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], sort: 'newest' }; st.page = Math.max(0, Number(a2) || 0); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
   if (action === 'asort') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], page: 0 }; const keys = Object.keys(SORTS); st.sort = keys[(keys.indexOf(st.sort ?? 'newest') + 1) % keys.length]; browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
   if (action === 'aopen') return U.show(i, applicantScreen(i, c, i.values?.[0]));
@@ -871,6 +1086,11 @@ async function onModal(i, parts) {
     Apply().refreshPanel(i.client, gid);
     return U.show(i, roundScreen(i, c, '✅ Saved.'));
   }
+  if (kind === 'asearch') {
+    const st = viewOf(i, c);
+    st.q = U.text(i, 'q') || null; st.page = 0;
+    return U.show(i, appsScreen(i, c, st.q ? null : 'Search cleared.'));
+  }
   if (kind === 'note') {
     const where = a2 && parts[5] ? Sessions().whereText(c, parts[5], parts[6]) : null;
     const okNote = addNote(c, a2, i.user.id, U.text(i, 'text'), where);
@@ -900,4 +1120,7 @@ function tick(client) {
   }
 }
 
-module.exports = { stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+/** For exports: this manager's current list. */
+const _view = (i, c) => { const st = viewOf(i, c); return { ...st, list: applyFilters(c, st.filters, st.sort, st.q) }; };
+
+module.exports = { guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };

@@ -99,6 +99,7 @@ function panelMessage(gid, game, media = null) {
     .addActionRowComponents(...chunk(joinButtons, 5).map((b) => new ActionRowBuilder().addComponents(b)))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`ih:leave:${game}`).setLabel('Leave Queue').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('ih:hub').setLabel('My Inhouse').setEmoji('🏠').setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId('cp:prefs').setLabel('My Preferences').setEmoji('🎛️').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`ih:manage:${game}`).setLabel('Manage Queue').setEmoji('⚙️').setStyle(ButtonStyle.Secondary),
     ));
@@ -284,13 +285,19 @@ async function refreshPanelNow(client, gid, game) {
   if (!cfg.queueChannelId || !cfg.panelMessageId) return;
   const ch = await client.channels.fetch(cfg.queueChannelId).catch(() => null);
   if (!ch) return;
+  const Dc = require('../../util/dc');
+  let lastErr = null;
+  const tryEdit = (p) => ch.messages.edit(cfg.panelMessageId, noMeta(p)).catch((err) => { lastErr = err; return null; });
   let payload = await panelPayload(client, gid, game);
-  let edited = await ch.messages.edit(cfg.panelMessageId, noMeta(payload)).catch(() => null);
-  if (!edited && payload.attachments) { // the kept GIF is gone (message replaced?) → upload it again
+  let edited = await tryEdit(payload);
+  if (!edited && payload.attachments && !Dc.isTransient(lastErr)) { // the kept GIF is gone (message replaced?) → upload it again
     payload = await panelPayload(client, gid, game, true);
-    edited = await ch.messages.edit(cfg.panelMessageId, noMeta(payload)).catch(() => null);
+    edited = await tryEdit(payload);
   }
-  if (edited) { rememberGif(gid, game, payload, edited); return; }
+  if (edited) { rememberGif(gid, game, payload, edited); cfg.panelUpdatedAt = Date.now(); delete cfg.panelBroken; return; }
+  // 2.0: a Discord hiccup or a missing permission must never post a second queue panel
+  if (Dc.isTransient(lastErr)) return;
+  if (Dc.isDenied(lastErr)) { cfg.panelBroken = { at: Date.now(), reason: 'no permission to edit it' }; store.save(); return; }
   // Old-style panel (or deleted) → replace it with a new one
   await ch.messages.delete(cfg.panelMessageId).catch(() => {});
   payload = await panelPayload(client, gid, game, true);

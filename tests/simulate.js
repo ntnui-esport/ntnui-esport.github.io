@@ -168,7 +168,7 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
     last['S:modal'] = null;
     await board.onButton(I('S', { customId: 'bd:warnpick', users: coll([{ id: P[1], username: 'p1', bot: false }]) }));
     if (!/bd:dmform:[^"]*:warning/.test(JSON.stringify(last['S:modal'] ?? {}))) errors.push('Warn Someone did not open the warning form');
-    await board.onButton(I('S', { customId: 'bd:announce' })); if (!/bd:w:/.test(last.S ?? '')) errors.push('Post an Announcement did not start the embed steps: ' + msgText('S').slice(0, 100));
+    await board.onButton(I('S', { customId: 'bd:announce' })); if (!/an:tpl/.test(last.S ?? '')) errors.push('Post an Announcement did not open the announcement builder: ' + msgText('S').slice(0, 100));
     await board.onButton(I(P[5], { customId: 'bd:inbox' })); if (!/Only the board/.test(last[P[5]] ?? '')) errors.push('a normal member could open the board inbox');
   });
   await step('panel-nonboard', async () => { await board.onButton(I(P[5], { customId: 'bd:open:members' })); if (!/Only the board/.test(last[P[5]])) errors.push('a normal member could open the board panel'); });
@@ -329,7 +329,7 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
   await step('buy-color', async () => { d.players[P[1]].sp = 1000; await buy(P[1], 'color'); await shop.onButton(I(P[1], { customId: 'sp:color', values: ['Gold'] })); if (process.argv.includes('--debug')) out('DEBUG color reply:', msgText(P[1]).slice(0, 300)); });
   await step('buy-flair', async () => { await buy(P[2], 'flair'); await shop.onButton(I(P[2], { customId: 'sp:flair', values: ['🐐'] })); });
   await step('buy-title', async () => { await buy(P[3], 'title'); await shop.onModal(I(P[3], { customId: 'sp:title', fields: fields({ text: 'the jungle diff' }) })); });
-  await step('buy-hype', () => buy(P[0], 'hype'));
+  await step('buy-hype', async () => { await buy(P[0], 'hype'); if (d.players[P[0]].shop?.hype) errors.push('hype horn bought without confirming'); await buy(P[0], 'hype:yes'); });
   await step('buy-bounty', async () => { await buy(P[4], 'bounty'); await shop.onButton(I(P[4], { customId: 'sp:pick:bounty', values: [P[10]], users: coll([{ id: P[10], bot: false }]) })); await shop.onModal(I(P[4], { customId: `sp:amount:bounty:${P[10]}`, fields: fields({ amount: '150' }) })); const ann = JSON.stringify(sent.IHCHAT ?? []); if (!ann.includes('A Price on Their Head') || ann.includes(P[4])) errors.push('bounty not announced in inhouse chat (or buyer revealed)'); });
   await step('buy-gift', async () => { await shop.onModal(I(P[5], { customId: `sp:amount:gift:${P[6]}`, fields: fields({ amount: '150' }) })); await shop.onModal(I(P[5], { customId: `sp:amount:gift:${P[6]}`, fields: fields({ amount: '100' }) })); if (!/more today/.test(last[P[5]])) errors.push('gift daily limit not enforced'); });
   await step('shoutout', async () => {
@@ -586,6 +586,16 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
   // ── 8. Feedback, EVOLLEY, members leaving ──
   await step('fb-send', () => fb.onModal(I(P[3], { customId: 'fb:send', fields: fields({ text: 'More OW nights please' }, { topic: ['idea'] }) })));
   if (JSON.stringify(sent.FBSTAFF ?? []).includes(P[3])) errors.push('feedback revealed the sender!');
+  await step('fb-done', async () => {
+    const gfb = store.guild('G').feedback; const n = Object.keys(gfb.items).pop();
+    await fb.onButton(I(P[5], { customId: `fb:done:${n}` }));
+    if (gfb.items[n].resolved) errors.push('a member could mark feedback as handled');
+    await fb.onButton(I('S', { customId: `fb:done:${n}` }));
+    if (!gfb.items[n].resolved) errors.push('feedback was not marked as handled');
+    await fb.onButton(I('S', { customId: `fb:tell:${n}` }));
+    if (!gfb.items[n].told) errors.push('sender was not told feedback was handled');
+    if (JSON.stringify(sent.FBSTAFF ?? []).includes(P[3])) errors.push('feedback status revealed the sender!');
+  });
   await step('vb-create', () => vb.onCommand(I('S', { commandName: 'volleyball', options: { getSubcommand: () => 'create', getString: (k) => ({ when: '2030-11-19 18:30', location: 'Gløshaugen', post_at: '2030-11-16 12:00' })[k] ?? null, getChannel: () => getCh('VB'), getInteger: () => null, getBoolean: (k) => (k === 'weekly' ? true : null), getRole: () => null } })));
   gone.add(P[4]); d.leftSweepAt = 0; await step('left', () => ih.leftSweep(client, 'G')); await wait(150);
   if (!ih.hasLeft('G', P[4])) errors.push('member who left was not detected');

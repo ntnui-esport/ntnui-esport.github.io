@@ -59,7 +59,7 @@ async function shopMessage(client, gid) {
   const price = (it) => (it.free ? '`you choose`' : `\`${SP} ${it.from ? 'from ' : ''}${spNum(it.price)}\``);
   // Shop window
   const shopC = new ContainerBuilder().setAccentColor(0xf5c542)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://ntnui-banner.jpg')))
+    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(require('../../util/brand').bannerFor('market'))))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${SP} Studiepoeng Market\nTreat yourself — **everything lasts until the season ends.**\n-# 💸 Earn more: **+20** per inhouse · **+10** for MVP · win bets · collect bounties`));
   for (const cat of CATEGORIES) {
     shopC.addTextDisplayComponents(new TextDisplayBuilder().setContent(`### ${cat.title}`));
@@ -185,23 +185,27 @@ async function onButton(i) {
       s.title ? `🏷️ Title: *${s.title}*` : null,
       s.flair ? `✨ Queue flair: ${s.flair}` : null,
       s.hype ? '📣 Hype horn: ready for your next queue' : null,
+      Object.values(ih(gid).shop?.shoutouts ?? {}).some((x) => x.userId === i.user.id) ? '🎤 Shoutout: ⏳ waiting for the board (you get your Studiepoeng back if it is declined)' : null,
       ih(gid).placedBounties && Object.entries(ih(gid).placedBounties).some(([, b]) => b.by?.includes(i.user.id)) ? '💰 You have a bounty out on someone' : null,
     ].filter(Boolean);
     return i.reply({ embeds: [new EmbedBuilder().setColor(0xf5c542).setTitle(`🎒 ${SP} ${spNum(bal)} Studiepoeng`)
-      .setDescription(items.length ? `**Your items** (until the season ends)\n${items.join('\n')}` : 'No items yet — pick something from the market!')],
+      .setDescription(`${items.length ? `**Your items** (until the season ends)\n${items.join('\n')}` : 'No items yet — pick something from the market!'}${(() => { const l = I().ledgerOf?.(gid, i.user.id, 5) ?? []; return l.length ? `\n\n**Recent transactions**\n${l.map((x) => `${x.n > 0 ? '+' : ''}${spNum(x.n)} · ${x.why} · <t:${Math.floor(x.t / 1000)}:R>`).join('\n')}\n-# Full history: /studiepoeng history` : ''; })()}`)],
     flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
   }
 
   if (action === 'buy') {
     if (balanceOf(gid, i.user.id) === null) return fail(i, 'Register for any inhouse first — you get 500 Studiepoeng to start with!');
     store.save();
+    // 2.0: every purchase shows what you have and what is left afterwards, before you pay
+    const bal = balanceOf(gid, i.user.id);
+    const after = (price) => (bal >= price ? `\n-# You have ${sp(bal)} · after buying: ${sp(bal - price)}` : `\n-# ⚠️ You have ${sp(bal)}: you need ${sp(price - bal)} more.`);
     if (arg === 'color') {
-      return i.reply({ flags: MessageFlags.Ephemeral, embeds: [new EmbedBuilder().setColor(0xf5c542).setTitle('🎨 Pick Your Name Color').setDescription(`Costs ${sp(P.color)} · lasts until the season ends${me().colorRoleId ? '\n-# Picking a new one replaces your current color.' : ''}`)],
+      return i.reply({ flags: MessageFlags.Ephemeral, embeds: [new EmbedBuilder().setColor(0xf5c542).setTitle('🎨 Pick Your Name Color').setDescription(`Costs ${sp(P.color)} · lasts until the season ends${me().colorRoleId ? '\n-# Picking a new one replaces your current color.' : ''}${after(P.color)}`)],
         components: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('sp:color').setPlaceholder('Choose a color')
           .addOptions(COLORS.map(([name, , emoji]) => ({ label: name, value: name, emoji }))))] });
     }
     if (arg === 'flair') {
-      return i.reply({ flags: MessageFlags.Ephemeral, embeds: [new EmbedBuilder().setColor(0xf5c542).setTitle('✨ Pick Your Queue Flair').setDescription(`Costs ${sp(P.flair)} · shows next to your name in every queue until the season ends`)],
+      return i.reply({ flags: MessageFlags.Ephemeral, embeds: [new EmbedBuilder().setColor(0xf5c542).setTitle('✨ Pick Your Queue Flair').setDescription(`Costs ${sp(P.flair)} · shows next to your name in every queue until the season ends${after(P.flair)}`)],
         components: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('sp:flair').setPlaceholder('Choose an emoji')
           .addOptions(FLAIRS.map((f) => ({ label: f, value: f }))))] });
     }
@@ -212,6 +216,11 @@ async function onButton(i) {
     }
     if (arg === 'hype') {
       if (me().hype) return fail(i, 'You already have a hype horn ready — join a queue to use it! 📣');
+      if (bal !== null && bal < P.hype) return fail(i, `That costs ${sp(P.hype)} — you have ${sp(bal)}. Play some inhouses to earn more! 🎮`);
+      if (extra !== 'yes') { // a preview first: nothing is paid until "Buy"
+        return i.reply({ flags: MessageFlags.Ephemeral, embeds: [new EmbedBuilder().setColor(0xf5c542).setTitle('📣 Buy a Hype Horn?').setDescription(`Your next queue join gets a loud entrance. Costs ${sp(P.hype)}, used once.${after(P.hype)}`)],
+          components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('sp:buy:hype:yes').setLabel(`Buy for ${spNum(P.hype)}`).setEmoji('📣').setStyle(ButtonStyle.Success).setDisabled(bal < P.hype))] });
+      }
       if (!(await charge(i, P.hype, 'market: hype', 'market:hype'))) return;
       me().hype = true;
       bought(i, 'bought a 📣 Hype Horn');

@@ -247,7 +247,7 @@ const camp = (id) => St.campaign('G', id);
     // stage dashboard: applications are open → the green button reviews, and the attention item jumps to the filtered list
     const Mg = require('../src/modules/tryouts/manage');
     check(Mg.stageOf(c) === 'open' && /Review Applications/.test(txt(MGR)) && txt(MGR).includes(`to:af:${c.id}:st.review`), 'open-stage dashboard has no review shortcut');
-    await press(MGR, `to:af:${c.id}:st.review`); check(/Filters:.*Awaiting review/.test(txt(MGR)), 'shortcut did not open the filtered applications');
+    await press(MGR, `to:af:${c.id}:st.review`); check(/Showing:.*Awaiting review/.test(txt(MGR)), 'shortcut did not open the filtered applications');
     await press(MGR, `to:tools:${c.id}`); check(/All Tools/.test(txt(MGR)) && /Placement/.test(txt(MGR)), 'All Tools did not open');
     // a brand-new round is in the set-up stage and asks for a tryout session first
     const fresh = St.newCampaign('G', { name: 'Stage Test', game: 'lol', tracks: ['competitive'], by: BOARD, test: true });
@@ -351,7 +351,7 @@ const camp = (id) => St.campaign('G', id);
     await press(MGR, `to:sci:${c.id}:${s1.id}`);
     await press(MGR, `to:sciset:${c.id}:${s1.id}`, { values: [1, 3, 4, 5, 6, 7, 8, 11, 12].map(P) });
     check(Object.keys(s1.checkedIn).length === 9, 'check-in failed');
-    await press(MGR, `to:s:${c.id}:${s1.id}`); check(/Missing \(1\)/.test(txt(MGR)), 'missing players not shown');
+    await press(MGR, `to:s:${c.id}:${s1.id}`); check(/Absent \(1\)/.test(txt(MGR)), 'absent players not shown');
     // game 1
     if (Object.keys(s1.games).length === 0) await press(MGR, `to:gnew:${c.id}:${s1.id}`);
     game1 = Object.values(s1.games)[0];
@@ -459,6 +459,7 @@ const camp = (id) => St.campaign('G', id);
     // publishing: managers can't, admins can
     await press(MGR, `to:tpubask:${c.id}`); check(/Only Recruitment Admins/.test(txt(MGR)), 'a manager could publish');
     await press(BOARD, `to:tprev:${c.id}`); check(/PREVIEW/.test(txt(BOARD)) && (last[BOARD].flags & 64), 'preview not private');
+    await press(BOARD, `to:tdmprev:${c.id}`); check(/Placed on a team/.test(txt(BOARD)) && /Not placed this round/.test(txt(BOARD)) && (last[BOARD].flags & 64), 'player message preview missing or not private');
     await press(BOARD, `to:ttext:${c.id}`); modalOf(BOARD);
     await submitModal(BOARD, `to:m:ttext:${c.id}`, { intro: 'Thank you all! Here are the teams.', outro: 'Check your team channels.' });
     // the first try fails for Purple's voice channel → nothing announced, no duplicates on retry
