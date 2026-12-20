@@ -150,19 +150,20 @@ const camp = (id) => St.campaign('G', id);
     // an inhouse-registered player gets their details filled in
     g().inhouse.players[P(2)] = { lol: { riotId: 'Known#EUW', link: 'https://op.gg/lol/summoners/euw/Known-EUW', tier: 'DIAMOND', div: 2, lp: 10, roles: ['mid', 'top'] } };
     g().inhouse.stats = { lol: { [P(2)]: { w: 5, l: 3 } } };
-    await press(P(2), 'to:apply');
-    check(/inhouse registration/.test(txt(P(2))), 'inhouse prefill note missing');
-    await press(P(2), `to:step:${c.id}:1`);
+    await press(P(2), 'to:apply'); // like the inhouse registration: the first form opens straight away
     const m1 = modalOf(P(2));
+    check(/1\/3/.test(JSON.stringify(m1)), 'apply did not open the first form');
     check(JSON.stringify(m1).includes('Known#EUW'), 'step 1 not prefilled from the inhouse profile');
     // P1: wrong link, then right
     await press(P(1), 'to:apply');
-    check(/Player Information/.test(txt(P(1))), 'application screen did not open');
+    check(/Player Information/.test(JSON.stringify(modalOf(P(1)))), 'application form did not open');
     let t = await submitModal(P(1), `to:m:step:${c.id}:1`, { riotId: 'Maja#EUW', link: 'not a link', current: 'Emerald 2', peak: 'Diamond 4' });
     check(/OP.GG profile link/.test(t), 'bad op.gg link accepted');
-    t = await submitModal(P(1), `to:m:step:${c.id}:1`, { riotId: 'Maja#EUW', link: 'https://op.gg/lol/summoners/euw/Maja-EUW', current: 'Emerald 2', peak: 'Platinum banana' });
-    check(/season peak/.test(t), 'unreadable peak accepted');
-    await submitModal(P(1), `to:m:step:${c.id}:1`, { riotId: 'Maja#EUW', link: 'https://op.gg/lol/summoners/euw/Maja-EUW', current: 'Emerald 2', peak: 'Diamond 4' });
+    t = await submitModal(P(1), `to:m:step:${c.id}:1`, { riotId: 'Maja#EUW', link: 'https://op.gg/lol/summoners/euw/Maja-EUW', current: 'Emerald 2', peak: 'banana' });
+    check(/couldn't read your season peak/.test(t) && /Fix Player Information/.test(t), 'unreadable peak accepted');
+    t = await submitModal(P(1), `to:m:step:${c.id}:1`, { riotId: 'Maja#EUW', link: 'https://op.gg/lol/summoners/euw/Maja-EUW', current: 'Emerald 2', peak: 'Diamond 4' });
+    check(/Step 1 of 3 saved/.test(t) && t.includes(`to:step:${c.id}:2`), 'no Continue button to the next form');
+    await press(P(1), `to:step:${c.id}:2`); check(/2\/3/.test(JSON.stringify(modalOf(P(1)))), 'Continue did not open step 2');
     await submitModal(P(1), `to:m:step:${c.id}:2`, { experience: '' }, { track: ['competitive'], primary: ['jungle'], secondary: ['none'] });
     await press(P(1), `to:submit:${c.id}`); check(/finish all three/.test(txt(P(1))), 'submitted without availability');
     await submitModal(P(1), `to:m:step:${c.id}:3`, { extra: '' }, { days: ['mon', 'wed'], commitment: ['2'], sessions: [] });
@@ -477,7 +478,7 @@ const camp = (id) => St.campaign('G', id);
     check(ts && Object.values(ts.invites).some((v) => v.status === 'confirmed') && Object.values(ts.invites).every((v) => v.dm === 'test'), 'quick session / auto answers wrong');
     // the manager applies to the test round themselves from the preview
     await press(MGR, `to:preview:${t.id}`); check(last[MGR].flags & 32768, 'preview is not the real panel layout');
-    await press(MGR, `to:apply:${t.id}`); check(/Application/.test(txt(MGR)), 'manager could not apply to the test round');
+    await press(MGR, `to:apply:${t.id}`); check(/application/i.test(JSON.stringify(modalOf(MGR))), 'manager could not apply to the test round');
     await press(MEMBER, `to:apply:${t.id}`); check(/test round/.test(txt(MEMBER)), 'a member could open a test round');
     await press(MGR, `to:sstart:${t.id}:${ts.id}`);
     await press(MGR, `to:tcin:${t.id}`);

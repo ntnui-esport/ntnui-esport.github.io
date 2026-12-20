@@ -166,6 +166,20 @@ function stepInput(i, c, n) {
   return n === 1 ? { account: tmp.account, current: tmp.current, peak: tmp.peak } : tmp;
 }
 
+const nextStep = (dr) => [1, 2, 3].find((n) => !dr?.done?.includes(n)) ?? null;
+/**
+ * Between two forms (Discord can't open a form straight from another form): one short line and one button that
+ * opens the next form, so applying feels like the inhouse registration. With a problem, the button reopens that step.
+ */
+function nextScreen(gid, c, uid, n, problem) {
+  const g = GAMES[c.game];
+  const dr = draftOf(c, uid) ?? { done: [] };
+  const bar = [1, 2, 3].map((k) => `${dr.done?.includes(k) ? '✅' : k === n ? '▶️' : '▫️'} ${STEPS[k]}`).join('\n');
+  const lines = problem ? [`⚠️ ${problem}`, '', bar] : [`**Step ${n - 1} of 3 saved.** Next: **${STEPS[n]}**.`, '', bar];
+  return U.screen(U.note(`📝 ${g.name}${c.test ? ' (TEST)' : ''} · Application`, lines, problem ? 'warn' : 'info', 'Your progress is saved. You can come back to it with Apply.'),
+    [U.buttons([[`to:step:${c.id}:${n}`, problem ? `Fix ${STEPS[n]}` : `Continue: ${n === 2 ? 'Team & Roles' : STEPS[n]}`, '➡️', ButtonStyle.Success], [`to:discard:${c.id}`, 'Discard', null, ButtonStyle.Secondary]])]);
+}
+
 /** The application screen: the three steps with ✅, a summary, and Submit when everything is filled in. */
 function hubScreen(gid, c, uid, problem) {
   const g = GAMES[c.game];
@@ -276,7 +290,10 @@ async function onButton(i, parts) {
     if (existing && existing.status !== 'withdrawn' && action === 'apply') {
       return U.show(i, mineScreen(gid, c, i.user.id, 'You already applied. You can edit your application below.'), { fresh: true });
     }
-    startDraft(gid, c, i.user);
+    const dr = startDraft(gid, c, i.user);
+    // like the inhouse registration: the form opens straight away, one step after another
+    const next = nextStep(dr);
+    if (next && !dr.editing) return i.showModal(stepModal(c, dr, next));
     return U.show(i, hubScreen(gid, c, i.user.id), { fresh: action === 'apply' });
   }
   if (action === 'edit') {
@@ -367,7 +384,11 @@ async function onModal(i, parts) {
     const n = Number(a2);
     const res = Svc.saveStep(gid, c, i.user, n, c ? stepInput(i, c, n) : {});
     if (res.error) return U.say(i, '📝 Application', res.error, 'quiet');
-    return U.show(i, hubScreen(gid, c, i.user.id, res.stepError));
+    const dr = draftOf(c, i.user.id);
+    if (res.stepError) return U.show(i, nextScreen(gid, c, i.user.id, n, res.stepError), { fresh: !i.message });
+    const next = dr && !dr.editing ? nextStep(dr) : null;
+    if (next) return U.show(i, nextScreen(gid, c, i.user.id, next), { fresh: !i.message });
+    return U.show(i, hubScreen(gid, c, i.user.id), { fresh: !i.message });
   }
   if (kind === 'avail') {
     const c = S.campaign(gid, a1);
