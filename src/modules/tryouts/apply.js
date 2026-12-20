@@ -15,11 +15,12 @@ const { BANNER } = require('../../util/brand');
 const { GAMES, roleLabel } = require('./games');
 const S = require('./state');
 const U = require('./ui');
+const L = require('./lifecycle');
+const Svc = require('./service');
 
 const Sessions = () => require('./sessions');
 const IHCore = () => require('../inhouse/core');
 
-const busy = new Set(); // userId:campaign — one submit at a time per person
 
 // ── Public panel ─────────────────────────────────────────────
 const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : null);
@@ -111,31 +112,7 @@ function pickScreen(i, list, action, title) {
 
 // ── Application forms ────────────────────────────────────────
 const draftOf = (c, uid) => c.drafts?.[uid] ?? null;
-/** Start (or continue) an application: the draft remembers everything typed so far. */
-function startDraft(gid, c, user) {
-  c.drafts ??= {};
-  if (c.drafts[user.id]) return c.drafts[user.id];
-  const app = c.apps[user.id];
-  if (app && app.status !== 'withdrawn') {
-    c.drafts[user.id] = { editing: true, account: { ...app.account }, current: app.current?.text ?? '', peak: app.peak?.text ?? '', track: app.track, primary: app.primary, secondary: app.secondary, experience: app.experience ?? '', days: [...(app.days ?? [])], commitment: app.commitment, sessionAvail: [...(app.sessionAvail ?? [])], extra: app.extra ?? '', done: [1, 2, 3], startedAt: Date.now() };
-  } else {
-    const dr = { account: {}, done: [], startedAt: Date.now() };
-    // Already registered for inhouses? Fill in what we know (the applicant checks it; ranks may be out of date)
-    const g = GAMES[c.game];
-    let prof = null;
-    try { prof = g.fromInhouse ? g.fromInhouse(IHCore().profileOf(gid, user.id, c.game)) : null; } catch { prof = null; }
-    if (prof) {
-      for (const f of g.account) if (prof[f.id] && f.id !== 'peak' && f.id !== 'current') dr.account[f.id] = prof[f.id];
-      if (prof.peak) { dr.peak = prof.peak; dr.inhousePeak = prof.peak; }
-      if (prof.roles?.[0] && g.roles.some((r) => r.id === prof.roles[0])) dr.primary = prof.roles[0];
-      if (prof.roles?.[1] && g.roles.some((r) => r.id === prof.roles[1])) dr.secondary = prof.roles[1];
-      dr.prefilled = true;
-    }
-    c.drafts[user.id] = dr;
-  }
-  store.save();
-  return c.drafts[user.id];
-}
+const startDraft = Svc.startDraft;
 
 const STEPS = [null, 'Player Information', 'Team & Role Preferences', 'Availability'];
 function stepModal(c, dr, n, { avail = false } = {}) {
@@ -171,40 +148,22 @@ function stepModal(c, dr, n, { avail = false } = {}) {
   return U.modal(id, `${g.short} application · ${avail ? 'Update Availability' : '3/3 Availability'}`, fields);
 }
 
-/** Save one form into the draft. Returns an error text or null. */
+/** Read one Discord form into plain values and let the shared service check and save it. Returns an error text or null. */
 function readStep(i, c, dr, n) {
   const g = GAMES[c.game];
   if (n === 1) {
-    const acc = {};
-    for (const f of g.account) if (f.id !== 'current' && f.id !== 'peak') acc[f.id] = U.text(i, f.id);
-    const err = g.validate(acc);
-    dr.account = acc;
-    dr.current = U.text(i, 'current');
-    dr.peak = U.text(i, 'peak');
-    if (err) return err;
-    if (!g.rank(dr.current)) return `I couldn't read your current rank "${U.fit(dr.current, 40)}". Write it like ${g.rankHelp}.`;
-    if (dr.peak && !g.rank(dr.peak)) return `I couldn't read your season peak "${U.fit(dr.peak, 40)}". Write it like ${g.rankHelp}.`;
-    if (!dr.peak && g.account.find((f) => f.id === 'peak')?.required !== false) return 'Please add your peak rank **this season**.';
-    return null;
+    const account = {};
+    for (const f of g.account) if (f.id !== 'current' && f.id !== 'peak') account[f.id] = U.text(i, f.id);
+    return Svc.applyStep(c, dr, 1, { account, current: U.text(i, 'current'), peak: U.text(i, 'peak') });
   }
-  if (n === 2) {
-    dr.track = c.tracks.length > 1 ? U.picks(i, 'track')[0] ?? dr.track : c.tracks[0];
-    dr.primary = U.picks(i, 'primary')[0] ?? dr.primary;
-    const sec = U.picks(i, 'secondary')[0];
-    dr.secondary = sec && sec !== 'none' ? sec : null;
-    dr.experience = U.text(i, 'experience');
-    if (!dr.track) return 'Please pick which teams you are applying for.';
-    if (!dr.primary) return 'Please pick your primary role.';
-    if (dr.secondary === dr.primary) dr.secondary = null;
-    return null;
-  }
-  dr.days = U.picks(i, 'days');
-  dr.commitment = U.picks(i, 'commitment')[0] ?? dr.commitment;
-  dr.sessionAvail = U.picks(i, 'sessions');
-  dr.extra = U.text(i, 'extra');
-  if (!dr.days.length) return 'Please pick at least one day you can usually practise.';
-  if (!dr.commitment) return 'Please pick how much practice you can commit to.';
-  return null;
+  if (n === 2) return Svc.applyStep(c, dr, 2, { track: c.tracks.length > 1 ? U.picks(i, 'track')[0] : c.tracks[0], primary: U.picks(i, 'primary')[0], secondary: U.picks(i, 'secondary')[0], experience: U.text(i, 'experience') });
+  return Svc.applyStep(c, dr, 3, { days: U.picks(i, 'days'), commitment: U.picks(i, 'commitment')[0] ?? dr.commitment, sessionAvail: U.picks(i, 'sessions'), extra: U.text(i, 'extra') });
+}
+/** Discord form → the three steps' plain values (the same shape the website sends). */
+function stepInput(i, c, n) {
+  const tmp = {};
+  readStep(i, c, tmp, n);
+  return n === 1 ? { account: tmp.account, current: tmp.current, peak: tmp.peak } : tmp;
 }
 
 /** The application screen: the three steps with ✅, a summary, and Submit when everything is filled in. */
@@ -229,33 +188,8 @@ function hubScreen(gid, c, uid, problem) {
   return U.screen(U.note(`📝 ${g.name}${c.test ? ' (TEST)' : ''} · ${dr.editing ? 'Edit Application' : 'Application'}`, lines, problem ? 'warn' : 'info', `${c.name}${c.deadline ? ` · deadline ${d(c.deadline, 'f')}` : ''}`), rows);
 }
 
-/** Turn a finished draft into the application (new, or replacing the old one). */
-function submit(gid, c, user, member) {
-  const g = GAMES[c.game];
-  const dr = draftOf(c, user.id);
-  const prev = c.apps[user.id];
-  const now = Date.now();
-  const source = (txt) => (dr.inhousePeak && txt === dr.inhousePeak ? 'inhouse' : 'self');
-  const cur = g.rank(dr.current);
-  const peak = dr.peak ? g.rank(dr.peak) : null;
-  const app = {
-    ...(prev && prev.status !== 'withdrawn' ? prev : {}),
-    uid: user.id, name: member?.displayName ?? user.globalName ?? user.username, username: user.username, game: c.game, campaignId: c.id,
-    account: dr.account, current: cur ? { ...cur, source: source(dr.current) } : null, peak: peak ? { ...peak, source: source(dr.peak) } : null,
-    track: dr.track, primary: dr.primary, secondary: dr.secondary ?? null, experience: dr.experience || null,
-    days: dr.days, commitment: dr.commitment, sessionAvail: dr.sessionAvail ?? [], extra: dr.extra || null,
-    status: prev && prev.status !== 'withdrawn' ? prev.status : 'submitted',
-    submittedAt: prev && prev.status !== 'withdrawn' ? prev.submittedAt : now, updatedAt: now,
-    notes: prev?.notes ?? [], updates: prev?.updates ?? [],
-  };
-  if (prev && prev.status !== 'withdrawn') S.addUpdate(app, 'You updated your application.');
-  else S.addUpdate(app, 'Application received. Tryout Managers will review it.');
-  c.apps[user.id] = app;
-  delete c.drafts[user.id];
-  S.history(c, user.id, `${prev && prev.status !== 'withdrawn' ? 'updated' : 'submitted'} an application`);
-  store.save();
-  return { app, edited: Boolean(prev && prev.status !== 'withdrawn') };
-}
+/** Turn a finished draft into the application, without checks or notifications (tests and internal use). */
+const submit = (gid, c, user, member) => Svc.commitApplication(gid, c, user, member?.displayName ?? user.globalName ?? user.username);
 
 /** League: check the current rank with Riot (only with an API key). Shown to managers next to the self-reported rank. */
 async function verifyRank(gid, c, app) {
@@ -269,6 +203,7 @@ async function verifyRank(gid, c, app) {
     else if (r?.notFound) app.verified = { text: 'Riot ID not found on EUW', missing: true, at: Date.now() };
     store.save();
   } catch { /* Riot down: the self-reported rank stays */ }
+  return app.verified ?? null;
 }
 
 // ── My Application ───────────────────────────────────────────
@@ -280,10 +215,11 @@ function mineScreen(gid, c, uid, top) {
     const rows = S.acceptsApplications(c) ? [U.buttons([[`to:app:${c.id}`, dr ? 'Continue My Application' : 'Apply', '📝', ButtonStyle.Success]])] : [];
     return U.screen(U.note(`📋 My Application · ${g.name}`, dr ? 'You have an unfinished application. Your progress is saved.' : `You haven't applied for **${c.name}**.`, 'quiet'), rows);
   }
-  const st = S.stage(c, a);
+  const st = S.applicantStage(c, a); // never internal marks (reviewed, direct pick, recommendations, drafts)
   const lines = [];
   if (top) lines.push(top, '');
   lines.push(`${st.dot} **${st.label}**`);
+  if (a.status !== 'withdrawn' && !c.test && siteUrl()) lines.push(`-# Also on the website: [My Application](${siteUrl()}#my-application)`);
   const invs = S.invitesOf(c, uid).filter((x) => x.invite.status !== 'replaced');
   const team = c.announcement?.publishedAt ? S.teamOf(c, uid) : null;
   if (team) lines.push(`🎉 You're on **${team.name}** (${S.TRACKS[team.track]?.short} Team).${team.textId ? ` Your team channel: <#${team.textId}>` : ''}`);
@@ -297,35 +233,26 @@ function mineScreen(gid, c, uid, top) {
   }
   if (a.updates?.length) fields.push({ name: 'Updates', value: a.updates.slice(-4).reverse().map((u) => `${d(u.at)} ${u.text}`).join('\n') });
 
-  const open = S.acceptsApplications(c);
-  const final = c.status === 'completed' || c.status === 'archived' || a.status === 'withdrawn';
   const inv = S.currentInvite(c, uid);
   const row1 = [];
-  if (inv && !final && ['pending', 'reschedule'].includes(inv.invite.status) && inv.session.start > Date.now()) row1.push([`to:conf:${c.id}:${inv.session.id}`, 'Confirm Session', '✅', ButtonStyle.Success]);
-  if (inv && !final && ['pending', 'confirmed'].includes(inv.invite.status) && inv.session.start > Date.now()) row1.push([`to:resched:${c.id}:${inv.session.id}`, 'Request Another Time', '🔁', ButtonStyle.Secondary]);
+  if (inv && !L.canAnswerInvite(c, inv.session, uid, 'confirm')) row1.push([`to:conf:${c.id}:${inv.session.id}`, inv.invite.reconfirm ? 'Confirm the New Time' : 'Confirm Session', '✅', ButtonStyle.Success]);
+  if (inv && ['pending', 'confirmed'].includes(inv.invite.status) && !L.canAnswerInvite(c, inv.session, uid, 'reschedule')) row1.push([`to:resched:${c.id}:${inv.session.id}`, 'Request Another Time', '🔁', ButtonStyle.Secondary]);
   const row2 = [];
-  if (open && a.status !== 'withdrawn') row2.push([`to:edit:${c.id}`, 'Edit Application', '✏️', ButtonStyle.Primary]);
-  if (!final) row2.push([`to:avail:${c.id}`, 'Update Availability', '🗓️', ButtonStyle.Secondary]);
-  row2.push([`to:contact:${c.id}`, 'Contact Tryout Managers', '✉️', ButtonStyle.Secondary]);
-  if (!final) row2.push([`to:withdraw:${c.id}`, 'Withdraw', null, ButtonStyle.Danger]);
-  if (a.status === 'withdrawn' && open) row2.unshift([`to:app:${c.id}`, 'Apply Again', '📝', ButtonStyle.Success]);
+  if (!L.canEditApplication(c, a)) row2.push([`to:edit:${c.id}`, 'Edit Application', '✏️', ButtonStyle.Primary]);
+  if (!L.canUpdateAvailability(c, a)) row2.push([`to:avail:${c.id}`, 'Update Availability', '🗓️', ButtonStyle.Secondary]);
+  if (!L.canContact(c)) row2.push([`to:contact:${c.id}`, 'Contact Tryout Managers', '✉️', ButtonStyle.Secondary]);
+  if (!L.canWithdraw(c, a)) row2.push([`to:withdraw:${c.id}`, 'Withdraw', null, ButtonStyle.Danger]);
+  if (a.status === 'withdrawn' && !L.canApply(c)) row2.unshift([`to:app:${c.id}`, 'Apply Again', '📝', ButtonStyle.Success]);
   const e = U.card({ title: `📋 My Application · ${g.name}${c.test ? ' (TEST)' : ''}`, kind: st.id === 'placed' ? 'good' : 'info', lines, fields, note: `${c.name} · only you can see this` });
-  return U.screen(e, [row1.length ? U.buttons(row1) : null, U.buttons(row2)]);
+  return U.screen(e, [row1.length ? U.buttons(row1) : null, row2.length ? U.buttons(row2) : null]);
 }
+/** The website's Tryouts page, when it is set up (bot.env RECRUIT_SITE_URL). */
+const siteUrl = () => (process.env.RECRUIT_SITE_URL || '').replace(/[#?].*$/, '') || null;
 
 // ── FAQ ──────────────────────────────────────────────────────
 function faqScreen(c) {
   const g = c ? GAMES[c.game] : null;
-  const lines = [
-    '**Do I need to be good to apply?** No. We have Competitive and Community Teams, and everyone who applies hears back.',
-    '**What is the difference?** Competitive Teams train in a structured way and play organised competitions. Community Teams play organised team games with more flexible commitments. Both are real teams.',
-    '**Can I apply for both?** Yes, pick *Open to Both*. If you aren\'t placed on a Competitive Team, we consider you for a Community Team.',
-    '**Do I have to attend a tryout?** Competitive applicants are invited to a tryout session. Many Community applicants are placed without one.',
-    '**When are tryouts?** We pick a session for you from the dates you can attend and send you an invitation. Confirm it in **My Application** (also if you missed the DM).',
-    '**Can\'t make it?** Press *Request Another Time* and we\'ll find another slot.',
-    '**When do I find out?** All teams are announced together. You also get a private message.',
-    '**Membership:** to play on a team you need NTNUI membership and the NTNUI E-Sport kontingent.',
-  ];
+  const lines = S.FAQ.map((x) => `**${x.q}** ${x.a}`);
   if (c?.faq) lines.push('', U.fit(c.faq, 1200));
   return U.screen(U.note(`❔ Team Recruitment FAQ${g ? ` · ${g.name}` : ''}`, lines, 'info', 'Something else? Use Contact Tryout Managers.'));
 }
@@ -342,7 +269,9 @@ async function onButton(i, parts) {
     if (r.none) return U.sayNew(i, '📝 Team Recruitment', 'Applications aren\'t open right now. Keep an eye on the announcements!', 'quiet');
     if (r.pick) return pickScreen(i, r.pick, 'app', '📝 Apply');
     const c = r.c;
-    if (!S.acceptsApplications(c)) return U.sayNew(i, '📝 Team Recruitment', `Applications for **${c.name}** are closed. You can still open **View My Application**.`, 'quiet');
+    const existingApp = c.apps[i.user.id];
+    const blocked = L.canApply(c, { editing: Boolean(existingApp && existingApp.status !== 'withdrawn') });
+    if (blocked) return U.sayNew(i, '📝 Team Recruitment', `${blocked.reason} You can still open **View My Application**.`, 'quiet');
     const existing = c.apps[i.user.id];
     if (existing && existing.status !== 'withdrawn' && action === 'apply') {
       return U.show(i, mineScreen(gid, c, i.user.id, 'You already applied. You can edit your application below.'), { fresh: true });
@@ -353,37 +282,31 @@ async function onButton(i, parts) {
   if (action === 'edit') {
     const c = S.campaign(gid, a1);
     if (!c || !c.apps[i.user.id]) return U.sayNew(i, '⚠️ Hold up', 'I can\'t find your application.', 'bad');
-    if (!S.acceptsApplications(c)) return U.say(i, '✏️ Edit Application', 'Applications are closed, so the application can\'t be changed anymore. You can still **Update Availability**.', 'warn');
+    const blocked = L.canEditApplication(c, c.apps[i.user.id]);
+    if (blocked) return U.say(i, '✏️ Edit Application', blocked.reason, 'warn');
     startDraft(gid, c, i.user);
     return U.show(i, hubScreen(gid, c, i.user.id));
   }
   if (action === 'step') {
     const c = S.campaign(gid, a1);
-    if (!c || !S.acceptsApplications(c)) return U.say(i, '📝 Application', 'Applications are closed.', 'quiet');
+    const blocked = L.canApply(c, { editing: Boolean(c?.apps?.[i.user.id] && c.apps[i.user.id].status !== 'withdrawn') });
+    if (blocked) return U.say(i, '📝 Application', blocked.reason, 'quiet');
     const dr = startDraft(gid, c, i.user);
     return i.showModal(stepModal(c, dr, Number(a2)));
   }
   if (action === 'discard') {
     const c = S.campaign(gid, a1);
-    if (c?.drafts?.[i.user.id]) { delete c.drafts[i.user.id]; store.save(); }
+    Svc.discardDraft(c, i.user.id);
     return U.say(i, '📝 Application', c?.apps?.[i.user.id] && c.apps[i.user.id].status !== 'withdrawn' ? 'No changes were made to your application.' : 'Your draft is deleted.', 'quiet');
   }
   if (action === 'submit') {
     const c = S.campaign(gid, a1);
-    if (!c || !S.acceptsApplications(c)) return U.say(i, '📝 Application', 'Applications are closed, so this can\'t be submitted anymore.', 'warn');
-    const dr = draftOf(c, i.user.id);
-    if (!dr || ![1, 2, 3].every((n) => dr.done?.includes(n))) return U.show(i, hubScreen(gid, c, i.user.id, 'Please finish all three steps first.'));
-    const key = `${i.user.id}:${c.id}`;
-    if (busy.has(key)) return U.say(i, '📝 Application', 'Already sending it…', 'quiet');
-    busy.add(key);
-    try {
-      const { app, edited } = submit(gid, c, i.user, i.member);
-      verifyRank(gid, c, app).catch(() => {});
-      if (!edited && !c.test) logToManagers(i.client, gid, c, U.card({ title: `📝 New Application · ${GAMES[c.game].name}`, lines: [`<@${app.uid}> · ${S.TRACKS[app.track].label} · ${roleLabel(c.game, app.primary)} / ${roleLabel(c.game, app.secondary)}`, `Current ${S.shortRank(app.current)} · season peak ${S.shortRank(app.peak)}`], note: 'Review it in the Tryouts Panel → Applications' }), [], { uid: app.uid }).catch(() => {});
-      refreshPanel(i.client, gid);
-      require('./manage').refreshStaffPanel(i.client, gid);
-      return U.show(i, mineScreen(gid, c, i.user.id, edited ? '✅ Your changes are saved.' : '✅ **Application submitted!** Tryout Managers will review it. Your invitations and updates show up here.'));
-    } finally { busy.delete(key); }
+    const res = await Svc.submitApplication({ client: i.client, gid, c, user: i.user, displayName: i.member?.displayName, source: 'discord' });
+    if (res.error) {
+      if (res.code === 'invalid' && c?.drafts?.[i.user.id]) return U.show(i, hubScreen(gid, c, i.user.id, res.error));
+      return U.say(i, '📝 Application', res.error, res.code === 'busy' ? 'quiet' : 'warn');
+    }
+    return U.show(i, mineScreen(gid, c, i.user.id, res.edited ? '✅ Your changes are saved.' : '✅ **Application submitted!** Tryout Managers will review it. Your invitations and updates show up here.'));
   }
   if (action === 'mine') {
     const r = resolve(i, a1, (c) => Boolean(c.apps[i.user.id] || c.drafts?.[i.user.id]));
@@ -395,7 +318,8 @@ async function onButton(i, parts) {
   if (action === 'avail') {
     const c = S.campaign(gid, a1);
     const a = c?.apps?.[i.user.id];
-    if (!a || a.status === 'withdrawn') return U.say(i, '⚠️ Hold up', 'I can\'t find your application.', 'bad');
+    const blocked = L.canUpdateAvailability(c, a);
+    if (blocked) return U.say(i, '⚠️ Hold up', blocked.reason, 'bad');
     return i.showModal(stepModal(c, { days: a.days, commitment: a.commitment, sessionAvail: a.sessionAvail, extra: a.extra }, 3, { avail: true }));
   }
   if (action === 'faq') {
@@ -412,19 +336,15 @@ async function onButton(i, parts) {
   }
   if (action === 'withdraw') {
     const c = S.campaign(gid, a1);
-    if (!c?.apps?.[i.user.id]) return U.say(i, '⚠️ Hold up', 'I can\'t find your application.', 'bad');
+    const blocked = L.canWithdraw(c, c?.apps?.[i.user.id]);
+    if (blocked) return U.say(i, '⚠️ Hold up', blocked.reason, 'bad');
     return U.say(i, '↩️ Withdraw Application?', 'Your application and any tryout invitations are cancelled. You can apply again while applications are open.', 'warn',
       [U.buttons([[`to:withdrawyes:${c.id}`, 'Withdraw', null, ButtonStyle.Danger], [`to:mine:${c.id}`, 'Keep It', null, ButtonStyle.Secondary]])]);
   }
   if (action === 'withdrawyes') {
     const c = S.campaign(gid, a1);
-    const a = c?.apps?.[i.user.id];
-    if (!a) return U.say(i, '⚠️ Hold up', 'I can\'t find your application.', 'bad');
-    withdraw(c, a, i.user.id, 'You withdrew your application.');
-    store.save();
-    refreshPanel(i.client, gid);
-    require('./manage').refreshStaffPanel(i.client, gid);
-    if (!c.test) logToManagers(i.client, gid, c, U.card({ title: '↩️ Application Withdrawn', kind: 'quiet', lines: [`<@${a.uid}> withdrew from **${c.name}**.`] }), [], { uid: a.uid }).catch(() => {});
+    const res = await Svc.withdraw({ client: i.client, gid, c, user: i.user, source: 'discord' });
+    if (res.error) return c?.apps?.[i.user.id] ? U.show(i, mineScreen(gid, c, i.user.id, `⚠️ ${res.error}`)) : U.say(i, '⚠️ Hold up', res.error, 'bad');
     return U.show(i, mineScreen(gid, c, i.user.id, 'Your application is withdrawn.'));
   }
   if (action === 'conf' || action === 'resched') return Sessions().applicantAnswer(i, action, gid, a1, a2);
@@ -436,59 +356,37 @@ async function onButton(i, parts) {
   return null;
 }
 
-function withdraw(c, a, by, why) {
-  a.status = 'withdrawn';
-  a.withdrawnAt = Date.now();
-  S.addUpdate(a, why);
-  for (const s of Object.values(c.sessions ?? {})) {
-    const v = s.invites?.[a.uid];
-    if (v && ['pending', 'confirmed', 'reschedule'].includes(v.status)) v.status = 'withdrawn';
-  }
-  S.history(c, by, `withdrew ${a.name}`);
-}
+/** The data part of a withdrawal (kept for older callers and tests). */
+const withdraw = (c, a, by, why) => { Svc.markWithdrawn(c, a, by, why); };
 
 async function onModal(i, parts) {
   const [, , kind, a1, a2] = parts; // to:m:<kind>:…
   const gid = i.guildId;
   if (kind === 'step') {
     const c = S.campaign(gid, a1);
-    if (!c || !S.acceptsApplications(c)) return U.say(i, '📝 Application', 'Applications are closed.', 'quiet');
-    const dr = startDraft(gid, c, i.user);
     const n = Number(a2);
-    const err = readStep(i, c, dr, n);
-    if (err) dr.done = (dr.done ?? []).filter((x) => x !== n);
-    else if (!dr.done.includes(n)) dr.done.push(n);
-    store.save();
-    return U.show(i, hubScreen(gid, c, i.user.id, err));
+    const res = Svc.saveStep(gid, c, i.user, n, c ? stepInput(i, c, n) : {});
+    if (res.error) return U.say(i, '📝 Application', res.error, 'quiet');
+    return U.show(i, hubScreen(gid, c, i.user.id, res.stepError));
   }
   if (kind === 'avail') {
     const c = S.campaign(gid, a1);
-    const a = c?.apps?.[i.user.id];
-    if (!a) return U.say(i, '⚠️ Hold up', 'I can\'t find your application.', 'bad');
-    const tmp = {};
-    const err = readStep(i, c, tmp, 3);
-    if (err) return U.show(i, mineScreen(gid, c, i.user.id, `⚠️ ${err}`));
-    Object.assign(a, { days: tmp.days, commitment: tmp.commitment, sessionAvail: tmp.sessionAvail, extra: tmp.extra || a.extra, updatedAt: Date.now() });
-    S.addUpdate(a, 'You updated your availability.');
-    store.save();
-    return U.show(i, mineScreen(gid, c, i.user.id, '✅ Availability updated.'));
+    if (!c?.apps?.[i.user.id]) return U.say(i, '⚠️ Hold up', 'I can\'t find your application.', 'bad');
+    const res = await Svc.updateAvailability({ client: i.client, gid, c, user: i.user, source: 'discord' }, stepInput(i, c, 3));
+    return U.show(i, mineScreen(gid, c, i.user.id, res.error ? `⚠️ ${res.error}` : '✅ Availability updated.'));
   }
   if (kind === 'contact') {
     const c = S.campaign(gid, a1);
-    const msg = U.text(i, 'msg');
-    if (!c || !msg) return U.sayNew(i, '⚠️ Hold up', 'Nothing to send.', 'bad');
-    const sent = await logToManagers(i.client, gid, c, U.card({ title: `✉️ Message From an Applicant${c.test ? ' (TEST)' : ''}`, lines: [`From <@${i.user.id}> about **${c.name}**:`, '', U.fit(msg, 1500)] }),
-      [U.buttons([[`to:reply:${c.id}:${i.user.id}`, 'Reply', '↩️', ButtonStyle.Primary]])], { uid: i.user.id }).catch(() => null);
-    const a = c.apps[i.user.id];
-    if (a && sent) { S.addUpdate(a, 'You sent a message to the Tryout Managers.'); store.save(); }
-    return U.sayNew(i, '✉️ Message Sent', sent ? 'The Tryout Managers got your message. Their reply comes as a DM and in **My Application**.' : 'I couldn\'t deliver it. Please open a ticket instead.', sent ? 'good' : 'bad');
+    const res = await Svc.contactManagers({ client: i.client, gid, c, user: i.user, source: 'discord' }, U.text(i, 'msg'));
+    if (res.error && res.code !== 'closed') return U.sayNew(i, '⚠️ Hold up', res.error, 'bad');
+    return U.sayNew(i, '✉️ Message Sent', res.ok ? 'The Tryout Managers got your message. Their reply comes as a DM and in **My Application**.' : res.error, res.ok ? 'good' : 'bad');
   }
   if (kind === 'reply') {
     const c = S.campaign(gid, a1);
     if (!S.canManageCampaign(i, c)) return U.sayNew(i, '⚠️ Hold up', 'Only Tryout Managers for this game can reply.', 'bad');
     const msg = U.text(i, 'msg');
     const a = c.apps[a2];
-    const dm = await dmUser(i.client, a2, { embeds: [U.card({ title: `✉️ Tryout Managers · ${GAMES[c.game].name}`, lines: [U.fit(msg, 1800)], note: `${c.name} · reply with Contact Tryout Managers on the recruitment panel` })] });
+    const dm = await dmUser(i.client, a2, { embeds: [U.card({ title: `✉️ Tryout Managers · ${GAMES[c.game].name}`, lines: [U.fit(msg, 1800)], note: `${c.name} · reply with Contact Tryout Managers on the recruitment panel` })] }, c);
     if (a) { S.addUpdate(a, `Tryout Managers: ${U.fit(msg, 220)}`); store.save(); }
     return U.sayNew(i, '↩️ Reply Sent', dm === 'sent' ? `Sent to <@${a2}> as a DM${a ? ' and added to their My Application' : ''}.` : `Their DMs are closed${a ? ', so it is shown in their **My Application** instead' : ''}.`, dm === 'sent' ? 'good' : 'warn');
   }
@@ -506,12 +404,15 @@ async function logToManagers(client, gid, c, embed, components = [], { uid = nul
   return msg;
 }
 
-/** DM someone. → 'sent' · 'failed' · 'test' (test applicants never get DMs). */
-async function dmUser(client, uid, payload) {
-  if (S.isFake(uid)) return 'test';
+/**
+ * DM someone. → 'sent' · 'failed' · 'test'. Fake applicants never get DMs, and nobody does from a TEST round unless
+ * "Real Discord interactions" was explicitly turned on for it (pass the round as c).
+ */
+async function dmUser(client, uid, payload, c = null) {
+  if (!S.reachable(c, uid)) return 'test';
   const u = await client?.users?.fetch(uid).catch(() => null);
   if (!u?.send) return 'failed';
   return (await u.send({ allowedMentions: { parse: [] }, ...payload }).then(() => true).catch(() => false)) ? 'sent' : 'failed';
 }
 
-module.exports = { panelMessage, refreshPanel, mineScreen, hubScreen, faqScreen, onButton, onModal, submit, startDraft, readStep, withdraw, logToManagers, dmUser, stepModal, campaignBlock };
+module.exports = { panelMessage, refreshPanel, mineScreen, hubScreen, faqScreen, onButton, onModal, submit, startDraft, readStep, stepInput, withdraw, verifyRank, logToManagers, dmUser, stepModal, campaignBlock, siteUrl };

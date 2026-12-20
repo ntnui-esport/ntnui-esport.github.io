@@ -48,6 +48,18 @@ const CAMPAIGN_STATUS = {
 };
 const SOURCE = { verified: '✅ verified', inhouse: '🗂️ from inhouse profile', self: '✍️ self-reported' };
 
+/** The standard recruitment FAQ: shown in Discord (FAQ button) and on the website's Tryouts page (one source). */
+const FAQ = [
+  { q: 'Do I need to be good to apply?', a: 'No. We have Competitive and Community Teams, and everyone who applies hears back.' },
+  { q: 'What is the difference?', a: 'Competitive Teams train in a structured way and play organised competitions. Community Teams play organised team games with more flexible commitments. Both are real teams.' },
+  { q: 'Can I apply for both?', a: 'Yes, pick Open to Both. If you aren\'t placed on a Competitive Team, we consider you for a Community Team.' },
+  { q: 'Do I have to attend a tryout?', a: 'Competitive applicants are invited to a tryout session. Many Community applicants are placed without one.' },
+  { q: 'When are tryouts?', a: 'We pick a session for you from the dates you can attend and send you an invitation. Confirm it in My Application, on Discord or on the website (also if you missed the DM).' },
+  { q: 'Can\'t make it?', a: 'Press Request Another Time and we\'ll find another slot.' },
+  { q: 'When do I find out?', a: 'All teams are announced together. You also get a private message, and the result shows in My Application.' },
+  { q: 'Do I need a membership?', a: 'To play on a team you need NTNUI membership and the NTNUI E-Sport kontingent.' },
+];
+
 // ── Data ─────────────────────────────────────────────────────
 function rec(gid) {
   const g = store.guild(gid);
@@ -90,6 +102,12 @@ const acceptsApplications = (c) => c?.status === 'open' && (!c.deadline || Date.
 const FAKE_PREFIX = '91000000000000';
 const fakeId = (n) => `${FAKE_PREFIX}${String(n).padStart(4, '0')}`;
 const isFake = (id) => typeof id === 'string' && id.length === 18 && id.startsWith(FAKE_PREFIX);
+/**
+ * May the bot reach this person for real (DM, ping, role, voice move)? Never for fake applicants. In a TEST round,
+ * real people (managers trying it out) are only reached after someone explicitly turned on "Real Discord
+ * interactions" in Test Tools: a test round is otherwise completely silent, whatever IDs it holds.
+ */
+const reachable = (c, uid) => !isFake(uid) && (!c?.test || Boolean(c.testReal));
 
 // ── Who may do what ──────────────────────────────────────────
 const hasPerm = (member, bit) => { try { return Boolean(member?.permissions?.has?.(bit)); } catch { return false; } };
@@ -152,13 +170,23 @@ function trialsOf(c, uid) {
 /** The permanent (draft or published) team this applicant is on, if any. */
 const teamOf = (c, uid) => Object.values(c.teams ?? {}).find((t) => t.members?.some((m) => m.uid === uid)) ?? null;
 
-/** One plain status for an application, the same everywhere. */
+/** The final outcome once the teams are announced: placed · pending (decision still open) · notplaced. */
+function outcomeOf(c, a) {
+  if (!c.announcement?.publishedAt) return null;
+  if (a.outcome) return a.outcome;
+  return teamOf(c, a.uid) ? 'placed' : 'notplaced'; // rounds announced before 1.9.0
+}
+const OUTCOME = {
+  placed: { id: 'placed', label: 'Placed on a team', dot: '🎉' },
+  pending: { id: 'pending', label: 'Decision pending: the Tryout Managers will contact you', dot: '⏳' },
+  notplaced: { id: 'notplaced', label: 'Not placed this round', dot: '⚪' },
+};
+
+/** The status managers see (includes internal marks such as direct Community candidates). */
 function stage(c, a) {
   if (a.status === 'withdrawn') return { id: 'withdrawn', label: 'Withdrawn', dot: '⚪' };
-  if (c.status === 'completed' || c.announcement?.publishedAt) {
-    if (a.outcome === 'placed') return { id: 'placed', label: 'Placed on a team', dot: '🎉' };
-    return { id: 'notplaced', label: 'Not placed this round', dot: '⚪' };
-  }
+  const out = outcomeOf(c, a);
+  if (out) return OUTCOME[out] ?? OUTCOME.notplaced;
   const inv = currentInvite(c, a.uid);
   if (inv?.invite.status === 'confirmed') return { id: 'confirmed', label: `Confirmed for Session #${inv.session.no}`, dot: '🟢' };
   if (inv?.invite.status === 'pending') return { id: 'invited', label: `Invited to Session #${inv.session.no}`, dot: '📨' };
@@ -168,10 +196,43 @@ function stage(c, a) {
   return { id: 'reviewed', label: 'Reviewed', dot: '🔵' };
 }
 
+/**
+ * The status the APPLICANT sees (Discord My Application and the website). Internal manager marks (reviewed,
+ * direct Community candidate, recommendations, draft teams, observations) are never part of it, and the final
+ * outcome only appears once the teams are officially announced.
+ */
+function applicantStage(c, a) {
+  if (a.status === 'withdrawn') return { id: 'withdrawn', label: 'Withdrawn', dot: '⚪' };
+  const out = outcomeOf(c, a);
+  if (out) return OUTCOME[out] ?? OUTCOME.notplaced;
+  const inv = currentInvite(c, a.uid);
+  if (inv?.invite.status === 'confirmed') return { id: 'confirmed', label: `Confirmed for Session #${inv.session.no}`, dot: '🟢' };
+  if (inv?.invite.status === 'pending') return { id: 'invited', label: `Invited to Session #${inv.session.no}${inv.invite.reconfirm ? ' (new time: please confirm again)' : ''}`, dot: '📨' };
+  if (inv?.invite.status === 'reschedule') return { id: 'reschedule', label: 'Asked for another time', dot: '🔁' };
+  if (c.status === 'completed' || c.status === 'archived') return { id: 'closed', label: 'Recruitment finished', dot: '⚪' };
+  return { id: 'review', label: 'Awaiting review', dot: '🟡' };
+}
+
+/** Published (running) trial games anywhere on the server that this player is in, except one game. */
+function activeGamesOf(gid, uid, except = null) {
+  const out = [];
+  for (const c of Object.values(rec(gid).campaigns)) {
+    for (const s of Object.values(c.sessions ?? {})) {
+      if (s.status !== 'live') continue;
+      for (const g of Object.values(s.games ?? {})) {
+        if (g.status !== 'published') continue;
+        if (except && except.cid === c.id && except.sid === s.id && except.no === g.no) continue;
+        if ([0, 1].some((side) => Object.values(g.teams?.[side] ?? {}).includes(uid))) out.push({ c, s, g });
+      }
+    }
+  }
+  return out;
+}
+
 /** The numbers on the manager dashboard. */
 function counts(c) {
   const apps = activeApps(c);
-  const n = { total: apps.length, competitive: 0, community: 0, both: 0, review: 0, toInvite: 0, pending: 0, confirmed: 0, reschedule: 0, direct: 0, upcoming: 0, done: 0, awaitingPlacement: 0, withdrawn: 0 };
+  const n = { total: apps.length, competitive: 0, community: 0, both: 0, review: 0, changed: 0, toInvite: 0, pending: 0, confirmed: 0, reschedule: 0, direct: 0, upcoming: 0, done: 0, awaitingPlacement: 0, withdrawn: 0, dmFailed: 0, notCheckedIn: 0, noGames: 0, fewGames: 0, decisionPending: 0 };
   n.withdrawn = Object.values(c.apps ?? {}).length - apps.length;
   for (const a of apps) {
     n[a.track] = (n[a.track] ?? 0) + 1;
@@ -183,6 +244,30 @@ function counts(c) {
     else if (inv?.invite.status === 'reschedule') n.reschedule++;
     else if (a.status === 'reviewed' && wantsCompetitive(a) && !a.direct && !trialsOf(c, a.uid).length) n.toInvite++;
     if (!teamOf(c, a.uid) && a.outcome !== 'placed') n.awaitingPlacement++;
+    if (a.changed) n.changed++;
+    if (inv && ['pending', 'confirmed'].includes(inv.invite.status) && inv.invite.dm === 'failed') n.dmFailed++;
+    if (inv?.invite.status === 'confirmed' && inv.session.status === 'live' && !inv.session.checkedIn?.[a.uid]) n.notCheckedIn++;
+    if (a.outcome === 'pending' || (!c.announcement?.publishedAt && (a.decision === 'pending' || a.rec === 'further'))) n.decisionPending++;
+  }
+  // trial games: who has had too few chances to play (only once games have been played)
+  const play = {};
+  let anyGames = false;
+  for (const s of Object.values(c.sessions ?? {})) {
+    for (const g of Object.values(s.games ?? {})) {
+      if (g.status === 'cancelled') continue;
+      anyGames = true;
+      for (const side of [0, 1]) for (const u of Object.values(g.teams?.[side] ?? {})) if (u) play[u] = (play[u] ?? 0) + 1;
+    }
+  }
+  if (anyGames) {
+    const there = new Set();
+    for (const s of Object.values(c.sessions ?? {})) if (['live', 'ended'].includes(s.status)) for (const u of Object.keys(s.checkedIn ?? {})) there.add(u);
+    const counted = [...there].filter((u) => c.apps[u] && c.apps[u].status !== 'withdrawn');
+    const avg = counted.length ? counted.reduce((k, u) => k + (play[u] ?? 0), 0) / counted.length : 0;
+    for (const u of counted) {
+      if (!play[u]) n.noGames++;
+      else if (play[u] < avg - 1) n.fewGames++;
+    }
   }
   for (const s of Object.values(c.sessions ?? {})) {
     if (s.status === 'ended') n.done++;
@@ -211,10 +296,10 @@ function history(c, by, text) {
 }
 
 module.exports = {
-  TRACKS, COMMITMENT, DAYS, REC, CAMPAIGN_STATUS, SOURCE,
+  TRACKS, COMMITMENT, DAYS, REC, CAMPAIGN_STATUS, SOURCE, FAQ, OUTCOME,
   rec, settings, managersChannel, campaign, newCampaign, campaigns, publicCampaigns, acceptsApplications,
-  FAKE_PREFIX, fakeId, isFake,
+  FAKE_PREFIX, fakeId, isFake, reachable,
   hasRole, isAdmin, isManager, managedGames, canManageCampaign,
-  activeApps, wantsCompetitive, wantsCommunity, invitesOf, currentInvite, trialsOf, teamOf, stage, counts,
+  activeApps, wantsCompetitive, wantsCommunity, invitesOf, currentInvite, trialsOf, teamOf, stage, applicantStage, outcomeOf, activeGamesOf, counts,
   rankLine, shortRank, sessionsSorted, displayName, userLabel, addUpdate, history,
 };
