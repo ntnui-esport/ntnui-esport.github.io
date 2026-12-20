@@ -3,6 +3,12 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.10.2 · Banner for the Team Recruitment panel (December 2026)
+
+- The public Team Recruitment panel has its own banner (assets/recruitment-banner.jpg, same style as the tryout
+  posters and event covers, no dates). Falls back to the club banner if the picture is missing.
+- Update: upload src and assets (the zip has both). No `npm install`, no `npm run deploy`.
+
 ## 1.10.1 · Cover pictures for the tryout events (December 2026)
 
 - Every game's tryout-day server event gets a cover picture in the style of the tryout posters
