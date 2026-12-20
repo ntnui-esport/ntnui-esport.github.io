@@ -10,8 +10,13 @@ const code = (err) => Number(err?.code ?? err?.rawError?.code ?? 0);
 const isGone = (err) => GONE.has(code(err)) || /Unknown (Channel|Message|Guild|Member|User|Role)/i.test(String(err?.message ?? ''));
 const isDenied = (err) => DENIED.has(code(err)) || /Missing (Access|Permissions)/i.test(String(err?.message ?? ''));
 const isExpired = (err) => EXPIRED.has(code(err)) || /Unknown interaction|already been acknowledged/i.test(String(err?.message ?? ''));
-/** 'gone' | 'denied' | 'temporary' */
-const kind = (err) => (isGone(err) ? 'gone' : isDenied(err) ? 'denied' : 'temporary');
+/** A hiccup worth retrying later: Discord 5xx, rate limit, timeout, network. */
+const isTransient = (err) => {
+  const st = Number(err?.status ?? err?.httpStatus ?? 0);
+  return st >= 500 || st === 429 || /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|other side closed|UND_ERR|AbortError|aborted|timeout/i.test(`${err?.code ?? ''} ${err?.name ?? ''} ${err?.message ?? ''}`);
+};
+/** 'gone' | 'denied' | 'temporary' | 'other' (e.g. an old-style message that can't be edited into the new layout) */
+const kind = (err) => (isGone(err) ? 'gone' : isDenied(err) ? 'denied' : isTransient(err) || !err ? 'temporary' : 'other');
 
 /**
  * Fetch a channel and tell why it failed. Returns { channel } or { error: 'gone'|'denied'|'temporary', err }.
@@ -32,4 +37,4 @@ async function fetchMessage(channel, id) {
   } catch (err) { return { error: kind(err), err }; }
 }
 
-module.exports = { code, isGone, isDenied, isExpired, kind, fetchChannel, fetchMessage };
+module.exports = { code, isGone, isDenied, isExpired, isTransient, kind, fetchChannel, fetchMessage };

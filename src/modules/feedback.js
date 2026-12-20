@@ -87,9 +87,11 @@ async function onCommand(i) {
   d.staffRoleId = i.options.getRole('staff_role')?.id ?? d.staffRoleId ?? null;
   const panelCh = i.options.getChannel('panel_channel');
   let panelNote = '';
-  if (panelCh) {
-    const msg = await panelCh.send(panelMessage()).catch(() => null);
-    panelNote = msg ? `\n**Button posted in:** ${panelCh}` : `\n⚠️ I couldn't post in ${panelCh}.`;
+  if (panelCh) { // posting again refreshes or moves the one button message (2.0: never a second one)
+    const P = require('./panels');
+    const res = await P.placeMessage(i.client, () => fb(i.guildId).panel, panelCh, panelMessage(), { lockKey: `panel:${i.guildId}:feedback` });
+    if (!res.failed) d.panel = { channelId: panelCh.id, messageId: res.message.id, updatedAt: Date.now() };
+    panelNote = res.failed ? `\n⚠️ ${P.placeText(res, panelCh)}` : `\n**Button:** ${P.placeText(res, panelCh)}`;
   }
   store.save();
   return ok(i, `**Feedback goes to:** <#${d.channelId}> (keep this channel private to the board)\n**Can reply / block:** admins${d.staffRoleId ? ` and <@&${d.staffRoleId}>` : ''}${panelNote}\n\nMembers use **/feedback** or the button. Their names are never shown.`, '📬 Anonymous feedback is on');

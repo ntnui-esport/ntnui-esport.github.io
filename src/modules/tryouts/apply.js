@@ -105,7 +105,7 @@ function refreshPanel(client, gid, now = false) {
     const oc = await Dc.fetchChannel(client, p.channelId);
     if (!oc.channel) { if (oc.error !== 'temporary') { p.broken = { at: Date.now(), reason: oc.error === 'gone' ? 'channel deleted' : 'no access to the channel' }; store.save(); } return; }
     try { await oc.channel.messages.edit(p.messageId, panelMessage(gid)); p.updatedAt = Date.now(); delete p.broken; } catch (err) {
-      if (Dc.kind(err) !== 'temporary') p.broken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : 'no permission to edit it' };
+      if (Dc.kind(err) !== 'temporary') p.broken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : Dc.isDenied(err) ? 'no permission to edit it' : 'can\'t be edited (post it again)' };
     }
     store.save();
   });

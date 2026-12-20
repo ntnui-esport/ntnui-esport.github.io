@@ -112,8 +112,9 @@ async function placeMessage(client, old, channel, payload, { lockKey } = {}) {
         const msg = await channel.messages.edit(prev.messageId, payload);
         return { message: { ...msg, id: msg?.id ?? prev.messageId }, how: 'refreshed', pinned: null, oldRemoved: null };
       } catch (err) {
-        if (!Dc.isGone(err)) return { failed: true, reason: Dc.kind(err), error: Dc.code(err) || String(err?.message ?? err).slice(0, 120) };
-        how = 'reposted'; // the old message was deleted by someone: post a fresh one
+        const k = Dc.kind(err);
+        if (k === 'temporary' || k === 'denied') return { failed: true, reason: k, error: Dc.code(err) || String(err?.message ?? err).slice(0, 120) };
+        how = k === 'gone' ? 'reposted' : 'replaced'; // deleted by someone → post a fresh one; can't be edited (old layout) → replace it
       }
     }
     let msg;
@@ -121,6 +122,7 @@ async function placeMessage(client, old, channel, payload, { lockKey } = {}) {
     if (!msg) return { failed: true, reason: 'temporary' };
     const pinned = msg.pin ? await msg.pin().then(() => true).catch(() => false) : false;
     let oldRemoved = null;
+    if (how === 'replaced') { try { await channel.messages.delete(prev.messageId); oldRemoved = true; } catch (err) { oldRemoved = Dc.isGone(err); } }
     if (prev?.messageId && prev.channelId !== channel.id) {
       how = 'moved';
       const oc = await Dc.fetchChannel(client, prev.channelId);
@@ -140,6 +142,7 @@ function placeText(res, ch) {
   }
   const pin = res.pinned === false ? ' I couldn\'t pin it (I need **Pin Messages**); it works fine unpinned.' : '';
   if (res.how === 'refreshed') return `The panel in ${ch} is refreshed. Nothing else was changed.`;
+  if (res.how === 'replaced') return `The panel in ${ch} is replaced with the new layout.${res.oldRemoved ? '' : ' ⚠️ I couldn\'t remove the old one: delete it by hand.'}${pin}`;
   if (res.how === 'reposted') return `The old panel in ${ch} had been deleted, so I posted a new one.${pin}`;
   if (res.how === 'moved') return `The panel is moved to ${ch}.${res.oldRemoved ? ' The old one was removed.' : ' ⚠️ I couldn\'t remove the old one: delete it by hand.'}${pin}`;
   return `The panel is posted in ${ch}.${res.pinned ? ' It\'s pinned.' : pin}`;
@@ -171,7 +174,7 @@ async function refresh(client, gid) {
         cur.updatedAt = Date.now();
         if (cur.broken) delete cur.broken;
       } catch (err) {
-        if (Dc.kind(err) !== 'temporary') cur.broken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : 'no permission to edit it' };
+        if (Dc.kind(err) !== 'temporary') cur.broken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : Dc.isDenied(err) ? 'no permission to edit it' : 'can\'t be edited (post it again)' };
       }
       store.save();
     });
