@@ -48,7 +48,8 @@ Every click is checked on the server side: a CS2 manager can't open League appli
      own category. Changing it later and pressing **Check & Fix Team Channels** moves existing team voice channels.
    - **Session reminders** (default: 1 day and 1 hour before) and **Team channel naming** (default `{game}-{team}`)
    - **Post or move the public recruitment panel** (e.g. in #teams or #recruitment)
-3. The bot needs **Manage Channels**, **Manage Roles** (its role above the team roles) and **Move Members**.
+3. The bot needs **Manage Channels**, **Manage Roles** (its role above the team roles), **Move Members** and
+   **Manage Events** (each game's tryout day gets a matching server event, kept in sync; test rounds never do).
 
 ## The dashboard (start here)
 

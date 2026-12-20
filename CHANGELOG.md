@@ -3,6 +3,16 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.9 · Server events for tryout days (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset. Only `src` (and docs) changed. The bot needs **Manage Events**.
+
+- Each game's tryout day gets one matching Discord server event ("🎮 League of Legends Tryouts", from the first
+  session's start; start-time-only sessions count as 3 hours). Editing a session moves the event; when a day has no
+  sessions left (cancelled, ended, archived round) it is removed; one deleted by hand is made again. Never for test rounds.
+- The session screen shows whether the event is listed, or what is wrong (e.g. missing Manage Events).
+- The website's events feed reads Discord's events, so tryouts also show up there.
+
 ## 1.9.8 · Simpler dashboard for Tryout Managers (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset. Only `src` (and docs) changed.

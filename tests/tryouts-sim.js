@@ -75,7 +75,14 @@ for (const id of ['PANEL', 'STAFF', 'ANNOUNCE', 'CHAN']) chans[id] = mkCh(id, { 
 const mkRole = (o) => { const r = { id: 'R' + (++n), name: o?.name ?? 'role' }; roles.set(r.id, r); created.push({ kind: 'role', id: r.id, name: r.name }); return r; };
 const member = (u) => ({ id: u, displayName: u, user: { id: u, username: u }, roles: { cache: new Map((memberRoles[u] ?? []).map((r) => [r, 1])) },
   voice: { get channelId() { return voiceOf[u] ?? null; }, setChannel: async (c) => { if (!chans[c?.id ?? c]) throw new Error('Unknown Channel'); voiceOf[u] = c?.id ?? c; } }, permissions: { has: () => false } });
+const events = new Map(); let eventsNoPerm = false;
 const guild = { id: 'G', name: 'NTNUI E-Sport',
+  scheduledEvents: {
+    create: async (o) => { if (eventsNoPerm) { const e = new Error('Missing Permissions'); e.code = 50013; throw e; } const ev = { id: 'EV' + (++n), ...o }; events.set(ev.id, ev); return ev; },
+    edit: async (id, o) => { const ev = events.get(id); if (!ev) { const e = new Error('Unknown Guild Scheduled Event'); e.code = 10070; throw e; } Object.assign(ev, o); return ev; },
+    fetch: async (id) => { const ev = events.get(id); if (!ev) { const e = new Error('Unknown Guild Scheduled Event'); e.code = 10070; throw e; } return ev; },
+    delete: async (id) => { if (!events.has(id)) { const e = new Error('Unknown Guild Scheduled Event'); e.code = 10070; throw e; } events.delete(id); },
+  },
   roles: { everyone: { id: 'G' }, cache: { find: (f) => [...roles.values()].find(f), get: (id) => roles.get(id) }, create: async (o) => mkRole(o), delete: async (id) => { roles.delete(id); }, fetch: async (id) => roles.get(id) ?? null },
   channels: { create: async (o) => { if (failCreate && failCreate(o)) { const e = new Error('Missing Permissions'); e.code = 50013; throw e; } const id = 'C' + (++n); chans[id] = mkCh(id, o); created.push({ kind: 'channel', id, name: o.name }); return chans[id]; } },
   members: { fetch: async (u) => member(u), addRole: async ({ user, role }) => { (memberRoles[user] ??= []).push(role.id ?? role); } } };
@@ -261,6 +268,24 @@ const camp = (id) => St.campaign('G', id);
     check(Object.keys(c.sessions).length === 1, 'invalid session time accepted');
     await submitModal(MGR, `to:m:snew:${c.id}`, { day: dd, from: '19:00', to: '23:00', plan: '19:00, 20:30', notes: '' });
     s2 = Object.values(c.sessions)[1];
+    // each tryout day gets ONE matching server event (both sessions are on the same day), kept in sync
+    const Ev = require('../src/modules/tryouts/events');
+    await new Promise((r) => setImmediate(r));
+    await Ev.tick(client);
+    const dayEv = () => c.dayEvents?.[Ev.dayKey(s1.start)];
+    check(events.size === 1 && dayEv()?.eventId && events.get(dayEv().eventId).name === '🎮 League of Legends Tryouts', `tryout day has no single server event (${events.size})`);
+    check(+events.get(dayEv().eventId).scheduledStartTime === Math.min(s1.start, s2.start) && +events.get(dayEv().eventId).scheduledEndTime === Math.max(s1.end, s2.end), 'tryout day event does not span the sessions');
+    await Ev.tick(client); check(events.size === 1, 'syncing again made duplicate events');
+    events.delete(dayEv().eventId); await Ev.tick(client); check(events.size === 1 && events.has(dayEv().eventId), 'an event deleted by hand was not made again');
+    const oldStart = s1.start; s1.start -= 3_600_000; await Ev.syncCampaign(client, 'G', c);
+    check(+events.get(dayEv().eventId).scheduledStartTime === s1.start, 'moving a session did not move the day event'); s1.start = oldStart; await Ev.syncCampaign(client, 'G', c);
+    s2.openEnd = true; s1.openEnd = true; await Ev.syncCampaign(client, 'G', c);
+    check(/planned start time/.test(events.get(dayEv().eventId).description), 'start-time-only day event wrong'); s1.openEnd = false; s2.openEnd = false; await Ev.syncCampaign(client, 'G', c);
+    eventsNoPerm = true; const tmpC = { ...c, id: 'tmp', dayEvents: {} }; await Ev.syncCampaign(client, 'G', tmpC);
+    check(/Manage Events/.test(Object.values(tmpC.dayEvents)[0]?.error ?? ''), 'missing Manage Events permission not reported'); eventsNoPerm = false;
+    s1.status = 'cancelled'; s2.status = 'cancelled'; await Ev.syncCampaign(client, 'G', c);
+    check(events.size === 0 && !Object.keys(c.dayEvents).length, 'a tryout day with no sessions left kept its event');
+    s1.status = 'planned'; s2.status = 'planned'; await Ev.syncCampaign(client, 'G', c); check(events.size === 1, 'event not back after sessions returned');
     closedDms.add(P(2));
     await press(MGR, `to:sinv:${c.id}:${s1.id}`);
     const picks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12].map(P);
@@ -290,7 +315,7 @@ const camp = (id) => St.campaign('G', id);
     const before = (dms[P(1)] ?? []).length;
     await tryouts.tick(client); await tryouts.tick(client);
     check((dms[P(1)] ?? []).length === before + 1, `reminder sent ${(dms[P(1)] ?? []).length - before} times`);
-    report.push('sessions: create, planned games, 11 invited in one batch ✓ · failed DM recorded + My Application fallback ✓ · confirm (DM + panel) ✓ · another time → replacement invitation ✓ · reminder once ✓');
+    report.push('sessions: create, planned games, 11 invited in one batch ✓ · failed DM recorded + My Application fallback ✓ · confirm (DM + panel) ✓ · another time → replacement invitation ✓ · reminder once ✓ · one server event per tryout day, synced, recreated ✓');
   });
 
   const statsBefore = JSON.stringify({ stats: g().inhouse.stats, players: g().inhouse.players, matches: g().inhouse.matches, queues: g().inhouse.queues, ledger: g().inhouse.spLedger ?? null });
@@ -373,6 +398,8 @@ const camp = (id) => St.campaign('G', id);
     store.flush(); store.load(); c = camp(c.id); s1 = c.sessions[s1.id];
     await press(MGR, `to:g:${c.id}:${s1.id}:${game1.no}`); check(/Game 01/.test(txt(MGR)), 'builder broken after a restart');
     await press(MGR, `to:send:${c.id}:${s1.id}`); await press(MGR, `to:sendyes:${c.id}:${s1.id}`);
+    await new Promise((r) => setImmediate(r)); await require('../src/modules/tryouts/events').tick(client);
+    check(events.size === 1, 'the tryout day event went away while a session that day is still planned');
     check(s1.status === 'ended' && !Object.keys(s1.channels).length, 'session did not end / channels kept');
     report.push('tryout day: channels + permissions ✓ · check-in, missing ✓ · slots, swap, copy, clear ✓ · two managers at once ✓ · busy-player block ✓ · card + Multi OP.GG, only players pinged, no notes ✓ · voice moves + report ✓ · deleted channel recreated ✓ · complete → back to waiting room ✓ · rotation + teammates ✓ · restart ✓ · end session cleans up ✓');
   });
@@ -495,6 +522,7 @@ const camp = (id) => St.campaign('G', id);
     await press(MGR, `to:test:${t.id}`); check(/Test Tools/.test(txt(MGR)), 'test tools did not open');
     await press(MGR, `to:tqs:${t.id}`);
     const ts = Object.values(t.sessions)[0];
+    await require('../src/modules/tryouts/events').tick(client); check(!Object.keys(t.dayEvents ?? {}).length, 'a test round got a server event');
     check(ts && Object.values(ts.invites).some((v) => v.status === 'confirmed') && Object.values(ts.invites).every((v) => v.dm === 'test'), 'quick session / auto answers wrong');
     // the manager applies to the test round themselves from the preview
     await press(MGR, `to:preview:${t.id}`); check(last[MGR].flags & 32768, 'preview is not the real panel layout');

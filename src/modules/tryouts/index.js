@@ -73,6 +73,7 @@ async function tick(client, ctx) {
   await part('deadlines', () => Manage.tick(client));
   await part('reminders', () => Sessions.tick(client, ctx));
   await part('publishing', () => Publish.tick(client, ctx));
+  await part('events', () => require('./events').tick(client, ctx));
   await part('retention', () => Privacy.tick(client, ctx));
   if (failed.length) throw new Error(`recruitment background work failed (${failed.join('; ')})`);
 }

@@ -106,6 +106,7 @@ function sessionScreen(i, c, s, top) {
   if (s.channels?.textId) lines.push(`**Channels:** <#${s.channels.textId}> · <#${s.channels.waitingId}>`);
   if (s.ver) lines.push(`-# Moved ${s.ver} time${s.ver > 1 ? 's' : ''}: everyone who had confirmed was asked to confirm the new time.`);
   for (const pr of s.problems ?? []) lines.push(`⚠️ ${pr}`);
+  if (!c.test && ['planned', 'live'].includes(s.status)) { const ev = require('./events').eventFor(c, s); lines.push(ev?.error ? `⚠️ Server event: ${ev.error}` : ev?.eventId ? '📆 This tryout day is listed in the server\'s **Events**.' : '-# 📆 The tryout day is added to the server\'s Events within a few minutes.'); }
   const confirmed = invitees(s, ['confirmed']);
   const pending = invitees(s, ['pending']);
   const checked = Object.keys(s.checkedIn ?? {});
@@ -580,6 +581,7 @@ async function onButton(i, parts) {
     }
     S.history(c, i.user.id, `cancelled Session #${s.no}`);
     store.save();
+    require('./events').syncCampaign(i.client, gid, c).catch(() => {});
     Apply().refreshPanel(i.client, gid);
     return U.show(i, listScreen(i, c, `✖️ Session #${s.no} cancelled.`));
   }
@@ -671,6 +673,7 @@ async function endSession(client, gid, c, s) {
   if (left.length) { s.leftoverChannels = left; noteProblem(c, s, `couldn't delete ${left.length} session channel(s): delete them by hand (${left.map((x) => `<#${x}>`).join(', ')})`); }
   s.status = 'ended';
   s.endedAt = Date.now();
+  require('./events').syncCampaign(client, gid, c).catch(() => {});
   for (const v of Object.values(s.invites)) if (v.status === 'pending') v.status = 'cancelled';
 }
 
@@ -688,6 +691,7 @@ async function onModal(i, parts) {
       S.history(c, i.user.id, `created Session #${s.no}`);
       store.save();
       Apply().refreshPanel(i.client, i.guildId);
+      require('./events').syncCampaign(i.client, i.guildId, c).catch(() => {});
       return U.show(i, sessionScreen(i, c, s, `✅ Session #${s.no} created. Next: **Invite Applicants**.`));
     }
     const s = c.sessions[sid];
@@ -716,6 +720,7 @@ async function onModal(i, parts) {
       }
     }
     store.save();
+    require('./events').syncCampaign(i.client, i.guildId, c).catch(() => {});
     Apply().refreshPanel(i.client, i.guildId);
     Manage().refreshStaffPanel(i.client, i.guildId);
     return U.show(i, sessionScreen(i, c, s, `✅ Saved.${moved ? ` The new time was sent to everyone invited${asked ? `; ${asked} who had confirmed are asked to confirm again` : ''}.` : ''}`));

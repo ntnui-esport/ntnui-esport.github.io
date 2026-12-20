@@ -689,6 +689,7 @@ async function onButton(i, parts) {
     c.drafts = {};
     S.history(c, i.user.id, 'archived the round');
     store.save();
+    require('./events').syncCampaign(i.client, gid, c).catch(() => {});
     Apply().refreshPanel(i.client, gid);
     return U.show(i, roundScreen(i, c, '🗄️ Archived. Rosters and records are kept; it no longer shows on the public panel.'));
   }
