@@ -3,6 +3,23 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.0 · Tryouts on the website + recruitment reliability (December 2026)
+
+No `npm install` and no `npm run deploy` needed. Nothing is reset. Website setup: `docs/WEBSITE.md`; full notes:
+`docs/RELEASE-1.9.0.md`; API: `docs/API.md`.
+
+- 🌐 Tryouts page on ntnuiesport.com: rounds, dates, FAQ, Discord sign-in, apply in 4 steps, My Application
+  (confirm, another time, availability, contact, edit, withdraw, result). Same data and rules as Discord.
+- Home banner and Teams section read their dates from the bot.
+- One lifecycle check for every button, DM and web request; moved sessions ask everyone to confirm again.
+- Session channel access follows who should be there; repairs and reported failures.
+- Lobby builder: unpublished edits kept apart, no player in two running games, voice permissions follow subs.
+- Privacy: no internal marks shown to applicants (fixed Direct Community Placement leak); outcomes decided before the reveal; "decision pending".
+- Saving: success only after it's on disk; publishing stops safely if the disk fails; flush() no longer fails silently.
+- Test rounds: no real DMs/roles/pings/moves unless switched on; never public.
+- Dashboard "Needs your attention"; lobby candidates with games played, fewest first.
+- New tests: web-sim (cross-platform, privacy, auth, 150 applicants + 3 managers), lifecycle unit tests, browser page test.
+
 ## 1.8.0 · Reliability & Consolidation (December 2026)
 
 No `npm install` and no `npm run deploy` needed (no new packages, no new slash commands). Includes 1.7.0 (Team Check-In).

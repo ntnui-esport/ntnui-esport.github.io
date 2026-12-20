@@ -74,7 +74,7 @@ const WHY = {
 const unresolvedOf = (c) => {
   const out = [];
   for (const t of Object.values(c.teams)) for (const m of t.members) {
-    if (S.isFake(m.uid)) continue;
+    if (!S.reachable(c, m.uid)) continue; // fakes, and real people in a silent test round, never get roles
     const st = t.assign?.[m.uid]?.status ?? (t.opened ? 'pending' : null);
     if (st && st !== 'ok' && !t.assign?.[m.uid]?.dismissed) out.push({ t, uid: m.uid, status: st, why: t.assign?.[m.uid]?.why });
   }
@@ -103,8 +103,14 @@ function note(c, text) {
   (p.log ??= []).push({ at: Date.now(), text: U.fit(text, 200) });
   if (p.log.length > 60) p.log.splice(0, p.log.length - 60);
 }
-/** Critical checkpoints are written to disk straight away (not bundled), so a crash right after can't forget them. */
-const checkpoint = () => store.flush();
+/**
+ * Critical checkpoints are written to disk straight away (not bundled), so a crash right after can't forget them.
+ * A checkpoint that can't be written THROWS (store.persist): publishing then stops before the next Discord step
+ * instead of carrying on with progress that only exists in memory (which could post an announcement twice after a
+ * restart, or reveal teams whose preparation was never recorded).
+ */
+const checkpoint = (what = 'the publishing progress') => store.persist(what);
+const isPersist = (err) => err?.code === 'PERSIST_FAILED';
 const nonce = (...parts) => {
   let h = 0;
   for (const ch of parts.join('|')) h = (h * 31 + ch.codePointAt(0)) >>> 0;
@@ -255,7 +261,7 @@ async function revealTeam(client, gid, c, t, guild, me, { only = null } = {}) {
   }
   t.assign ??= {};
   for (const m of t.members) {
-    if (S.isFake(m.uid)) continue;
+    if (!S.reachable(c, m.uid)) continue; // test rounds only give roles to real people after an explicit opt-in
     if (only && !only.includes(m.uid)) continue;
     if (t.assign[m.uid]?.status === 'ok') continue;
     try {
@@ -274,34 +280,49 @@ async function revealTeam(client, gid, c, t, guild, me, { only = null } = {}) {
     else {
       const g = GAMES[c.game];
       const roster = t.members.map((m) => `${roleLabel(c.game, m.role)} · ${S.isFake(m.uid) ? `**${c.apps[m.uid]?.name}**` : `<@${m.uid}>`}${m.captain ? ' ⭐ Captain' : ''}${m.sub ? ' (substitute)' : ''}`);
-      const ping = t.members.filter((m) => !S.isFake(m.uid)).map((m) => m.uid);
-      const msg = await withRetry(() => text.send({ content: c.test ? undefined : `<@&${role.id}>`, allowedMentions: c.test ? { parse: [] } : { roles: [role.id], users: ping }, nonce: nonce(c.id, t.id, 'w'), enforceNonce: true,
+      const ping = t.members.filter((m) => S.reachable(c, m.uid)).map((m) => m.uid);
+      const msg = await withRetry(() => text.send({ content: c.test ? undefined : `<@&${role.id}>`, allowedMentions: c.test ? { parse: [], users: ping } : { roles: [role.id], users: ping }, nonce: nonce(c.id, t.id, 'w'), enforceNonce: true,
         embeds: [U.card({ title: `👋 Welcome to ${t.name}!${c.test ? ' (TEST)' : ''}`, lines: [`Your new ${S.TRACKS[t.track].short} Team for **${g.name}**.`, '', ...roster, '', `This channel and <#${voice.id}> are only for your team and the Tryout Managers.${t.members.some((m) => m.captain) ? ' Your captain organises practice times: agree on a first one this week!' : ' Agree on a first practice time this week!'}`], note: c.name })] }));
       t.welcomeId = msg?.id ?? 'sent';
     }
     t.welcomed = true;
     checkpoint();
   }
-  const open = t.members.filter((m) => !S.isFake(m.uid) && t.assign[m.uid]?.status !== 'ok' && !t.assign[m.uid]?.dismissed);
+  const open = t.members.filter((m) => S.reachable(c, m.uid) && t.assign[m.uid]?.status !== 'ok' && !t.assign[m.uid]?.dismissed);
   t.complete = open.length === 0;
 }
-async function sendResults(client, gid, c) {
+/**
+ * Every applicant's outcome, decided BEFORE anything is revealed (and saved with the "revealing" checkpoint), so
+ * nobody can ever see a half-finished or contradictory result: My Application shows it from the moment the
+ * announcement exists, whether or not the private message arrives.
+ *   placed     on a team
+ *   pending    the managers marked "decision pending" (or the older "Further Review Needed" recommendation)
+ *   notplaced  everyone else
+ */
+function decideOutcomes(c) {
+  for (const a of S.activeApps(c)) {
+    a.outcome = S.teamOf(c, a.uid) ? 'placed' : (a.decision === 'pending' || a.rec === 'further') ? 'pending' : 'notplaced';
+  }
+}
+const resultText = (c, a, t) => (t ? `🎉 You're on **${t.name}** (${S.TRACKS[t.track].short} Team)! Your team channel: <#${t.textId}>.`
+  : a.outcome === 'pending' ? 'Thank you for applying! Your placement is still being decided: the Tryout Managers will get back to you personally. You\'ll see the final result here too.'
+    : 'Thank you for applying and for your time at the tryouts. We couldn\'t offer you a spot on a team this round. We\'d love to see you at our inhouses and events, and in the next recruitment round!');
+async function sendResults(client, gid, c, alive = () => true) {
   const p = c.publication;
   p.dms ??= {};
   for (const a of S.activeApps(c)) {
+    if (!alive()) return false;
     const t = S.teamOf(c, a.uid);
-    a.outcome = t ? 'placed' : 'notplaced';
+    a.outcome ??= t ? 'placed' : 'notplaced'; // decided before the reveal; this only covers publications from before 1.9.0
     if (p.dms[a.uid] && p.dms[a.uid] !== 'pending') continue; // never twice ('sending' after a crash = maybe sent: not repeated)
-    let text;
-    if (t) text = `🎉 You're on **${t.name}** (${S.TRACKS[t.track].short} Team)! Your team channel: <#${t.textId}>.`;
-    else if (a.rec === 'further') text = 'Thank you for applying! Your placement is still being discussed: the Tryout Managers will get back to you personally.';
-    else text = 'Thank you for applying and for your time at the tryouts. We couldn\'t offer you a spot on a team this round. We\'d love to see you at our inhouses and events, and in the next recruitment round!';
+    const text = resultText(c, a, t);
     S.addUpdate(a, text.replace(/\*\*/g, ''));
     p.dms[a.uid] = 'sending';
     store.save();
-    p.dms[a.uid] = await Apply().dmUser(client, a.uid, { embeds: [U.card({ title: `${t ? '🎉' : '💜'} ${GAMES[c.game].name} Team Recruitment${c.test ? ' (TEST)' : ''}`, kind: t ? 'good' : 'info', lines: [text], note: c.name })] });
+    p.dms[a.uid] = await Apply().dmUser(client, a.uid, { embeds: [U.card({ title: `${t ? '🎉' : '💜'} ${GAMES[c.game].name} Team Recruitment${c.test ? ' (TEST)' : ''}`, kind: t ? 'good' : 'info', lines: [text], note: c.name })] }, c);
     store.save();
   }
+  return true;
 }
 
 /**
@@ -326,10 +347,28 @@ function adoptLegacy(c) {
  * Publish (or continue publishing) a round. Returns { ok, stage, errors[], warnings[], failed[], dms, channelId }.
  * Only one run per round at a time (a second click gets { busy }).
  */
-async function run(client, gid, c, { by = 'bot', i = null, only = null } = {}) {
+async function run(client, gid, c, opts = {}) {
   if (running.has(c.id)) return { busy: running.get(c.id) };
-  running.set(c.id, { by, since: Date.now() });
+  running.set(c.id, { by: opts.by ?? 'bot', since: Date.now() });
   try {
+    return await runInner(client, gid, c, opts);
+  } catch (err) {
+    if (!isPersist(err)) throw err;
+    // a checkpoint couldn't be saved: stop right here, before the next Discord step
+    const p = c.publication;
+    const revealing = p?.status === 'revealing';
+    if (p) {
+      if (!revealing) { p.status = 'failed'; p.stage = 'save'; p.failedAt = Date.now(); }
+      p.errors = [`Saving the progress failed (${err.message}). ${revealing ? 'I stopped and will finish the announcement automatically once saving works again (or press Resume Publishing).' : 'Nothing was revealed. Fix the disk problem (SparkedHost → disk space), then publish again.'}`];
+      note(c, 'Stopped: progress could not be saved');
+      store.flush();
+    }
+    report('tryouts publish checkpoint', err);
+    return { errors: p?.errors ?? [err.message], stage: revealing ? 'reveal' : 'save' };
+  } finally { running.delete(c.id); }
+}
+async function runInner(client, gid, c, { by = 'bot', i = null, only = null, alive = () => true } = {}) {
+  {
     adoptLegacy(c);
     if (c.publication?.status === 'done') return await repair(client, gid, c, { by, only });
     if (!c.publication || ['failed'].includes(c.publication.status) || !ACTIVE.includes(c.publication.status)) {
@@ -351,6 +390,7 @@ async function run(client, gid, c, { by = 'bot', i = null, only = null } = {}) {
       const failed = [];
       for (const t of Object.values(c.teams)) {
         try { await prepareTeam(client, gid, c, t, pre.guild); note(c, `Prepared ${t.name}`); } catch (err) {
+          if (isPersist(err)) throw err;
           const why = classify(err);
           t.provisioned = false;
           t.error = why === 'permission' || why === 'hierarchy' ? 'missing Manage Roles / Manage Channels permission (or my role is too low)' : why === 'temporary' ? 'Discord had a temporary problem' : U.fit(String(err?.message ?? err), 100);
@@ -370,9 +410,11 @@ async function run(client, gid, c, { by = 'bot', i = null, only = null } = {}) {
       if (p.roster !== rosterKey(c)) problems.push('A roster changed while publishing. Check the teams and publish again.');
       if (Teams().allIssues(c).some((x) => x.level === 'block')) problems.push('There are new ⛔ problems in the teams.');
       if (problems.length) return fail(c, problems, 'validate');
-      // 4. reveal: saved before the first visible step, so a restart continues instead of starting over
+      // 4. reveal: every outcome is decided and saved before the first visible step, so a restart continues instead of
+      // starting over, and no applicant ever sees a result that isn't final
+      decideOutcomes(c);
       p.status = 'revealing'; p.revealAt = Date.now(); note(c, 'Revealing: announcement');
-      checkpoint();
+      try { checkpoint('the decision to publish'); } catch (err) { p.status = 'ready'; throw err; }
     }
     const guild = await client.guilds.fetch(gid).catch(() => null);
     if (!guild) { note(c, 'Waiting for Discord'); store.save(); return { errors: ['I can\'t see the server right now. Press Resume Publishing in a minute.'], stage: 'reveal' }; }
@@ -380,18 +422,20 @@ async function run(client, gid, c, { by = 'bot', i = null, only = null } = {}) {
     const ch = await Sessions().fetchCh(client, p.announce?.channelId ?? announceChannelId(gid, c, i));
     if (!ch?.send) { note(c, 'The announcement channel is missing'); store.save(); return { errors: ['I can\'t find the announcement channel. Fix it in 🧰 Setup, then press Resume Publishing.'], stage: 'reveal' }; }
     try { await postAnnouncement(client, gid, c, ch); } catch (err) {
+      if (isPersist(err)) throw err;
       note(c, 'The announcement could not be posted'); store.save();
       report('tryouts announcement', err);
       return { errors: [`Discord didn't accept the announcement (${WHY[classify(err)] ?? 'error'}). Nothing about the teams is visible yet except what's already posted. Press Resume Publishing.`], stage: 'reveal' };
     }
     const problems = [];
     for (const t of Object.values(c.teams)) {
+      if (!alive()) { note(c, 'Paused (will continue)'); store.save(); return { errors: ['Publishing paused half-way; it continues automatically.'], stage: 'reveal' }; }
       note(c, `Revealing: ${t.name}`);
-      try { await revealTeam(client, gid, c, t, guild, me); } catch (err) { problems.push(`${t.name}: ${err.code === 'GONE' ? err.message : WHY[classify(err)] ?? 'error'}`); if (err.code !== 'GONE') report('tryouts reveal', err); }
+      try { await revealTeam(client, gid, c, t, guild, me); } catch (err) { if (isPersist(err)) throw err; problems.push(`${t.name}: ${err.code === 'GONE' ? err.message : WHY[classify(err)] ?? 'error'}`); if (err.code !== 'GONE') report('tryouts reveal', err); }
       store.save();
     }
     note(c, 'Sending private results');
-    await sendResults(client, gid, c);
+    if (!(await sendResults(client, gid, c, alive))) { note(c, 'Paused while sending results (will continue)'); store.save(); return { errors: ['Publishing paused while sending the private results; it continues automatically.'], stage: 'reveal' }; }
     p.status = 'done'; p.finishedAt = Date.now(); p.errors = problems; note(c, problems.length ? 'Published, with problems to fix' : 'Published');
     S.history(c, by, 'published the teams');
     checkpoint();
@@ -399,13 +443,13 @@ async function run(client, gid, c, { by = 'bot', i = null, only = null } = {}) {
     Manage().refreshStaffPanel(client, gid);
     const dms = Object.values(p.dms).filter((x) => x === 'sent').length;
     return { ok: true, dms, channelId: ch.id, problems, unresolved: unresolvedOf(c) };
-  } finally { running.delete(c.id); }
+  }
 }
 function fail(c, errors, stage) {
   const p = c.publication;
   p.status = 'failed'; p.errors = errors; p.failedAt = Date.now(); p.stage = stage;
   note(c, `Stopped at ${stage}: nothing was revealed`);
-  checkpoint();
+  store.flush(); // best effort: a stopped publication is safe to retry even if this isn't saved
   return { errors, stage };
 }
 /** After publishing: fix missing channels' access, retry role assignments (all, or some players), never re-announce. */
@@ -424,7 +468,7 @@ async function repair(client, gid, c, { by = 'bot', only = null } = {}) {
         for (const m of t.members) if (t.assign?.[m.uid]?.status === 'ok') t.assign[m.uid].status = 'pending';
       }
       await revealTeam(client, gid, c, t, guild, me, { only });
-    } catch (err) { problems.push(`${t.name}: ${err.code === 'GONE' ? err.message : WHY[classify(err)] ?? 'error'}`); }
+    } catch (err) { if (isPersist(err)) throw err; problems.push(`${t.name}: ${err.code === 'GONE' ? err.message : WHY[classify(err)] ?? 'error'}`); }
   }
   if (c.publication) { c.publication.errors = problems; note(c, `Retried by ${by === 'bot' ? 'the bot' : 'an admin'}`); }
   checkpoint();
@@ -437,7 +481,7 @@ function cancel(c) {
   c.publication.status = 'failed';
   c.publication.errors = ['Stopped by an admin before anything was revealed.'];
   note(c, 'Stopped before the reveal');
-  checkpoint();
+  store.flush();
   return true;
 }
 
@@ -446,17 +490,23 @@ function cancel(c) {
  * reveal had already started it is finished automatically (the announcement is out, so the players must get their
  * roles); before the reveal it is marked as stopped, so rosters unlock and an admin publishes again.
  */
-async function tick(client) {
+async function tick(client, ctx) {
+  const alive = () => !ctx || ctx.alive();
   for (const gid of store.guildIds()) {
     for (const c of Object.values(store.guild(gid).recruitment?.campaigns ?? {})) {
+      if (!alive()) return;
       const p = c.publication;
       if (!p || !interrupted(c) || Date.now() - (p.beat ?? 0) < STALE_MS) continue;
+      if (store.status().failingSince) continue; // saving is broken: resuming now could repeat steps after a restart
       if (p.status === 'revealing') {
         if (!p.notifiedInterrupt) {
           p.notifiedInterrupt = true; store.save();
           await Apply().logToManagers(client, gid, c, U.card({ title: '🔧 Finishing an Interrupted Team Announcement', kind: 'warn', lines: [`Publishing **${c.name}** stopped half-way (the bot restarted). I'm finishing it now: nothing is posted or sent twice.`] })).catch(() => {});
         }
-        await run(client, gid, c, { by: 'bot' }).catch((err) => report('tryouts resume', err));
+        const res = await run(client, gid, c, { by: 'bot', alive }).catch((err) => { report('tryouts resume', err); return null; });
+        if (res?.ok && (res.problems?.length || res.unresolved?.length)) {
+          await Apply().logToManagers(client, gid, c, U.card({ title: '⚠️ Team Announcement Finished, With Problems', kind: 'warn', lines: [`**${c.name}** is published.`, ...(res.problems ?? []).slice(0, 5).map((x) => `• ${x}`), res.unresolved?.length ? `• ${res.unresolved.length} player(s) didn't get their team role: Team Formation → Announcement → Role Assignments.` : null].filter(Boolean) })).catch(() => {});
+        }
       } else {
         fail(c, ['Publishing was interrupted (the bot restarted) before anything was revealed. Rosters are unlocked: press Publish Teams again.'], 'interrupted');
         await Apply().logToManagers(client, gid, c, U.card({ title: '⚠️ Team Publishing Interrupted', kind: 'warn', lines: [`Publishing **${c.name}** stopped before the reveal (the bot restarted). Nothing was announced. Press **Publish Teams** again when ready.`] })).catch(() => {});
@@ -465,4 +515,4 @@ async function tick(client) {
   }
 }
 
-module.exports = { adoptLegacy, run, repair, cancel, tick, preflight, prepareTeam, revealTeam, classify, rosterKey, rosterLocked, interrupted, isRunning, unresolvedOf, WHY, ACTIVE, _running: running };
+module.exports = { adoptLegacy, run, repair, decideOutcomes, cancel, tick, preflight, prepareTeam, revealTeam, classify, rosterKey, rosterLocked, interrupted, isRunning, unresolvedOf, WHY, ACTIVE, _running: running };

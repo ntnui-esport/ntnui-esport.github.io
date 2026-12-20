@@ -13,6 +13,9 @@
 //   publish.js   publishing in stages: preflight, hidden preparation, checks, then the reveal (resumable)
 //   testmode.js  test rounds with fake applicants, and the clean-up
 //   privacy.js   personal data: Delete Personal Data, forget one applicant, retention rules, redacted Discord backups
+//   lifecycle.js ONE place that decides whether an action is still allowed (old buttons, DMs and web pages included)
+//   service.js   what applicants can do, shared by Discord and the website (checks, saving, notifications)
+//   web/         the website side: recruitment API, Discord sign-in, and the Tryouts page script (see docs/WEBSITE.md)
 //
 // Every button and form id starts with "to:". DM buttons start with "to:dm" (and carry the server id).
 
@@ -29,11 +32,11 @@ const { report } = require('../../util/safe');
 
 const ROUTES = {
   apply: ['pick', 'apply', 'app', 'edit', 'step', 'discard', 'submit', 'mine', 'avail', 'faq', 'contact', 'withdraw', 'withdrawyes', 'conf', 'resched', 'reply'],
-  manage: ['rounds', 'hub', 'dash', 'dashpick', 'setup', 'setpick', 'setgame', 'setv', 'setclear', 'postpanel', 'new', 'newtest', 'cset', 'cedit', 'cfaq', 'ctracks', 'copen', 'cclose', 'carch', 'cpurge', 'cpurgeyes', 'ccopy', 'preview', 'apps', 'afilter', 'aclear', 'apage', 'asort', 'aopen', 'a', 'ahist', 'aforget', 'aforgetyes', 'arev', 'adir', 'arec', 'anote', 'ainv'],
+  manage: ['rounds', 'hub', 'dash', 'dashpick', 'setup', 'setpick', 'setgame', 'setv', 'setclear', 'postpanel', 'new', 'newtest', 'cset', 'cedit', 'cfaq', 'ctracks', 'copen', 'cclose', 'carch', 'cpurge', 'cpurgeyes', 'ccopy', 'preview', 'apps', 'afilter', 'aclear', 'apage', 'asort', 'aopen', 'a', 'ahist', 'aforget', 'aforgetyes', 'arev', 'adir', 'arec', 'anote', 'ainv', 'adec', 'apend'],
   sessions: ['sess', 'snew', 'rs', 'rspick', 'ainvgo', 'sopen', 's', 'sedit', 'smgr', 'smgrset', 'sinv', 'sinvpick', 'sinvsend', 'sinvs', 'sinvx', 'sremind', 'scancel', 'scancelyes', 'sstart', 'sopenvc', 'sci', 'sciset', 'scivc', 'send', 'sendyes'],
-  lobby: ['rot', 'rotpick', 'rotpage', 'gnew', 'gopen', 'g', 'gmore', 'gslot', 'gfil', 'gpl', 'gclr', 'gclrt', 'gcopy', 'gtime', 'gprev', 'gnote', 'gcancel', 'gpub', 'gmove', 'gret', 'gdone'],
+  lobby: ['rot', 'rotpick', 'rotpage', 'gnew', 'gopen', 'g', 'gmore', 'gslot', 'gfil', 'gpl', 'gclr', 'gclrt', 'gcopy', 'gtime', 'gprev', 'gnote', 'gcancel', 'gpub', 'gdisc', 'gmove', 'gret', 'gdone'],
   teams: ['tf', 'tun', 'tnew', 'topen', 'tann', 'tprev', 'ttext', 'tpubask', 'tpubyes', 'tretry', 't', 'tedit', 'tmem', 'tdel', 'tdelyes', 'tadd', 'trole', 'tcap', 'tsub', 'tagree', 'trem', 'tmove', 'tra', 'traall', 'traone', 'traretry', 'tradis', 'tpubstop'],
-  test: ['test', 'tadd10', 'tqs', 'tcin', 'tclean', 'tcleanyes'],
+  test: ['test', 'treal', 'tadd10', 'tqs', 'tcin', 'tclean', 'tcleanyes'],
 };
 const MODAL_ROUTES = {
   apply: ['step', 'avail', 'contact', 'reply', 'rs'],
@@ -48,7 +51,7 @@ const owner = (table, action) => Object.keys(table).find((k) => table[k].include
 async function onButton(i) {
   const parts = i.customId.split(':');
   const action = parts[1];
-  if (action === 'dmconf' || action === 'dmresched') return Sessions.applicantAnswer(i, action, parts[2], parts[3], parts[4]);
+  if (action === 'dmconf' || action === 'dmresched') return Sessions.applicantAnswer(i, action, parts[2], parts[3], parts[4], parts[5]); // parts[5] = session version (old DMs: none)
   const file = owner(ROUTES, action);
   if (!file) return U.sayNew(i, '⚠️ Old Button', 'That button is from an older version. Open the panel again.', 'quiet');
   return FILES[file].onButton(i, parts);
@@ -61,15 +64,25 @@ async function onModal(i) {
   return FILES[file].onModal(i, parts);
 }
 
+// Each part runs on its own (one failing never stops the others), stops between steps when the scheduler asks
+// (ctx.alive()), and failures are passed on to the scheduler so they count for its retries and staff alerts.
 async function tick(client, ctx) {
-  const alive = () => !ctx || ctx.alive(); // stopped by the scheduler (took too long): don't start the next step
-  try { Manage.tick(client); } catch (err) { report('tryouts deadlines', err); }
-  if (alive()) await Sessions.tick(client).catch((err) => report('tryouts reminders', err));
-  if (alive()) await Publish.tick(client).catch((err) => report('tryouts publishing', err));
-  if (alive()) await Privacy.tick(client).catch((err) => report('tryouts retention', err));
+  const alive = () => !ctx || ctx.alive();
+  const failed = [];
+  const part = async (name, fn) => { if (!alive()) return; try { await fn(); } catch (err) { report(`tryouts ${name}`, err); failed.push(`${name}: ${err?.message ?? err}`); } };
+  await part('deadlines', () => Manage.tick(client));
+  await part('reminders', () => Sessions.tick(client, ctx));
+  await part('publishing', () => Publish.tick(client, ctx));
+  await part('retention', () => Privacy.tick(client, ctx));
+  if (failed.length) throw new Error(`recruitment background work failed (${failed.join('; ')})`);
+}
+
+/** The website (Tryouts page + recruitment API) is served by the bot's web server; start it if nothing else has. */
+function init(client) {
+  try { require('../inhouse/draftweb').start(client); } catch (err) { console.error('[tryouts] web server', err); }
 }
 
 module.exports = {
-  name: 'tryouts', prefix: 'to', commands: [], commandNames: [], onButton, onModal, tick,
+  name: 'tryouts', prefix: 'to', commands: [], commandNames: [], onButton, onModal, tick, init,
   statusLine: Manage.statusLine, panelMessage: Apply.panelMessage, ROUTES, MODAL_ROUTES,
 };

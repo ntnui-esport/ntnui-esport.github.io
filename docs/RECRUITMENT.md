@@ -102,6 +102,19 @@ Every click is checked on the server side: a CS2 manager can't open League appli
 with a message; use **Move to another team** on purpose. Two managers can't publish the same player into two trial
 games, and inviting someone who was just invited to the same session doesn't send a second DM.
 
+## On the website
+
+Applicants can do everything from My Application on ntnuiesport.com/tryouts/ too: apply (4 steps), continue a draft
+started on Discord, edit, update availability, confirm or ask for another time, contact you, withdraw, and see the
+result after the announcement. It's the same application: there are never two. Applications from the website show
+"via the website" in the managers' log. Setup: docs/WEBSITE.md.
+
+What applicants see is their own status only: "Awaiting review", invited/confirmed, another time asked, withdrawn,
+then after the announcement placed / not placed / decision pending. Your notes, recommendations, the direct Community
+mark, draft teams and rank checks are never shown, on Discord or on the website.
+
+Moving a session (Edit Session with a new time) asks everyone invited to confirm again; old DM buttons stop working.
+
 ## Test mode
 
 🏆 Tryouts Panel → **Test Mode** (or Recruitment Rounds → New Test Round): pick a game and how many fake applicants.

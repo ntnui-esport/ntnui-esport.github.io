@@ -451,23 +451,49 @@ function writeInBackground() {
     if (again) { again = false; writeInBackground(); }
   });
 }
-/** Write to disk right now, synchronously (shutdown, backups, tests). */
+/**
+ * Write to disk right now, synchronously (shutdown, backups, tests). Returns true when the data is safely on disk,
+ * false when it couldn't be written (the error is logged and shown in Bot Health; a background retry is queued).
+ * Code that is about to do something irreversible must use persist() instead, which throws.
+ */
 function flush() {
   if (pending) { clearTimeout(pending); pending = null; }
-  if (readOnly()) return;
+  if (readOnly()) return false;
   try {
+    if (failNextWrites > 0) { failNextWrites--; throw new Error('simulated write failure (tests)'); }
     stampMeta();
     const text = JSON.stringify(db);
     const my = ++seq;
     quickBackup();
     writeAtomicSync(FILE, Buffer.from(text));
     committed = my;
-    info.lastSaveAt = Date.now(); info.lastSaveError = null;
+    info.lastSaveAt = Date.now(); info.lastSaveError = null; info.failingSince = null;
+    return true;
   } catch (err) {
     info.lastSaveError = { at: Date.now(), message: err.message };
+    info.failingSince ??= Date.now();
     console.error('[store] could not save', err);
+    save(); // keep trying in the background
+    return false;
   }
 }
+/** Thrown by persist() when the data could not be written to disk. */
+class PersistError extends Error {
+  constructor(message) { super(message); this.name = 'PersistError'; this.code = 'PERSIST_FAILED'; }
+}
+/**
+ * A checkpoint: write to disk now and THROW when that fails. Use it before anything that can't be taken back
+ * (a Discord announcement, roles, an applicant being told "submitted"), so a failed save stops the action instead
+ * of silently carrying on with changes that only exist in memory.
+ */
+function persist(what = 'the change') {
+  if (readOnly()) throw new PersistError(`the bot is in recovery mode, so ${what} can't be saved`);
+  if (!flush()) throw new PersistError(`${what} couldn't be saved to disk (${info.lastSaveError?.message ?? 'unknown error'})`);
+  return true;
+}
+let failNextWrites = 0;
+/** Tests only: make the next n writes fail, to check that callers handle a failed save. */
+function _failWrites(n = 1) { failNextWrites = n; }
 process.once('exit', flush); // last changes are written even when the bot is stopped
 
 /** Get (and lazily create) the saved data for one server. */
@@ -500,7 +526,7 @@ function status() {
 
 module.exports = {
   FILE, DATA_DIR, BACKUP_DIR, SCHEMA_VERSION,
-  load, save, flush, guild, guildIds, readOnly,
+  load, save, flush, persist, PersistError, guild, guildIds, readOnly, _failWrites,
   check, repair, status, listBackups, snapshot, requestRestore, cancelRestore, pendingRestore, verifyBackups,
   _readAny: readAny, _migrations: MIGRATIONS,
 };

@@ -25,6 +25,14 @@ whose manager role is removed loses access on their very next click. Set a **Man
 without the board deciding it. Suggested: unfinished applications 30 days after applications close; archived rounds'
 personal data 180 days after archiving.
 
+### The website (1.9.0)
+- Sign-in uses Discord OAuth2 with scope `identify` only. The Discord access token is used once to read the user id
+  and is not stored. The website session is a signed HttpOnly cookie with the Discord id, display name, avatar hash and
+  expiry (7 days). Nothing about website visitors is stored besides their application itself.
+- Every answer is built from an allow-list (`tryouts/web/views.js`); internal data never leaves the bot.
+- The client secret and the bot token stay in bot.env on the server. Rate-limit counters keep IP addresses in memory
+  only (never on disk, gone after a restart).
+
 ## Team Check-In
 
 | What | Where | Who sees it | Deleted by |
