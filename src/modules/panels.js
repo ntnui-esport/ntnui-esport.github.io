@@ -53,7 +53,7 @@ const PANELS = {
     who: 'For Tryout Managers and the board',
     status: ['tryouts'],
     rows: () => [
-      [btn('to:dash', 'Dashboard', '📊'), btn('to:rounds', 'Recruitment Rounds', '📋'), btn('to:newtest', 'Test Mode', '🧪', ButtonStyle.Secondary)],
+      [btn('to:dash', 'Dashboard', '📊'), btn('to:games', 'Games', '🎮'), btn('to:rounds', 'Recruitment Rounds', '📋'), btn('to:newtest', 'Test Mode', '🧪', ButtonStyle.Secondary)],
       [btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary)],
     ],
     foot: () => '-# Team Recruitment: applications, tryout sessions, trial games, team formation and the joint announcement',

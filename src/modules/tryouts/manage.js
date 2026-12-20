@@ -25,14 +25,75 @@ const DENY = 'Only Tryout Managers can use this.';
 const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : '—');
 const fmtInput = (ms) => (ms ? Sessions().fmtInput(ms) : '');
 
-// ── Staff panel status (for the posted 🏆 Tryouts Panel) ──────
-function statusLine(gid) {
-  const live = S.campaigns(gid, { live: true, test: false }).filter((c) => c.status !== 'completed');
-  if (!live.length) return '⚪ No recruitment round running';
-  return live.slice(0, 3).map((c) => {
+// ── Games: every running round side by side, and one game in depth ──
+const liveRounds = (i) => visibleCampaigns(i).filter((c) => !c.test && !['completed', 'archived'].includes(c.status))
+  .sort((x, y) => ORDER.indexOf(x.game) - ORDER.indexOf(y.game));
+const tryoutTimes = (c) => S.sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status)).map((s) => `${s.status === 'live' ? '🔴 ' : ''}${d(s.start, 'F')}`);
+function gamesScreen(i, top) {
+  const list = liveRounds(i);
+  const lines = [];
+  if (top) lines.push(top, '');
+  if (!list.length) lines.push('No recruitment round is running for the games you manage.');
+  for (const c of list) {
+    const g = GAMES[c.game];
     const n = S.counts(c);
     const st = S.CAMPAIGN_STATUS[c.status];
-    const attention = [n.review ? `${n.review} to review` : null, n.reschedule ? `${n.reschedule} asking for another time` : null].filter(Boolean).join(' · ');
+    const times = tryoutTimes(c);
+    lines.push(`### ${g.emoji} ${g.name}`,
+      `${st.dot} ${st.label}${c.deadline ? ` · apply by ${d(c.deadline, 'f')}` : ''}`,
+      `🎮 Tryout: ${times.length ? times.join(', ') : 'no session yet'}${c.announceAt ? ` · 📣 teams ${d(c.announceAt)}` : ''}`,
+      `👥 **${n.total}** applicant${n.total === 1 ? '' : 's'}${n.review ? ` · 🟡 ${n.review} to review` : ''}${n.confirmed ? ` · ✅ ${n.confirmed} confirmed` : ''}${n.reschedule ? ` · 🔁 ${n.reschedule} can't make it` : ''}`, '');
+  }
+  const e = U.card({ title: '🎮 Games Overview', lines, note: 'Pick a game below for the full details.' });
+  return U.screen(e, [
+    list.length ? U.menu('to:gamepick', 'Open one game in depth', list.map((c) => ({ label: `${GAMES[c.game].name} · ${c.name}`.slice(0, 100), value: c.id, emoji: GAMES[c.game].emoji, description: `${S.activeApps(c).length} applicants` }))) : null,
+    U.buttons([['to:rounds', 'Recruitment Rounds', '📋', ButtonStyle.Secondary]]),
+  ]);
+}
+const tally = (list) => Object.entries(list.reduce((m, k) => { if (k) m[k] = (m[k] ?? 0) + 1; return m; }, {})).sort((x, y) => y[1] - x[1]);
+function gameScreen(i, c) {
+  const g = GAMES[c.game];
+  const n = S.counts(c);
+  const st = S.CAMPAIGN_STATUS[c.status];
+  const apps = S.activeApps(c);
+  const week = Date.now() - 7 * 86_400_000;
+  const ranked = apps.filter((a) => typeof a.current?.score === 'number').sort((x, y) => x.current.score - y.current.score);
+  const peakTop = apps.filter((a) => typeof a.peak?.score === 'number').sort((x, y) => y.peak.score - x.peak.score)[0];
+  const roles = (k) => tally(apps.map((a) => a[k]).filter((r) => r && r !== 'none')).map(([r, k2]) => `${roleLabel(c.game, r)} **${k2}**`).join(' · ') || '—';
+  const sessions = S.sessionsSorted(c).filter((s) => s.status !== 'cancelled');
+  const st2 = S.settings(i.guildId);
+  const lines = [
+    `${st.dot} **${st.label}** · ${c.name}`,
+    `📝 Applications ${c.opensAt ? `open ${d(c.opensAt, 'f')} · ` : ''}close ${d(c.deadline, 'f')}${c.status === 'open' && c.deadline ? ` (${d(c.deadline, 'R')})` : ''}`,
+    `📣 Teams announced ${d(c.announceAt)}`,
+  ];
+  const fields = [
+    { name: 'Applicants', value: `**${n.total}** total · ${apps.filter((a) => (a.submittedAt ?? 0) > week).length} new this week\n🏆 ${n.competitive} competitive · 🤝 ${n.community} community · 🔀 ${n.both} both\n✏️ ${Object.keys(c.drafts ?? {}).length} still filling in the form${n.withdrawn ? `\n↩️ ${n.withdrawn} withdrawn` : ''}`, inline: false },
+    { name: 'Main roles', value: roles('primary'), inline: false },
+    { name: 'Second roles', value: roles('secondary'), inline: false },
+    { name: 'Ranks (now)', value: ranked.length ? `lowest ${S.shortRank(ranked[0].current)} · middle ${S.shortRank(ranked[Math.floor(ranked.length / 2)].current)} · highest ${S.shortRank(ranked.at(-1).current)}${peakTop ? `\nhighest season peak ${S.shortRank(peakTop.peak)}` : ''}` : '—', inline: false },
+    { name: 'Tryout', value: sessions.length ? sessions.slice(0, 5).map((s) => `${s.status === 'live' ? '🔴' : s.status === 'ended' ? '✔️' : '📅'} **#${s.no}** ${d(s.start, 'F')}${s.openEnd ? '' : `–${d(s.end, 't')}`} · ${Sessions().inviteSummary(s)}`).join('\n') : 'No session yet: Dashboard → Create Session', inline: false },
+    { name: 'Invitations', value: `🟡 ${n.review} to review · 📨 ${n.toInvite} to invite\n⏳ ${n.pending} waiting · ✅ ${n.confirmed} confirmed · 🔁 ${n.reschedule} can't make it${n.dmFailed ? `\n📪 ${n.dmFailed} DMs failed (they see it in My Application)` : ''}`, inline: false },
+    { name: 'Teams', value: `👥 ${Object.keys(c.teams ?? {}).length} teams · 🧩 ${n.awaitingPlacement} not placed yet · 🤝 ${n.direct} direct Community`, inline: false },
+    { name: 'Staff', value: `${st2.gameRoles?.[c.game] ? `<@&${st2.gameRoles[c.game]}>` : (st2.managerRoleId ? `<@&${st2.managerRoleId}> (all games)` : 'no manager role set')} · ${S.managersChannel(i.guildId, c) ? `<#${S.managersChannel(i.guildId, c)}>` : 'no managers\' channel'}`, inline: false },
+  ];
+  const e = U.card({ title: `${g.emoji} ${g.name} · In Depth`, lines, fields, note: 'Private to you. Numbers update every time you open this.' });
+  const others = liveRounds(i).filter((x) => x.id !== c.id);
+  return U.screen(e, [
+    U.buttons([[`to:dash:${c.id}`, 'Dashboard', '📊', ButtonStyle.Primary], [`to:apps:${c.id}`, 'Applications', '🗂️', ButtonStyle.Primary], [`to:sess:${c.id}`, 'Sessions', '📅', ButtonStyle.Primary], ['to:games', 'All Games', '🎮', ButtonStyle.Secondary]]),
+    others.length ? U.menu('to:gamepick', 'Switch game', others.map((x) => ({ label: `${GAMES[x.game].name} · ${x.name}`.slice(0, 100), value: x.id, emoji: GAMES[x.game].emoji }))) : null,
+  ]);
+}
+
+// ── Staff panel status (for the posted 🏆 Tryouts Panel) ──────
+function statusLine(gid) {
+  const live = S.campaigns(gid, { live: true, test: false }).filter((c) => c.status !== 'completed')
+    .sort((x, y) => ORDER.indexOf(x.game) - ORDER.indexOf(y.game) || (x.deadline ?? 0) - (y.deadline ?? 0));
+  if (!live.length) return '⚪ No recruitment round running';
+  return live.slice(0, 10).map((c) => {
+    const n = S.counts(c);
+    const st = S.CAMPAIGN_STATUS[c.status];
+    const attention = [n.review ? `${n.review} to review` : null, n.reschedule ? `${n.reschedule} can't make it` : null].filter(Boolean).join(' · ');
     return `${attention ? '🟡' : st.dot} ${GAMES[c.game].short} · ${c.name}: ${n.total} applicant${n.total === 1 ? '' : 's'}${attention ? ` · ${attention}` : ''}`;
   }).join('\n');
 }
@@ -407,6 +468,8 @@ async function onButton(i, parts) {
   if (!S.isManager(i)) return U.sayNew(i, '⚠️ Hold up', DENY, 'bad');
 
   if (action === 'rounds' || action === 'hub') return U.show(i, roundsScreen(i));
+  if (action === 'games') return U.show(i, gamesScreen(i));
+  if (action === 'gamepick' || action === 'game') { const r = guard(i, action === 'game' ? a1 : U.picked(i)[0]); return r.error ? U.say(i, '⚠️ Hold up', r.error, 'bad') : U.show(i, gameScreen(i, r.c)); }
   if (action === 'dash' && !a1) {
     const list = visibleCampaigns(i).filter((c) => !c.test);
     const pick = list.length === 1 ? list[0] : null;
@@ -699,4 +762,4 @@ function tick(client) {
   }
 }
 
-module.exports = { statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+module.exports = { gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
