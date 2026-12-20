@@ -54,11 +54,11 @@ const FAQ = [
   { q: 'Do I need to be good to apply?', a: 'No. We have Competitive and Community Teams, so we\'ll try to find a place for every rank, from beginners to top players.' },
   { q: 'What is the difference?', a: 'Competitive Teams train in a structured way and play organised competitions. Community Teams play organised team games with more flexible commitments. Both are real teams.' },
   { q: 'Can I apply for both?', a: 'Yes, pick Open to Both. If you aren\'t placed on a Competitive Team, we\'ll try to find you a place on a Community Team.' },
-  { q: 'Do I have to attend a tryout?', a: 'Competitive applicants are invited to a tryout session. Many Community applicants are placed without one.' },
+  { q: 'Do I have to attend a tryout?', a: 'Competitive applicants are invited to a tryout session. Community applicants may be placed without one.' },
   { q: 'When are tryouts?', a: 'Each game has a fixed tryout date and start time, shown on the Tryouts page and in the Team Recruitment panel on Discord. After you apply you get an invitation to your game\'s tryout: confirm it in My Application, on Discord or on the website (also if you missed the DM).' },
   { q: 'Can\'t make it?', a: 'Tell us when you apply (Anything else), or press Can\'t Make It in My Application. The Tryout Managers will try to get back to you.' },
   { q: 'When do I find out?', a: 'All teams are announced together. You also get a private message, and the result shows in My Application.' },
-  { q: 'Do I need a membership?', a: 'To play on a team you need NTNUI membership and the NTNUI E-Sport kontingent.' },
+  { q: 'Do I need a membership?', a: 'To play on a team you need NTNUI membership (50 kr for NTNU students), the NTNUI E-Sport kontingent (100 kr) and a SiT training membership. You can apply first and sort these out before the season starts.' },
 ];
 
 // ── Data ─────────────────────────────────────────────────────

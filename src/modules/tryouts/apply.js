@@ -252,7 +252,7 @@ const siteUrl = () => (process.env.RECRUIT_SITE_URL || '').replace(/[#?].*$/, ''
 // ── FAQ ──────────────────────────────────────────────────────
 function faqScreen(c) {
   const g = c ? GAMES[c.game] : null;
-  const lines = S.FAQ.map((x) => `**${x.q}** ${x.a}`);
+  const lines = S.FAQ.flatMap((x, k) => [...(k ? [''] : []), `**${x.q}**`, x.a]);
   if (c?.faq) lines.push('', U.fit(c.faq, 1200));
   return U.screen(U.note(`❔ Team Recruitment FAQ${g ? ` · ${g.name}` : ''}`, lines, 'info', 'Something else? Use Contact Tryout Managers.'));
 }

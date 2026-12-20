@@ -9,7 +9,8 @@ No `npm install`, no `npm run deploy`, nothing reset.
 
 - Recruitment texts say what the club will try to do instead of promising it: "we'll try to find a place for every
   rank", "the Tryout Managers will try to get back to you", Open to Both applicants "we'll try to find you a place on a
-  Community Team".
+  Community Team". FAQ on Discord: question on one line, answer below, blank line between; membership answer
+  includes SiT for team players.
 
 ## 1.9.3 · Softer recruitment wording (December 2026)
 
