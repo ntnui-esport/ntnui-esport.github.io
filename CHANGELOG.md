@@ -3,6 +3,14 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.6 · Apply like the inhouse registration (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset. Only `src` changed.
+
+- Pressing Apply on Discord opens the first form straight away, like the inhouse registration. After each form a
+  short "Step 1 of 3 saved" message has one Continue button for the next form; after the last one you see the review
+  with Submit. A problem in a form reopens that form with "Fix …". Same questions, rules and saved drafts as before.
+
 ## 1.9.5 · Closed applications point to #recruitment (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset. Only `src` changed.
