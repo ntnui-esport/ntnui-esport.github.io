@@ -4,6 +4,10 @@
 //   • it never shows on the public panel (managers open it with "Preview Public Panel" and can apply themselves)
 //   • it is filled with fake applicants (IDs 91000000000000xx): they never get DMs, are never pinged or moved,
 //     and answer invitations by themselves (most confirm, some ask for another time, some don't answer)
+//   • it is SILENT for real people too (a manager applying to try it out): no DMs, pings, team roles or voice moves,
+//     because the round itself is marked test (not because of the IDs). "Real Discord interactions" in Test Tools is
+//     the explicit opt-in to see exactly what applicants get; it is recorded (who, when) and only affects this round
+//   • it never shows on the website or its API (only managers can preview it, after signing in)
 //   • session, team voice and team channels it creates are named "test-…" and recorded
 //   • the joint announcement goes to the managers' channel, never the public announcement channel
 //   • 🧹 Clean Up deletes every channel and role the test made, and the whole test round. Nothing else is touched.
@@ -98,7 +102,8 @@ function toolsScreen(i, c, top) {
   const roles = Object.values(c.teams).filter((t) => t.roleId).length;
   const lines = [];
   if (top) lines.push(top, '');
-  lines.push(`🧪 **${fakes} fake applicants** · ${Object.keys(c.apps).length - fakes} real (you, if you applied) · ${made} test channels · ${roles} test roles`, '',
+  lines.push(`🧪 **${fakes} fake applicants** · ${Object.keys(c.apps).length - fakes} real (you, if you applied) · ${made} test channels · ${roles} test roles`,
+    c.testReal ? `📣 **Real Discord interactions: ON** (turned on by <@${c.testReal.by}> ${U.ts(c.testReal.at, 'R')}). Real people in this test round get DMs, pings, test roles and voice moves, like applicants would. Fakes never do.` : '🔇 **Real Discord interactions: OFF.** Nobody real gets DMs, pings, roles or voice moves from this round. Turn it on to see exactly what applicants get.', '',
     '**Try it like this:**',
     '1. **Preview Public Panel** → Apply (as yourself) → My Application',
     '2. **Applications**: filter, open someone, mark reviewed, add an observation',
@@ -106,15 +111,16 @@ function toolsScreen(i, c, top) {
     '4. Open the session → **Start Session** → **Check In** → **New Game**: fill the slots, Publish, Move, Mark Completed. Make a few games and look at **Rotation**',
     '5. **Team Formation**: build teams, then **Review & Announce** → Publish (test: posted in the managers\' channel)',
     '6. **Clean Up** removes every test channel, role and the round itself.',
-    '', '-# Fake applicants never get DMs and are never pinged or moved. Your own test application is real enough to get DMs, so you see what applicants see.');
+    '', '-# Fake applicants never get DMs and are never pinged or moved. Test rounds never appear on the website or in its API.');
   return U.screen(U.note(`🧪 Test Tools · ${GAMES[c.game].name}`, lines, 'quiet'), [
     U.buttons([[`to:tqs:${c.id}`, 'Quick Session', '⚡', ButtonStyle.Primary], [`to:tadd10:${c.id}`, 'Add 10 Fake Applicants', '➕', ButtonStyle.Secondary], [`to:tcin:${c.id}`, 'Check In All Fakes', '☑️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary]]),
-    U.buttons([[`to:tclean:${c.id}`, 'Clean Up Test Round', '🧹', ButtonStyle.Danger], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+    U.buttons([[`to:treal:${c.id}`, c.testReal ? 'Turn Off Real Interactions' : 'Turn On Real Interactions', c.testReal ? '🔇' : '📣', ButtonStyle.Secondary], [`to:tclean:${c.id}`, 'Clean Up Test Round', '🧹', ButtonStyle.Danger], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
   ]);
 }
 
 /** Delete everything a test round made, then the round. Only touches ids the round itself recorded. */
 async function cleanUp(client, gid, c) {
+  if (!c?.test || S.campaign(gid, c.id) !== c) throw new Error('clean-up only works on test rounds'); // never a real round
   const ids = new Set();
   for (const s of Object.values(c.sessions)) {
     for (const id of [s.channels?.textId, s.channels?.waitingId]) if (id) ids.add(id);
@@ -143,6 +149,12 @@ async function onButton(i, parts) {
   const c = r.c;
   if (!c.test) return U.say(i, '⚠️ Hold up', 'Test tools only work on test rounds.', 'bad');
   if (action === 'test') return U.show(i, toolsScreen(i, c));
+  if (action === 'treal') {
+    c.testReal = c.testReal ? null : { by: i.user.id, at: Date.now() };
+    S.history(c, i.user.id, `${c.testReal ? 'turned on' : 'turned off'} real Discord interactions for this test round`);
+    store.save();
+    return U.show(i, toolsScreen(i, c, c.testReal ? '📣 Real Discord interactions are ON for this test round: real people in it get DMs, pings, test roles and voice moves.' : '🔇 Real Discord interactions are OFF: this test round is silent again.'));
+  }
   if (action === 'tadd10') { addFakes(c, 10); return U.show(i, toolsScreen(i, c, '➕ 10 more fake applicants.')); }
   if (action === 'tqs') {
     const start = Math.ceil((Date.now() + 3_600_000) / 900_000) * 900_000;

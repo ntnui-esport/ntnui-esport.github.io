@@ -14,6 +14,7 @@ const { parseWhen, parseOffsets, humanOffset } = require('../../util/time');
 const { GAMES, ORDER, rankBands, roleLabel } = require('./games');
 const S = require('./state');
 const U = require('./ui');
+const L = require('./lifecycle');
 
 const Apply = () => require('./apply');
 const Privacy = () => require('./privacy');
@@ -72,11 +73,8 @@ function dashboard(i, c, top) {
   if (top) lines.push(top, '');
   if (c.test) lines.push('🧪 **Test round.** Fake applicants, no real DMs, nothing public. Clean it up from **Test Tools** when you\'re done.', '');
   lines.push(`${st.dot} **${st.label}**${c.status === 'open' && c.deadline ? ` · deadline ${d(c.deadline, 'f')} (${d(c.deadline, 'R')})` : ''}${c.announceAt ? ` · teams announced ${d(c.announceAt)}` : ''}`);
-  const todo = [];
-  if (n.review) todo.push(`🟡 **${n.review}** application${n.review > 1 ? 's' : ''} awaiting review`);
-  if (n.toInvite) todo.push(`📨 **${n.toInvite}** reviewed competitive applicant${n.toInvite > 1 ? 's' : ''} without an invitation`);
-  if (n.reschedule) todo.push(`🔁 **${n.reschedule}** asked for another time`);
-  if (todo.length) lines.push('', ...todo);
+  const todo = attention(i.guildId, c, n);
+  lines.push('', todo.length ? '**Needs your attention**' : '✅ **Nothing needs your attention right now.**', ...todo);
   const fields = [
     { name: 'Applicants', value: `**${n.total}** total\n🏆 ${n.competitive} competitive only\n🤝 ${n.community} community only\n🔀 ${n.both} open to both${n.withdrawn ? `\n-# ${n.withdrawn} withdrawn` : ''}`, inline: true },
     { name: 'Tryouts', value: `🟡 ${n.review} awaiting review\n📨 ${n.toInvite} awaiting invitation\n⏳ ${n.pending} pending confirmation\n✅ ${n.confirmed} confirmed\n🔁 ${n.reschedule} want another time`, inline: true },
@@ -91,6 +89,40 @@ function dashboard(i, c, top) {
     U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Secondary], [`to:cset:${c.id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary]]),
     others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
   ]);
+}
+
+/**
+ * The things a manager should act on, most urgent first, each with how to get there. Only real work: problems,
+ * people waiting for an answer, and players who risk being overlooked. Empty = nothing to do.
+ */
+function attention(gid, c, n = S.counts(c)) {
+  const out = [];
+  const plural = (k, one, many) => `**${k}** ${k === 1 ? one : many}`;
+  // problems first
+  const p = c.publication;
+  if (p && require('./publish').interrupted(c)) out.push(`⛔ Team publishing stopped half-way (${p.status === 'revealing' ? 'it finishes automatically' : 'press Publish Teams again'}) · Team Formation → Announcement`);
+  else if (p?.status === 'failed' && p.errors?.length && !c.announcement?.publishedAt) out.push(`⛔ Team publishing failed: ${U.fit(p.errors[0], 120)} · Team Formation → Announcement`);
+  if (c.announcement?.publishedAt) {
+    const left = require('./publish').unresolvedOf(c).length;
+    if (left) out.push(`⛔ ${plural(left, 'player has', 'players have')} no team role yet · Team Formation → Announcement → Role Assignments`);
+    if (p?.errors?.length) out.push(`⚠️ After publishing: ${U.fit(p.errors[0], 120)}`);
+  }
+  for (const s of Object.values(c.sessions ?? {})) for (const pr of s.problems ?? []) out.push(`⚠️ Session #${s.no}: ${U.fit(pr, 140)}`);
+  if (store.status().failingSince) out.push('⛔ The bot can\'t save its data right now: check the disk space in SparkedHost');
+  // people waiting
+  if (n.review) out.push(`🟡 ${plural(n.review, 'application', 'applications')} to review · Applications → filter "Awaiting review"`);
+  if (n.changed) out.push(`✏️ ${plural(n.changed, 'application was', 'applications were')} changed after you looked at ${n.changed === 1 ? 'it' : 'them'} · filter "Updated since review"`);
+  if (n.toInvite) out.push(`📨 ${plural(n.toInvite, 'reviewed competitive applicant has', 'reviewed competitive applicants have')} no tryout invitation yet`);
+  if (n.reschedule) out.push(`🔁 ${plural(n.reschedule, 'applicant asked', 'applicants asked')} for another time · Another Time`);
+  if (n.pending) out.push(`⏳ ${plural(n.pending, 'invitation is', 'invitations are')} waiting for an answer · Sessions → Invitation Status`);
+  if (n.dmFailed) out.push(`📭 ${plural(n.dmFailed, 'applicant has', 'applicants have')} closed DMs (they see invitations in My Application and on the website) · filter "DM failed"`);
+  // on the day
+  if (n.notCheckedIn) out.push(`☑️ ${plural(n.notCheckedIn, 'confirmed player isn\'t', 'confirmed players aren\'t')} checked in at a live session`);
+  if (n.noGames) out.push(`🟠 ${plural(n.noGames, 'checked-in player hasn\'t', 'checked-in players haven\'t')} played a trial game yet · Player Overview`);
+  if (n.fewGames) out.push(`🟡 ${plural(n.fewGames, 'player has', 'players have')} played clearly fewer games than the others · Player Overview`);
+  // decisions
+  if (n.decisionPending) out.push(`⏳ ${plural(n.decisionPending, 'applicant is', 'applicants are')} marked "decision pending"${c.announcement?.publishedAt ? ': send them their final result from their profile' : ''}`);
+  return out.slice(0, 14);
 }
 
 // ── Round settings ───────────────────────────────────────────
@@ -200,7 +232,8 @@ function setupPicker(i, key, game) {
 }
 
 // ── Applications: filters, sorting, pages ───────────────────
-const browse = new Map(); // userId → { cid, filters: [], sort, page }
+const browse = new Map(); // `${guildId}:${userId}` → { cid, filters: [], sort, page } (each manager's own view)
+const bkey = (i) => `${i.guildId}:${i.user.id}`;
 const SORTS = { newest: 'Newest first', rank: 'Current rank', peak: 'Season peak', name: 'Name' };
 function filterOptions(c) {
   const g = GAMES[c.game];
@@ -208,6 +241,7 @@ function filterOptions(c) {
     ...['competitive', 'community', 'both'].filter((t) => t === 'both' ? c.tracks.length > 1 : c.tracks.includes(t)).map((t) => ({ label: `Track: ${S.TRACKS[t].short}`, value: `track:${t}` })),
     { label: 'Status: Awaiting review', value: 'st:review' }, { label: 'Status: Reviewed', value: 'st:reviewed' }, { label: 'Status: Invited (pending)', value: 'st:invited' },
     { label: 'Status: Confirmed', value: 'st:confirmed' }, { label: 'Status: Wants another time', value: 'st:reschedule' }, { label: 'Direct Community candidate', value: 'st:direct' },
+    { label: 'Updated since review', value: 'st:changed' }, { label: 'DM failed (closed DMs)', value: 'st:dmfail' }, { label: 'Decision pending', value: 'st:pending' },
     ...g.roles.map((r) => ({ label: `Role: ${r.label} (primary)`, value: `role:${r.id}` })),
     ...g.roles.slice(0, 4).map((r) => ({ label: `Role: ${r.label} (secondary)`, value: `sec:${r.id}` })),
     ...rankBands(c.game).slice(1, 4).map((b) => ({ label: `Rank: ${b.label}`, value: `rank:${b.min}` })),
@@ -228,7 +262,9 @@ function applyFilters(c, filters, sort) {
   let list = Object.values(c.apps).filter((a) => (withdrawn ? true : a.status !== 'withdrawn'));
   const test = {
     track: (a, v) => a.track === v,
-    st: (a, v) => (v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : S.stage(c, a).id === v || (v === 'reviewed' && a.status === 'reviewed')),
+    st: (a, v) => (v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : v === 'changed' ? Boolean(a.changed)
+      : v === 'dmfail' ? S.invitesOf(c, a.uid).some((x) => x.invite.dm === 'failed' && ['pending', 'confirmed'].includes(x.invite.status))
+        : v === 'pending' ? (a.outcome === 'pending' || a.decision === 'pending' || a.rec === 'further') : S.stage(c, a).id === v || (v === 'reviewed' && a.status === 'reviewed')),
     role: (a, v) => a.primary === v,
     sec: (a, v) => a.secondary === v,
     rank: (a, v) => (a.current?.score ?? -1) >= Number(v),
@@ -249,8 +285,8 @@ function applyFilters(c, filters, sort) {
 }
 const PER_PAGE = 10;
 function appsScreen(i, c) {
-  const st = browse.get(i.user.id)?.cid === c.id ? browse.get(i.user.id) : { cid: c.id, filters: [], sort: 'newest', page: 0 };
-  browse.set(i.user.id, st);
+  const st = browse.get(bkey(i))?.cid === c.id ? browse.get(bkey(i)) : { cid: c.id, filters: [], sort: 'newest', page: 0 };
+  browse.set(bkey(i), st);
   const g = GAMES[c.game];
   const list = applyFilters(c, st.filters, st.sort);
   const pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
@@ -264,7 +300,7 @@ function appsScreen(i, c) {
   for (const a of page) {
     const stg = S.stage(c, a);
     const trials = S.trialsOf(c, a.uid).filter((t) => t.done).length;
-    lines.push(`${stg.dot} **${a.name}** · ${S.TRACKS[a.track]?.emoji} · ${roleLabel(c.game, a.primary)}/${roleLabel(c.game, a.secondary)} · ${S.shortRank(a.current)} (peak ${S.shortRank(a.peak)})${trials ? ` · ${trials} trial game${trials > 1 ? 's' : ''}` : ''}${a.rec ? ` · ${S.REC[a.rec].emoji}` : ''}`);
+    lines.push(`${stg.dot} **${a.name}**${a.changed ? ' ✏️' : ''} · ${S.TRACKS[a.track]?.emoji} · ${roleLabel(c.game, a.primary)}/${roleLabel(c.game, a.secondary)} · ${S.shortRank(a.current)} (peak ${S.shortRank(a.peak)})${trials ? ` · ${trials} trial game${trials > 1 ? 's' : ''}` : ''}${a.rec ? ` · ${S.REC[a.rec].emoji}` : ''}`);
   }
   return U.screen(U.note(`🗂️ Applications · ${g.short} · ${c.name}`, lines, 'info', `Page ${st.page + 1} of ${pages}`), [
     U.menu(`to:afilter:${c.id}`, 'Filter (pick several, then click away)', opts.map((o) => ({ ...o, default: st.filters.includes(o.value) })), { min: 0, max: opts.length }),
@@ -282,7 +318,10 @@ function applicantScreen(i, c, uid, top) {
   const stg = S.stage(c, a);
   const lines = [];
   if (top) lines.push(top, '');
-  lines.push(`${stg.dot} **${stg.label}**${a.rec ? ` · ${S.REC[a.rec].emoji} ${S.REC[a.rec].label}` : ''}${a.direct ? ' · 🤝 Direct Community candidate' : ''}`);
+  lines.push(`${stg.dot} **${stg.label}**${a.rec ? ` · ${S.REC[a.rec].emoji} ${S.REC[a.rec].label}` : ''}${a.direct ? ' · 🤝 Direct Community candidate' : ''}${a.decision === 'pending' && !c.announcement?.publishedAt ? ' · ⏳ Decision pending' : ''}`);
+  if (a.changed) lines.push(`✏️ **Updated since you looked at it** (${d(a.changed.at, 'R')}): ${a.changed.fields.join(', ')}. Mark it reviewed again when you've checked.`);
+  const as = S.applicantStage(c, a);
+  lines.push(`-# The applicant sees: ${as.dot} ${as.label}`);
   lines.push(`${S.userLabel(a)} · @${a.username ?? a.name} · applied ${d(a.submittedAt)}${a.updatedAt && a.updatedAt !== a.submittedAt ? ` · edited ${d(a.updatedAt)}` : ''}`);
   const links = g.links(a.account).map((l) => `[${l.label}](${l.url})`);
   let inhouse = null;
@@ -310,16 +349,18 @@ function applicantScreen(i, c, uid, top) {
   if (notes.length) fields.push({ name: `Observations (${notes.length})`, value: notes.slice(-3).reverse().map((x) => `${d(x.at)} <@${x.by}>${x.where ? ` · ${x.where}` : ''}: ${U.fit(x.text, 200)}`).join('\n') });
   if (team) fields.push({ name: 'Team Formation (private)', value: `${team.name} · ${S.TRACKS[team.track]?.short}${c.announcement?.publishedAt ? ' · announced' : ' · draft'}` });
   const e = U.card({ title: `👤 ${a.name}`, lines, fields, note: 'Private to Tryout Managers. The applicant never sees observations, recommendations or drafts.' });
-  const final = c.status === 'completed' || c.status === 'archived' || a.status === 'withdrawn';
+  const final = L.finalised(c) || a.status === 'withdrawn';
+  const pendingAfter = c.announcement?.publishedAt && a.outcome === 'pending';
   return U.screen(e, [
     U.menu(`to:arec:${c.id}:${uid}`, 'Recommendation (internal, not a decision)', [{ label: 'No recommendation', value: 'none', default: !a.rec }, ...Object.entries(S.REC).map(([k, v]) => ({ label: v.label, value: k, emoji: v.emoji, default: a.rec === k }))]),
     U.buttons([
-      [`to:arev:${c.id}:${uid}`, a.status === 'submitted' ? 'Mark Reviewed' : 'Mark Unreviewed', a.status === 'submitted' ? '✅' : '↩️', a.status === 'submitted' ? ButtonStyle.Success : ButtonStyle.Secondary, final],
+      a.changed ? [`to:arev:${c.id}:${uid}`, 'Mark Changes Reviewed', '✅', ButtonStyle.Success, a.status === 'withdrawn'] : [`to:arev:${c.id}:${uid}`, a.status === 'submitted' ? 'Mark Reviewed' : 'Mark Unreviewed', a.status === 'submitted' ? '✅' : '↩️', a.status === 'submitted' ? ButtonStyle.Success : ButtonStyle.Secondary, final],
       [`to:ainv:${c.id}:${uid}`, 'Invite to Session', '📨', ButtonStyle.Primary, final || !Object.values(c.sessions).some((s) => s.status === 'planned' || s.status === 'live')],
       [`to:adir:${c.id}:${uid}`, a.direct ? 'Not a Direct Community Pick' : 'Direct Community Candidate', '🤝', ButtonStyle.Secondary, final || !S.wantsCommunity(a)],
       [`to:anote:${c.id}:${uid}`, 'Add Observation', '📝', ButtonStyle.Secondary],
       [`to:ahist:${c.id}:${uid}`, 'History', '🕓', ButtonStyle.Secondary]]),
     U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
+      ...(pendingAfter ? [[`to:apend:${c.id}:${uid}`, 'Send Final Result: Not Placed', '📮', ButtonStyle.Primary]] : !final ? [[`to:adec:${c.id}:${uid}`, a.decision === 'pending' ? 'Decision Not Pending' : 'Mark Decision Pending', '⏳', ButtonStyle.Secondary]] : []),
       ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
   ]);
 }
@@ -423,20 +464,22 @@ async function onButton(i, parts) {
   const c = r.c;
   if (action === 'dash') return U.show(i, dashboard(i, c));
   if (action === 'cset') return U.show(i, roundScreen(i, c));
-  if (action === 'cedit') return i.showModal(roundModal(c));
+  if (action === 'cedit') { const b = L.canEditRound(c); return b ? U.show(i, roundScreen(i, c, `⚠️ ${b.reason}`)) : i.showModal(roundModal(c)); }
   if (action === 'cfaq') return i.showModal(U.modal(`to:m:cfaq:${c.id}`, 'Contact & FAQ', [
     U.textField('contact', 'How to reach the Tryout Managers', { value: c.contact, placeholder: 'e.g. DM @Emil or use Contact Tryout Managers', max: 200, required: false }),
     U.textField('faq', 'Extra FAQ text (optional)', { value: c.faq, long: true, max: 1500, required: false, hint: 'Shown under the standard FAQ' }),
   ]));
   if (action === 'ctracks') {
+    const b = L.canEditRound(c);
+    if (b) return U.show(i, roundScreen(i, c, `⚠️ ${b.reason}`));
     c.tracks = String(i.values?.[0] ?? 'competitive,community').split(',');
     store.save();
     Apply().refreshPanel(i.client, gid);
     return U.show(i, roundScreen(i, c, '✅ Tracks saved.'));
   }
   if (action === 'copen') {
-    if (!c.deadline && !c.test) return U.show(i, roundScreen(i, c, '⚠️ Set an application deadline first (Edit Dates & Texts).'));
-    if (c.deadline && c.deadline < Date.now()) return U.show(i, roundScreen(i, c, '⚠️ The deadline has passed. Set a new one first.'));
+    const blocked = L.canOpenApplications(c); // a finished (completed or archived) round is never reopened
+    if (blocked) return U.show(i, roundScreen(i, c, `⚠️ ${blocked.reason}`));
     c.status = 'open';
     S.history(c, i.user.id, 'opened applications');
     store.save();
@@ -445,6 +488,8 @@ async function onButton(i, parts) {
     return U.show(i, roundScreen(i, c, `✅ Applications are open${c.opensAt && c.opensAt > Date.now() ? ` from ${d(c.opensAt, 'f')}` : ''}.${S.rec(gid).panel?.channelId || c.test ? '' : ' Post the public panel from 🧰 Setup so members can apply.'}`));
   }
   if (action === 'cclose') {
+    const blocked = L.canCloseApplications(c);
+    if (blocked) return U.show(i, roundScreen(i, c, `⚠️ ${blocked.reason}`));
     c.status = 'closed';
     S.history(c, i.user.id, 'closed applications');
     store.save();
@@ -480,10 +525,10 @@ async function onButton(i, parts) {
   }
   if (action === 'preview') return U.show(i, { ...Apply().panelMessage(gid, { only: c }), flags: (1 << 15) | (1 << 6) }, { fresh: true });
   if (action === 'apps') return U.show(i, appsScreen(i, c));
-  if (action === 'afilter') { const st = browse.get(i.user.id) ?? { cid: c.id, sort: 'newest' }; Object.assign(st, { cid: c.id, filters: i.values ?? [], page: 0 }); browse.set(i.user.id, st); return U.show(i, appsScreen(i, c)); }
-  if (action === 'aclear') { const st = browse.get(i.user.id); if (st) st.filters = []; return U.show(i, appsScreen(i, c)); }
-  if (action === 'apage') { const st = browse.get(i.user.id) ?? { cid: c.id, filters: [], sort: 'newest' }; st.page = Math.max(0, Number(a2) || 0); browse.set(i.user.id, st); return U.show(i, appsScreen(i, c)); }
-  if (action === 'asort') { const st = browse.get(i.user.id) ?? { cid: c.id, filters: [], page: 0 }; const keys = Object.keys(SORTS); st.sort = keys[(keys.indexOf(st.sort ?? 'newest') + 1) % keys.length]; browse.set(i.user.id, st); return U.show(i, appsScreen(i, c)); }
+  if (action === 'afilter') { const st = browse.get(bkey(i)) ?? { cid: c.id, sort: 'newest' }; Object.assign(st, { cid: c.id, filters: i.values ?? [], page: 0 }); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
+  if (action === 'aclear') { const st = browse.get(bkey(i)); if (st) st.filters = []; return U.show(i, appsScreen(i, c)); }
+  if (action === 'apage') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], sort: 'newest' }; st.page = Math.max(0, Number(a2) || 0); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
+  if (action === 'asort') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], page: 0 }; const keys = Object.keys(SORTS); st.sort = keys[(keys.indexOf(st.sort ?? 'newest') + 1) % keys.length]; browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
   if (action === 'aopen') return U.show(i, applicantScreen(i, c, i.values?.[0]));
   if (action === 'a') return U.show(i, applicantScreen(i, c, a2));
   if (action === 'ahist') return U.show(i, historyScreen(i, c, a2));
@@ -502,15 +547,45 @@ async function onButton(i, parts) {
   if (action === 'arev') {
     const a = c.apps[a2];
     if (!a || a.status === 'withdrawn') return U.show(i, applicantScreen(i, c, a2));
+    if (a.changed) { // only clears the "updated" flag
+      delete a.changed;
+      if (a.status === 'submitted') a.status = 'reviewed';
+      S.history(c, i.user.id, `checked the changes ${a.name} made`);
+      store.save();
+      refreshStaffPanel(i.client, gid);
+      return U.show(i, applicantScreen(i, c, a2, '✅ Changes checked.'));
+    }
+    if (L.finalised(c)) return U.show(i, applicantScreen(i, c, a2, '⚠️ Recruitment is finished.'));
     a.status = a.status === 'submitted' ? 'reviewed' : 'submitted';
     S.history(c, i.user.id, `${a.status === 'reviewed' ? 'reviewed' : 'un-reviewed'} ${a.name}`);
     store.save();
     refreshStaffPanel(i.client, gid);
     return U.show(i, applicantScreen(i, c, a2, a.status === 'reviewed' ? '✅ Marked as reviewed.' : '↩️ Back to awaiting review.'));
   }
+  if (action === 'adec') { // "decision pending": the applicant gets that as their result when the teams are announced
+    const a = c.apps[a2];
+    if (!a || a.status === 'withdrawn' || L.finalised(c)) return U.show(i, applicantScreen(i, c, a2, '⚠️ That can\'t be changed anymore.'));
+    a.decision = a.decision === 'pending' ? null : 'pending';
+    S.history(c, i.user.id, `${a.decision ? 'marked' : 'unmarked'} ${a.name} as decision pending`);
+    store.save();
+    return U.show(i, applicantScreen(i, c, a2, a.decision ? '⏳ Marked as decision pending (private). If they are not on a team when the teams are announced, they are told their placement is still being decided, not that they weren\'t placed.' : 'No longer marked as decision pending.'));
+  }
+  if (action === 'apend') { // after the announcement: close an open decision as "not placed"
+    const a = c.apps[a2];
+    if (!a || a.outcome !== 'pending' || !c.announcement?.publishedAt) return U.show(i, applicantScreen(i, c, a2, '⚠️ This applicant has no pending decision.'));
+    await i.deferUpdate?.().catch(() => {});
+    a.outcome = 'notplaced';
+    const text = 'Thank you for your patience. We couldn\'t offer you a spot on a team this round. We\'d love to see you at our inhouses and events, and in the next recruitment round!';
+    S.addUpdate(a, text);
+    S.history(c, i.user.id, `sent ${a.name} their final result (not placed)`);
+    store.save();
+    const dm = await Apply().dmUser(i.client, a.uid, { embeds: [U.card({ title: `💜 ${GAMES[c.game].name} Team Recruitment`, lines: [text], note: c.name })] }, c);
+    return U.show(i, applicantScreen(i, c, a2, `📮 Final result sent${dm === 'sent' ? ' by DM' : dm === 'failed' ? ' (their DMs are closed: it is in their My Application)' : ''}.`));
+  }
   if (action === 'adir') {
     const a = c.apps[a2];
     if (!a) return U.show(i, applicantScreen(i, c, a2));
+    if (L.finalised(c)) return U.show(i, applicantScreen(i, c, a2, '⚠️ Recruitment is finished.'));
     if (!S.wantsCommunity(a)) return U.show(i, applicantScreen(i, c, a2, '⚠️ This applicant only applied for Competitive Teams. Ask them first before considering them for a Community Team.'));
     a.direct = !a.direct;
     if (a.direct && a.status === 'submitted') a.status = 'reviewed';
@@ -576,12 +651,14 @@ async function onModal(i, parts) {
   if (r.error) return U.sayNew(i, '⚠️ Hold up', r.error, 'bad');
   const c = r.c;
   if (kind === 'cedit') {
+    const b = L.canEditRound(c);
+    if (b) return U.show(i, roundScreen(i, c, `⚠️ ${b.reason}`));
     const copy = { ...c };
     const err = readRound(i, copy);
     if (err) return U.show(i, roundScreen(i, c, `⚠️ ${err}`));
     Object.assign(c, { name: copy.name, deadline: copy.deadline, announceAt: copy.announceAt, opensAt: copy.opensAt, requirements: copy.requirements });
     delete c.openedShown;
-    if (c.status === 'closed' && c.deadline && c.deadline > Date.now() && c.closedByDeadline) { c.status = 'open'; delete c.closedByDeadline; }
+    if (c.status === 'closed' && c.deadline && c.deadline > Date.now() && c.closedByDeadline && !L.canOpenApplications(c)) { c.status = 'open'; delete c.closedByDeadline; }
     store.save();
     Apply().refreshPanel(i.client, gid);
     return U.show(i, roundScreen(i, c, '✅ Saved.'));
@@ -622,4 +699,4 @@ function tick(client) {
   }
 }
 
-module.exports = { statusLine, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+module.exports = { statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };

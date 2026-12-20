@@ -190,7 +190,7 @@ const DEFAULT_OUTRO = 'Team members: your private team channels are ready. Say h
 function announcementMessages(gid, c, { preview = false } = {}) {
   const g = GAMES[c.game];
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
-  const users = preview || c.test ? [] : Object.values(c.teams).flatMap((t) => t.members.map((m) => m.uid)).filter((u) => !S.isFake(u));
+  const users = preview || (c.test && !c.testReal) ? [] : Object.values(c.teams).flatMap((t) => t.members.map((m) => m.uid)).filter((u) => S.reachable(c, u));
   const order = (t) => (t.track === 'competitive' ? 0 : 1);
   const blocks = [];
   for (const t of Object.values(c.teams).sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))) {
