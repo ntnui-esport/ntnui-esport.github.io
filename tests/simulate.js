@@ -168,7 +168,7 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
     last['S:modal'] = null;
     await board.onButton(I('S', { customId: 'bd:warnpick', users: coll([{ id: P[1], username: 'p1', bot: false }]) }));
     if (!/bd:dmform:[^"]*:warning/.test(JSON.stringify(last['S:modal'] ?? {}))) errors.push('Warn Someone did not open the warning form');
-    await board.onButton(I('S', { customId: 'bd:announce' })); if (!/bd:w:/.test(last.S ?? '')) errors.push('Post an Announcement did not start the embed steps: ' + msgText('S').slice(0, 100));
+    await board.onButton(I('S', { customId: 'bd:announce' })); if (!/an:tpl/.test(last.S ?? '')) errors.push('Post an Announcement did not open the announcement builder: ' + msgText('S').slice(0, 100));
     await board.onButton(I(P[5], { customId: 'bd:inbox' })); if (!/Only the board/.test(last[P[5]] ?? '')) errors.push('a normal member could open the board inbox');
   });
   await step('panel-nonboard', async () => { await board.onButton(I(P[5], { customId: 'bd:open:members' })); if (!/Only the board/.test(last[P[5]])) errors.push('a normal member could open the board panel'); });

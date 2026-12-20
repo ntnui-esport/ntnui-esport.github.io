@@ -26,4 +26,5 @@ module.exports = [
   require('./tryouts'),
   require('./checkin'),
   require('./directory'),
+  require('./announce'),
 ];

@@ -614,7 +614,8 @@ async function onButton(i) {
   if (!staffish) return fail(i, 'Only the board can use this panel.');
 
   // ⚡ Quick actions that start a normal panel action
-  if ((action === 'vbcancel' || action === 'announce') && isBoard(i)) {
+  if (action === 'announce' && isBoard(i)) return require('./announce').onButton(Object.assign(Object.create(i), { customId: 'an:new' }));
+  if (action === 'vbcancel' && isBoard(i)) {
     const act = findAction(action === 'vbcancel' ? 'volleyball cancel' : 'embed post');
     if (!act) return fail(i, 'That part of the bot isn\'t loaded.');
     return startAction(i, act);
