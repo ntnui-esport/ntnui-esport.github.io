@@ -8,7 +8,7 @@
 //   • Publish (Recruitment Admins): roles and channels first (safe to retry: never duplicates), welcome messages,
 //     and only when every team is ready, the joint announcement + private messages to everyone else.
 
-const { ChannelType, PermissionFlagsBits: P, OverwriteType, ButtonStyle, MessageFlags, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, MediaGalleryBuilder, MediaGalleryItemBuilder } = require('discord.js');
+const { ChannelType, PermissionFlagsBits: P, OverwriteType, ButtonStyle, ActionRowBuilder, ChannelSelectMenuBuilder, RoleSelectMenuBuilder, MessageFlags, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, MediaGalleryBuilder, MediaGalleryItemBuilder } = require('discord.js');
 const store = require('../../store');
 const { colors } = require('../../config');
 const { BANNER } = require('../../util/brand');
@@ -119,6 +119,8 @@ function teamScreen(i, c, t, top) {
   const order = (m) => (m.sub ? 100 : 0) + Math.max(0, GAMES[c.game].roles.findIndex((r) => r.id === m.role));
   const members = [...t.members].sort((a, b) => order(a) - order(b));
   lines.push(members.length ? members.map((m) => playerLine(c, m.uid, m)).join('\n') : '*No players yet. Add some below.*');
+  const links = Pub().LINK_KINDS.filter((k) => t.linked?.[k]);
+  if (links.length) lines.push('', `🔗 **Reuses this team's existing** ${links.map((k) => (k === 'role' ? `<@&${t.roleId}>` : `<#${t[Pub().LINK_FIELD[k]]}>`)).join(' · ')}`);
   const issues = teamIssues(c, t);
   if (issues.length) lines.push('', ...issues.map((x) => `${x.level === 'block' ? '⛔' : '⚠️'} ${x.text}`));
   const locked = Pub().rosterLocked(c);
@@ -132,8 +134,72 @@ function teamScreen(i, c, t, top) {
       description: `${S.shortRank(a.current)} · peak ${S.shortRank(a.peak)} · ${roleLabel(c.game, a.primary)}/${roleLabel(c.game, a.secondary)}${a.rec ? ` · ${S.REC[a.rec].label}` : ''}${a.direct ? ' · direct pick' : ''}`,
     })), { min: 0, max: Math.min(10, pool.length) }) : null,
     t.members.length ? U.pagedMenu(i, `to:tmem:${c.id}:${t.id}`, 'Change a player (role, captain, substitute, move, remove)', t.members.map((m) => ({ label: c.apps[m.uid]?.name ?? m.uid, value: m.uid, description: `${roleLabel(c.game, m.role)}${m.captain ? ' · captain' : ''}${m.sub ? ' · substitute' : ''}` }))) : null,
-    U.buttons([[`to:tedit:${c.id}:${t.id}`, 'Name & Type', '✏️', ButtonStyle.Secondary, locked], [`to:tdel:${c.id}:${t.id}`, 'Delete Team', null, ButtonStyle.Danger, locked], [`to:tf:${c.id}`, 'All Teams', null, ButtonStyle.Secondary]]),
+    U.buttons([[`to:tedit:${c.id}:${t.id}`, 'Name & Type', '✏️', ButtonStyle.Secondary, locked], [`to:tlink:${c.id}:${t.id}`, 'Link Existing', '🔗', ButtonStyle.Secondary, locked || t.opened], [`to:tdel:${c.id}:${t.id}`, 'Delete Team', null, ButtonStyle.Danger, locked], [`to:tf:${c.id}`, 'All Teams', null, ButtonStyle.Secondary]]),
   ]);
+}
+
+// ── Linking an existing team's category, channels and role ──
+const LINK_HELP = {
+  category: 'Its own category (named after the team)', text: 'A private team chat inside it', voice: 'A private team voice channel inside it', role: `A team role`,
+};
+function linkLines(c, t) {
+  const P2 = Pub();
+  return P2.LINK_KINDS.map((k) => {
+    const id = t[P2.LINK_FIELD[k]];
+    const shown = id ? (k === 'role' ? `<@&${id}>` : `<#${id}>`) : null;
+    return `**${P2.LINK_LABEL[k][0].toUpperCase()}${P2.LINK_LABEL[k].slice(1)}:** ${t.linked?.[k] ? `🔗 ${shown} (existing, reused as it is)` : shown ? `${shown} (made by the bot, still hidden)` : `will be made: ${LINK_HELP[k].toLowerCase()}`}`;
+  });
+}
+function linkScreen(i, c, t, top) {
+  const lines = [];
+  if (top) lines.push(top, '');
+  lines.push('When the teams are published, each team gets its **own private category** with a team chat and voice channel inside, and a team role. Only the team and the staff can see them, and only from the announcement on.', '',
+    '**Already have this team on the server?** Link its existing category, channels and role here: they are reused instead of duplicated, nobody already in them loses access, and they are never deleted by the bot. New players get the role at the announcement.', '',
+    ...linkLines(c, t));
+  const P2 = Pub();
+  const menu = (k) => new ActionRowBuilder().addComponents(k === 'role'
+    ? new RoleSelectMenuBuilder().setCustomId(`to:tlinkset:${c.id}:${t.id}:role`).setPlaceholder('Link an existing team role')
+    : new ChannelSelectMenuBuilder().setCustomId(`to:tlinkset:${c.id}:${t.id}:${k}`).setPlaceholder(`Link an existing ${P2.LINK_LABEL[k]}`).setChannelTypes(P2.LINK_TYPE[k]));
+  const linked = P2.LINK_KINDS.filter((k) => t.linked?.[k]);
+  return U.screen(U.note(`🔗 ${t.name} · Category, Channels & Role`, lines, 'info', 'Only Recruitment Admins can link. Unlinking never deletes anything.'), [
+    ...P2.LINK_KINDS.map(menu),
+    U.buttons([...(linked.length ? [[`to:tunlink:${c.id}:${t.id}`, 'Unlink All', null, ButtonStyle.Secondary]] : []), [`to:t:${c.id}:${t.id}`, 'Back', null, ButtonStyle.Secondary]]),
+  ]);
+}
+/** Check and save a link. → error text or null */
+async function setLink(i, c, t, kind, id) {
+  const P2 = Pub();
+  const gid = i.guildId;
+  if (!P2.LINK_KINDS.includes(kind) || !id) return 'Pick something first.';
+  const field = P2.LINK_FIELD[kind];
+  for (const x of Object.values(c.teams)) if (x.id !== t.id && x[field] === id) return `That ${P2.LINK_LABEL[kind]} already belongs to ${x.name} in this round.`;
+  const st = S.settings(gid);
+  const guild = await i.client.guilds.fetch(gid).catch(() => null);
+  if (kind === 'role') {
+    const staff = [st.adminRoleId, st.managerRoleId, ...Object.values(st.gameRoles ?? {}), store.guild(gid).board?.roleId].filter(Boolean);
+    if (id === gid) return '@everyone can\'t be a team role.';
+    if (staff.includes(id)) return 'That is a staff role (board, admin or Tryout Manager). Pick the team\'s own role.';
+    const role = guild?.roles?.cache?.get?.(id) ?? await guild?.roles?.fetch?.(id).catch(() => null);
+    if (!role) return 'I can\'t find that role.';
+    if (role.managed) return 'That role belongs to a bot or integration. Pick the team\'s own role.';
+    if (role.permissions?.has?.(P.Administrator) || role.permissions?.has?.(P.ManageGuild) || role.permissions?.has?.(P.ManageRoles)) return 'That role has admin permissions. A team role must be an ordinary role.';
+  } else {
+    const ch = await Sessions().fetchCh(i.client, id);
+    if (!ch) return `I can't find that ${P2.LINK_LABEL[kind]} (or I can't see it: give me View Channel there).`;
+    if (ch.type !== P2.LINK_TYPE[kind]) return `That isn't a ${P2.LINK_LABEL[kind]}.`;
+  }
+  // a hidden, never-revealed thing the bot made for this team earlier is replaced by the link: remove it
+  const old = t[field];
+  if (old && old !== id && !t.linked?.[kind] && !t.opened) {
+    if (kind === 'role') await guild?.roles?.delete?.(old, 'Team Recruitment: replaced by a linked role').catch(() => {});
+    else { const ch = await Sessions().fetchCh(i.client, old); await ch?.delete?.('Team Recruitment: replaced by a linked channel').catch(() => {}); }
+  }
+  t[field] = id;
+  (t.linked ??= {})[kind] = true;
+  if (kind === 'text') t.welcomeId = null;
+  S.history(c, i.user.id, `linked an existing ${P2.LINK_LABEL[kind]} to ${t.name}`);
+  store.save();
+  return null;
 }
 
 function memberScreen(i, c, t, uid, top) {
@@ -242,7 +308,7 @@ function announceScreen(i, c, top) {
     lines.push(`🏁 **Published ${d(c.announcement.publishedAt, 'f')}**${c.announcement.channelId ? ` in <#${c.announcement.channelId}>` : ''}.`);
     for (const t of Object.values(c.teams)) {
       const open = unresolved.filter((x) => x.t.id === t.id).length;
-      lines.push(`${t.opened && !open ? '✅' : '⚠️'} ${t.name}${t.textId ? ` · <#${t.textId}>` : ''}${t.voiceId ? ` · <#${t.voiceId}>` : ''}${t.roleId ? ` · <@&${t.roleId}>` : ''}${open ? ` · ${open} without their role` : ''}`);
+      lines.push(`${t.opened && !open ? '✅' : '⚠️'} ${t.name}${t.categoryId ? ` · <#${t.categoryId}>` : ''}${t.textId ? ` · <#${t.textId}>` : ''}${t.voiceId ? ` · <#${t.voiceId}>` : ''}${t.roleId ? ` · <@&${t.roleId}>` : ''}${open ? ` · ${open} without their role` : ''}`);
     }
     if (unresolved.length) lines.push('', `⚠️ **${unresolved.length} player${unresolved.length > 1 ? 's' : ''} didn't get their team role.** Open **Role Assignments** to see why and retry.`);
     if (p?.errors?.length) lines.push('', ...p.errors.slice(0, 6).map((x) => `⚠️ ${x}`));
@@ -251,7 +317,7 @@ function announceScreen(i, c, top) {
     lines.push('', blocks.length ? '⛔ **Fix these before publishing:**' : '✅ **Ready to publish.**');
     lines.push(...issues.slice(0, 15).map((x) => `${x.level === 'block' ? '⛔' : '⚠️'} ${x.text}`));
     if (p?.status === 'failed' && p.errors?.length) lines.push('', '**Last try stopped before anything was revealed:**', ...p.errors.slice(0, 8).map((x) => `⚠️ ${x}`), '-# Fix it and press Publish again: prepared roles and channels are reused, never duplicated.');
-    lines.push('', `**Publishing will:** 1) check my permissions, the channels and every player, 2) prepare a hidden role, text and voice channel for each team${S.settings(i.guildId).teamCategoryId ? ` in <#${S.settings(i.guildId).teamCategoryId}>` : ''} (nobody can see them yet), 3) check every team is ready, and only then 4) post the announcement ${c.test ? 'in the managers\' channel (test round: never in public)' : S.settings(i.guildId).announceChannelId ? `in <#${S.settings(i.guildId).announceChannelId}>` : '(⛔ set the announcement channel in 🧰 Setup first)'}, open the team channels, give players their role, welcome each team and message everyone else privately.`);
+    lines.push('', `**Publishing will:** 1) check my permissions, the channels and every player, 2) prepare each team's own private category with a team chat, voice channel and role (or reuse the ones linked with 🔗 Link Existing), hidden until the announcement, 3) check every team is ready, and only then 4) post the announcement ${c.test ? 'in the managers\' channel (test round: never in public)' : S.settings(i.guildId).announceChannelId ? `in <#${S.settings(i.guildId).announceChannelId}>` : '(⛔ set the announcement channel in 🧰 Setup first)'}, open the team channels, give players their role, welcome each team and message everyone else privately.`);
   }
   const admin = S.isAdmin(i);
   const noChannel = !c.test && !S.settings(i.guildId).announceChannelId;
@@ -388,22 +454,40 @@ async function onButton(i, parts) {
   const t = c.teams[tid];
   if (!t) return U.show(i, overviewScreen(i, c, '⚠️ That team no longer exists.'));
   if (action === 't') return U.show(i, teamScreen(i, c, t));
+  if (action === 'tlink' || action === 'tlinkset' || action === 'tunlink') {
+    if (action === 'tlink') return U.show(i, linkScreen(i, c, t));
+    if (!S.isAdmin(i)) return U.show(i, linkScreen(i, c, t, '⚠️ Only Recruitment Admins can link or unlink existing channels and roles.'));
+    if (locked || t.opened) return U.show(i, linkScreen(i, c, t, t.opened ? '⚠️ This team is already announced: its channels can\'t be changed here.' : LOCKED_MSG(c)));
+    if (action === 'tunlink') {
+      for (const k of Pub().LINK_KINDS) if (t.linked?.[k]) delete t[Pub().LINK_FIELD[k]];
+      t.linked = {};
+      S.history(c, i.user.id, `unlinked the existing channels and role from ${t.name}`);
+      store.save();
+      return U.show(i, linkScreen(i, c, t, '✅ Unlinked. Nothing was deleted; publishing will make new ones for this team.'));
+    }
+    const err = await setLink(i, c, t, uid, (i.values ?? [])[0]);
+    return U.show(i, linkScreen(i, c, t, err ? `⚠️ ${err}` : '✅ Linked. It will be reused when the teams are published.'));
+  }
   if (action === 'tedit') return locked ? U.show(i, teamScreen(i, c, t, LOCKED_MSG(c))) : i.showModal(teamModal(c, t));
   if (action === 'tmem') {
     if (U.turnPage(i)) return U.show(i, teamScreen(i, c, t));
     return U.show(i, memberScreen(i, c, t, U.picked(i)[0]));
   }
   if (locked) return U.show(i, teamScreen(i, c, t, LOCKED_MSG(c)));
-  if (action === 'tdel') return U.say(i, `Delete ${t.name}?`, `Its ${t.members.length} players go back to "not on a team". Nobody is told.${t.roleId ? ' Its hidden role and channels (prepared by an earlier publish attempt) are deleted too.' : ''}`, 'warn', [U.buttons([[`to:tdelyes:${c.id}:${t.id}`, 'Delete Team', null, ButtonStyle.Danger], [`to:t:${c.id}:${t.id}`, 'Keep', null, ButtonStyle.Secondary]])]);
+  if (action === 'tdel') return U.say(i, `Delete ${t.name}?`, `Its ${t.members.length} players go back to "not on a team". Nobody is told.${t.roleId ? ' Its hidden role and channels (prepared by an earlier publish attempt) are deleted too; linked existing ones are kept.' : ''}`, 'warn', [U.buttons([[`to:tdelyes:${c.id}:${t.id}`, 'Delete Team', null, ButtonStyle.Danger], [`to:t:${c.id}:${t.id}`, 'Keep', null, ButtonStyle.Secondary]])]);
   if (action === 'tdelyes') {
     delete c.teams[t.id];
     S.history(c, i.user.id, `deleted the draft team ${t.name}`);
     store.save();
     // a hidden, never-revealed role and channels from an earlier attempt: nobody else uses them, so they go too
-    if (!t.opened && (t.roleId || t.textId || t.voiceId)) {
+    // (linked ones are the club's existing team channels: never deleted)
+    if (!t.opened && (t.roleId || t.textId || t.voiceId || t.categoryId)) {
       const guild = await i.client.guilds.fetch(gid).catch(() => null);
-      for (const id of [t.textId, t.voiceId]) { const ch = await Sessions().fetchCh(i.client, id); await ch?.delete?.('Team Recruitment: draft team deleted').catch(() => {}); }
-      if (t.roleId) await guild?.roles?.delete?.(t.roleId, 'Team Recruitment: draft team deleted').catch(() => {});
+      for (const [k, id] of [['text', t.textId], ['voice', t.voiceId], ['category', t.categoryId]]) {
+        if (!id || t.linked?.[k]) continue;
+        const ch = await Sessions().fetchCh(i.client, id); await ch?.delete?.('Team Recruitment: draft team deleted').catch(() => {});
+      }
+      if (t.roleId && !t.linked?.role) await guild?.roles?.delete?.(t.roleId, 'Team Recruitment: draft team deleted').catch(() => {});
     }
     return U.show(i, overviewScreen(i, c, `🗑️ ${t.name} deleted (draft only, nobody was told).`));
   }

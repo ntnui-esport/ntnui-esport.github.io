@@ -118,7 +118,7 @@ const camp = (id) => St.campaign('G', id);
     await press(BOARD, 'to:setv:staffChannelId', { values: ['STAFF'] });
     await press(BOARD, 'to:setv:announceChannelId', { values: ['ANNOUNCE'] });
     await press(BOARD, 'to:setv:categoryId', { values: ['CATS'] });
-    await press(BOARD, 'to:setv:teamCategoryId', { values: ['CATT'] });
+    await press(BOARD, 'to:setv:teamCategoryId', { values: ['CATT'] }); check(!St.settings('G').teamCategoryId, 'the old shared team category setting can still be set');
     check(St.settings('G').managerRoleId === 'MGRROLE' && St.settings('G').gameRoles.cs2 === 'CSROLE', 'setup values not saved');
     check(St.isManager(I(MGR)) && St.isManager(I(CSM), 'cs2') && !St.isManager(I(CSM), 'lol') && !St.isManager(I(MEMBER)), 'manager checks wrong');
     // the posted panels
@@ -417,13 +417,31 @@ const camp = (id) => St.campaign('G', id);
     check(memberRoles[P(1)]?.includes(blue.roleId) && memberRoles[P(10)]?.includes(purple.roleId), 'team roles not given');
     check(chans[blue.textId].sent.some((b) => /Welcome to NTNUI Blue/.test(JSON.stringify(b))), 'welcome message missing');
     check(chans[blue.textId].name === 'lol-ntnui-blue', `team channel naming wrong: ${chans[blue.textId].name}`);
+    // every team: its own private category named after it, chat + voice inside, opened to the team at the announcement
+    for (const tm of [blue, purple]) {
+      const cat = chans[tm.categoryId];
+      check(cat && cat.type === 4 && cat.name === tm.name, `${tm.name}: no own category (${cat?.name})`);
+      check(chans[tm.textId].parentId === tm.categoryId && chans[tm.voiceId].parentId === tm.categoryId, `${tm.name}: channels not inside its category`);
+      check(cat.overwrites.some((o) => o.id === 'G' && (o.deny ?? []).length) && cat.overwrites.some((o) => o.id === tm.roleId && o.allow?.ViewChannel), `${tm.name}: category not private / not opened to the team`);
+    }
+    check(blue.categoryId !== purple.categoryId, 'two teams share a category');
+    check(created.filter((x) => x.kind === 'channel' && x.name === 'NTNUI Purple').length === 1, 'retry made a second category');
     check(/You're on/.test(JSON.stringify(dms[P(1)]?.at(-1))) && /couldn't offer you a spot/.test(JSON.stringify(dms[P(8)]?.at(-1))), 'private result messages wrong');
     check(!/P8|Player 8/.test(JSON.stringify(chans.ANNOUNCE.sent[0])), 'an unplaced applicant was named publicly');
     await press(P(8), `to:mine:${c.id}`); check(/Not placed this round/.test(txt(P(8))), 'My Application does not show the result');
     await press(P(1), `to:mine:${c.id}`); check(/NTNUI Blue/.test(txt(P(1))), 'My Application does not show the team');
+    // a team announced by an older version (shared category, no own category): a deleted channel comes back next to
+    // its sibling, nothing is moved and no category is made
+    const legacyCat = blue.categoryId; delete blue.categoryId; chans[blue.textId].parentId = 'OLDSHARED';
+    const vOld = blue.voiceId; delete chans[vOld];
+    const catsBefore = created.filter((x) => x.kind === 'channel' && x.name === 'NTNUI Blue').length;
+    await press(BOARD, `to:tretry:${c.id}`);
+    check(blue.voiceId !== vOld && chans[blue.voiceId]?.parentId === 'OLDSHARED' && !blue.categoryId && created.filter((x) => x.kind === 'channel' && x.name === 'NTNUI Blue').length === catsBefore, 'an old-style team was moved or given a new category');
+    blue.categoryId = legacyCat; chans[blue.textId].parentId = legacyCat;
+    const chansAfterLegacy = created.filter((x) => x.kind === 'channel').length;
     // publishing again does nothing new
     await press(BOARD, `to:tretry:${c.id}`);
-    check(chans.ANNOUNCE.sent.length === 1 && created.filter((x) => x.kind === 'channel').length === chansBefore + 1, 'retry after publishing duplicated something');
+    check(chans.ANNOUNCE.sent.length === 1 && created.filter((x) => x.kind === 'channel').length === chansAfterLegacy, 'retry after publishing duplicated something');
     check(/Teams announced/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel not completed');
     report.push('teams: drafts private ✓ · no player on two teams ✓ · competitive-only blocked until agreed ✓ · captains, subs, roles ✓ · only admins publish ✓ · failed onboarding → no announcement, retry without duplicates ✓ · roles, channels, welcome, announcement, private results ✓');
   });
@@ -459,15 +477,32 @@ const camp = (id) => St.campaign('G', id);
     await submitModal(MGR, `to:m:tnew:${t.id}`, { name: 'Test Team' }, { track: ['competitive'] });
     const tt = Object.values(t.teams)[0];
     await press(MGR, `to:tadd:${t.id}:${tt.id}`, { values: fakes.slice(0, 5) });
+    // link the club's existing team category + chat + role: reused, never duplicated, never deleted
+    chans.EXCAT = mkCh('EXCAT', { name: 'VALORANT MAIN', type: 4 }); chans.EXTXT = mkCh('EXTXT', { name: 'val-main', type: 0, parent: 'EXCAT' });
+    roles.set('EXROLE', { id: 'EXROLE', name: 'Valorant Main' }); roles.set('ADMINR', { id: 'ADMINR', name: 'Admins', permissions: { has: (p) => p === PF.Administrator } });
+    await press(MGR, `to:tlinkset:${t.id}:${tt.id}:category`, { values: ['EXCAT'] }); check(!tt.linked?.category, 'a manager (not admin) could link');
+    await press(BOARD, `to:tlinkset:${t.id}:${tt.id}:category`, { values: ['EXTXT'] }); check(!tt.linked?.category && /isn't a category/.test(txt(BOARD)), 'a text channel was accepted as a category');
+    await press(BOARD, `to:tlinkset:${t.id}:${tt.id}:role`, { values: ['ADMINR'] }); check(!tt.linked?.role, 'an admin role was accepted as a team role');
+    await press(BOARD, `to:tlinkset:${t.id}:${tt.id}:role`, { values: ['MGRROLE'] }); check(!tt.linked?.role, 'a staff role was accepted as a team role');
+    await press(BOARD, `to:tlinkset:${t.id}:${tt.id}:category`, { values: ['EXCAT'] });
+    await press(BOARD, `to:tlinkset:${t.id}:${tt.id}:text`, { values: ['EXTXT'] });
+    await press(BOARD, `to:tlinkset:${t.id}:${tt.id}:role`, { values: ['EXROLE'] });
+    check(tt.linked.category && tt.linked.text && tt.linked.role && tt.categoryId === 'EXCAT' && /Linked/.test(txt(BOARD)), 'linking failed');
+    const exOverwrites = chans.EXCAT.overwrites.length;
     await press(BOARD, `to:tpubyes:${t.id}`);
+    check(tt.categoryId === 'EXCAT' && tt.textId === 'EXTXT' && tt.roleId === 'EXROLE', 'linked items were replaced');
+    check(chans[tt.voiceId]?.parentId === 'EXCAT', 'the missing voice channel was not made inside the linked category');
+    check(!created.some((x) => x.kind === 'channel' && /Test Team/.test(x.name) && chans[x.id]?.type === 4), 'a new category was made although one was linked');
+    check(!chans.EXCAT.overwrites.some((o) => o.id === 'G' && (o.deny ?? []).length) && chans.EXCAT.overwrites.length >= exOverwrites, 'existing access to the linked category was taken away');
     check(t.announcement.publishedAt && chans.STAFF.sent.some((b) => /TEST/.test(JSON.stringify(b)) && /Meet the Valorant Teams/.test(JSON.stringify(b))), 'test announcement not in the managers\' channel');
     check(chans.ANNOUNCE.sent.length === 1, 'test announcement went to the public channel');
     check(JSON.stringify(Object.keys(dms)) === dmsBefore, 'a fake applicant got a DM');
     const madeIds = [ts.channels.textId, ts.channels.waitingId, tt.textId, tt.voiceId].filter(Boolean);
     const roleId = tt.roleId;
-    check(madeIds.every((id) => chans[id]) && chans[tt.textId].name.startsWith('test-'), 'test channels not marked');
+    check(madeIds.every((id) => chans[id]) && chans[tt.voiceId].name.startsWith('🔊 Test'), 'test channels not marked');
     await press(MGR, `to:tcleanyes:${t.id}`);
-    check(!St.campaign('G', t.id) && madeIds.every((id) => !chans[id]) && !roles.has(roleId), 'clean-up left something behind');
+    check(!St.campaign('G', t.id) && madeIds.filter((id) => id !== 'EXTXT').every((id) => !chans[id]), 'clean-up left something behind');
+    check(chans.EXCAT && chans.EXTXT && roles.has('EXROLE') && roleId === 'EXROLE', 'clean-up deleted a linked (real) category, channel or role');
     check(camp(c.id) && chans[camp(c.id).teams.t1.textId], 'clean-up touched the real round');
     report.push('test mode: fake applicants, quick session, auto answers ✓ · never on the public panel, no DMs, no pings, no moves ✓ · announcement only in the managers\' channel ✓ · clean-up removes everything it made and nothing else ✓');
   });

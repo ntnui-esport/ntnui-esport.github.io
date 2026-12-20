@@ -13,7 +13,7 @@
 //   • 🧹 Clean Up deletes every channel and role the test made, and the whole test round. Nothing else is touched.
 // Real inhouse data is never read or written by a test round (trial games never touch inhouses anyway).
 
-const { ButtonStyle } = require('discord.js');
+const { ButtonStyle, ChannelType } = require('discord.js');
 const store = require('../../store');
 const { GAMES } = require('./games');
 const S = require('./state');
@@ -98,8 +98,8 @@ function autoAnswer(c, s, uid) {
 
 function toolsScreen(i, c, top) {
   const fakes = Object.keys(c.apps).filter(S.isFake).length;
-  const made = [...Object.values(c.sessions).flatMap((s) => [s.channels?.textId, s.channels?.waitingId, ...Object.values(s.games).flatMap((g) => g.voice ?? [])]), ...Object.values(c.teams).flatMap((t) => [t.textId, t.voiceId])].filter(Boolean).length;
-  const roles = Object.values(c.teams).filter((t) => t.roleId).length;
+  const made = [...Object.values(c.sessions).flatMap((s) => [s.channels?.textId, s.channels?.waitingId, ...Object.values(s.games).flatMap((g) => g.voice ?? [])]), ...Object.values(c.teams).flatMap((t) => [['category', t.categoryId], ['text', t.textId], ['voice', t.voiceId]].filter(([k, id]) => id && !t.linked?.[k]).map(([, id]) => id))].filter(Boolean).length;
+  const roles = Object.values(c.teams).filter((t) => t.roleId && !t.linked?.role).length;
   const lines = [];
   if (top) lines.push(top, '');
   lines.push(`🧪 **${fakes} fake applicants** · ${Object.keys(c.apps).length - fakes} real (you, if you applied) · ${made} test channels · ${roles} test roles`,
@@ -126,11 +126,17 @@ async function cleanUp(client, gid, c) {
     for (const id of [s.channels?.textId, s.channels?.waitingId]) if (id) ids.add(id);
     for (const g of Object.values(s.games)) for (const id of g.voice ?? []) if (id) ids.add(id);
   }
-  for (const t of Object.values(c.teams)) for (const id of [t.textId, t.voiceId]) if (id) ids.add(id);
+  // team channels/roles: only what this round made itself; a linked (existing, real) category, channel or role is never touched
+  const keep = new Set(Object.values(c.teams).flatMap((t) => [['category', t.categoryId], ['text', t.textId], ['voice', t.voiceId], ['role', t.roleId]].filter(([k, id]) => id && t.linked?.[k]).map(([, id]) => id)));
+  for (const t of Object.values(c.teams)) for (const [k, id] of [['text', t.textId], ['voice', t.voiceId], ['category', t.categoryId]]) if (id && !t.linked?.[k]) ids.add(id);
   for (const x of c.testArtifacts ?? []) if (x.kind === 'channel') ids.add(x.id);
-  const roles = new Set([...Object.values(c.teams).map((t) => t.roleId), ...(c.testArtifacts ?? []).filter((x) => x.kind === 'role').map((x) => x.id)].filter(Boolean));
+  for (const id of keep) ids.delete(id);
+  const roles = new Set([...Object.values(c.teams).filter((t) => !t.linked?.role).map((t) => t.roleId), ...(c.testArtifacts ?? []).filter((x) => x.kind === 'role').map((x) => x.id)].filter((id) => id && !keep.has(id)));
   let gone = 0;
-  for (const id of ids) { const ch = await Sessions().fetchCh(client, id); if (ch?.delete) { await ch.delete().then(() => gone++).catch(() => {}); } }
+  const chans = [];
+  for (const id of ids) { const ch = await Sessions().fetchCh(client, id); if (ch?.delete) chans.push(ch); }
+  chans.sort((a, b) => (a.type === ChannelType.GuildCategory) - (b.type === ChannelType.GuildCategory)); // channels first, their categories last
+  for (const ch of chans) await ch.delete().then(() => gone++).catch(() => {});
   const guild = await client.guilds.fetch(gid).catch(() => null);
   for (const id of roles) { await guild?.roles?.delete?.(id).then(() => gone++).catch(() => {}); }
   if (c.announcement?.channelId) {

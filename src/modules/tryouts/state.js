@@ -3,7 +3,7 @@
 //
 // Data (store.guild(gid).recruitment):
 //   settings   { adminRoleId, managerRoleId, gameRoles: { lol: roleId, … }, staffChannelId, announceChannelId,
-//                categoryId (tryout session channels), teamCategoryId, reminders: [ms…], teamNaming }
+//                categoryId (tryout session channels), reminders (each permanent team gets its own category: see publish.js): [ms…], teamNaming }
 //   panel      { channelId, messageId }   the public Team Recruitment panel (one per server)
 //   staffPanel { channelId, messageId }   the posted 🏆 Tryouts Panel
 //   counter    campaign number

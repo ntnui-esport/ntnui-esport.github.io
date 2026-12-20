@@ -41,7 +41,7 @@ Every click is checked on the server side: a CS2 manager can't open League appli
    - **Tryout Manager role** (all games) and/or a **role per game**; optionally a **Recruitment Admin role**
    - **Managers' channel**: new applications, messages from applicants, test announcements
    - **Team announcement channel**: where the final teams are announced
-   - **Category for tryout sessions** and **Category for permanent teams**
+   - **Category for tryout sessions** (permanent teams don't need a setting: each gets its own category, see step 8)
    - **Session reminders** (default: 1 day and 1 hour before) and **Team channel naming** (default `{game}-{team}`)
    - **Post or move the public recruitment panel** (e.g. in #teams or #recruitment)
 3. The bot needs **Manage Channels**, **Manage Roles** (its role above the team roles) and **Move Members**.
@@ -81,8 +81,13 @@ Every click is checked on the server side: a CS2 manager can't open League appli
    publishing happens in stages and **nothing is revealed until every team is ready**:
    1. **Checks** my permissions (Manage Roles, Manage Channels), my role position, the announcement channel, every
       team (⛔ problems) and every player (still in the server?). Nothing is created yet.
-   2. **Prepares** each team's role and private text + voice channel **hidden**: only the bot and managers can see them,
-      nobody gets the role yet.
+   2. **Prepares** each team, **hidden**: since 1.9.1 every team gets its **own private category named after the team**
+      with a team chat and voice channel inside, plus a team role. Only the bot and the staff can see them, nobody gets
+      the role yet. A team that already exists on the server can be linked first (Team Formation → the team →
+      **🔗 Link Existing**, Recruitment Admins): its category, chat, voice channel and/or role are then reused as they
+      are, nobody already in them loses access, and the bot never deletes them (not on Delete Team, not on test
+      Clean Up). Anything not linked is made new. Retries reuse whatever was already made, never duplicating.
+      Teams announced before 1.9.1 stay where they are (nothing is moved).
    3. **Checks again** that every role and channel exists and the rosters didn't change.
    4. **Reveals**: the joint announcement, then the team channels open, players get their role, each team gets one
       welcome, and everyone gets a private message (placed: their team; others: a respectful thank-you, or "still being

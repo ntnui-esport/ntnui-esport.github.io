@@ -3,6 +3,20 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.1 · Own category per team (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset.
+
+- Publishing gives every permanent team its **own private category** named after the team, with the team chat and
+  voice channel inside and the team role. Hidden until the announcement; only the team and the staff see it.
+- **🔗 Link Existing** (Team Formation → team, Recruitment Admins): reuse a team's existing category, chat, voice
+  channel and/or role instead of making new ones. Linked items keep their current access and are never deleted
+  (Delete Team and test Clean Up skip them). Staff roles, @everyone, bot roles and admin roles can't be linked.
+- Removed the shared "Category for permanent teams" setting. Teams announced earlier stay where they are; channels
+  from an interrupted, not yet revealed publication are moved into the team's new category.
+- Publishing checks linked items still exist and are the right kind, and that the server has room (500 channels).
+- Test Clean Up deletes team channels before their categories, and never anything linked.
+
 ## 1.9.0 · Tryouts on the website + recruitment reliability (December 2026)
 
 No `npm install` and no `npm run deploy` needed. Nothing is reset. Website setup: `docs/WEBSITE.md`; full notes:
