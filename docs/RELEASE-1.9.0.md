@@ -53,7 +53,7 @@ Website setup (Discord OAuth redirect, two bot.env lines, the new WordPress page
   first.
 - Background jobs check for cancellation inside long jobs and report failures to the scheduler/health instead of
   swallowing them.
-- Club rule wording: "Everyone who applies gets a team" (was "hears back").
+- Wording: "Everyone who applies gets a team" (was "hears back"). Removed again in 1.9.3: no promise of a team.
 
 ## Tests
 `npm test` runs: simulate.js (inhouse + Studiepoeng regression), tryouts-sim, checkin-sim, reliability-sim,

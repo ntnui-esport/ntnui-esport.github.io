@@ -3,6 +3,13 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.3 · Softer recruitment wording (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset.
+
+- The bot and the Tryouts page no longer promise that everyone who applies gets a team. They now say there's a place
+  for every rank, with Competitive and Community Teams.
+
 ## 1.9.2 · Fixed tryout times + shared team voice category (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset.

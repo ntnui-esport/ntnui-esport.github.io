@@ -51,7 +51,7 @@ const SOURCE = { verified: '✅ verified', inhouse: '🗂️ from inhouse profil
 /** The standard recruitment FAQ: shown in Discord (FAQ button) and on the website's Tryouts page (one source). */
 const FAQ = [
   { q: 'Who are the teams for?', a: 'Mainly NTNU students. Not at NTNU, not a student, or an alumnus? Contact us (open a ticket on Discord) before you apply and we\'ll see what we can do.' },
-  { q: 'Do I need to be good to apply?', a: 'No. We have Competitive and Community Teams, and everyone who applies gets a team.' },
+  { q: 'Do I need to be good to apply?', a: 'No. We have Competitive and Community Teams, so there\'s a place for every rank, from beginners to top players.' },
   { q: 'What is the difference?', a: 'Competitive Teams train in a structured way and play organised competitions. Community Teams play organised team games with more flexible commitments. Both are real teams.' },
   { q: 'Can I apply for both?', a: 'Yes, pick Open to Both. If you aren\'t placed on a Competitive Team, we consider you for a Community Team.' },
   { q: 'Do I have to attend a tryout?', a: 'Competitive applicants are invited to a tryout session. Many Community applicants are placed without one.' },
