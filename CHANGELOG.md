@@ -3,6 +3,14 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.4 · Softer promises (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset.
+
+- Recruitment texts say what the club will try to do instead of promising it: "we'll try to find a place for every
+  rank", "the Tryout Managers will try to get back to you", Open to Both applicants "we'll try to find you a place on a
+  Community Team".
+
 ## 1.9.3 · Softer recruitment wording (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset.
