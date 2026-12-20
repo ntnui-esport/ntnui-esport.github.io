@@ -3,6 +3,12 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.0.1 · Feature banners (December 2026)
+
+- Every panel has its own banner in the website's style (assets/banners/, 1600x640, no dates): Board, Inhouses,
+  Studiepoeng Market, aktivHverdag, EVOLLEY, Support, Tryouts (managers), Team Recruitment and one per game.
+- Update: upload the zip (assets/banners and package.json). No src change, no `npm install`, no `npm run deploy`.
+
 ## 2.0.0 · Polish: every panel easier, safer and more honest (December 2026)
 
 Board
