@@ -586,6 +586,16 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
   // ── 8. Feedback, EVOLLEY, members leaving ──
   await step('fb-send', () => fb.onModal(I(P[3], { customId: 'fb:send', fields: fields({ text: 'More OW nights please' }, { topic: ['idea'] }) })));
   if (JSON.stringify(sent.FBSTAFF ?? []).includes(P[3])) errors.push('feedback revealed the sender!');
+  await step('fb-done', async () => {
+    const gfb = store.guild('G').feedback; const n = Object.keys(gfb.items).pop();
+    await fb.onButton(I(P[5], { customId: `fb:done:${n}` }));
+    if (gfb.items[n].resolved) errors.push('a member could mark feedback as handled');
+    await fb.onButton(I('S', { customId: `fb:done:${n}` }));
+    if (!gfb.items[n].resolved) errors.push('feedback was not marked as handled');
+    await fb.onButton(I('S', { customId: `fb:tell:${n}` }));
+    if (!gfb.items[n].told) errors.push('sender was not told feedback was handled');
+    if (JSON.stringify(sent.FBSTAFF ?? []).includes(P[3])) errors.push('feedback status revealed the sender!');
+  });
   await step('vb-create', () => vb.onCommand(I('S', { commandName: 'volleyball', options: { getSubcommand: () => 'create', getString: (k) => ({ when: '2030-11-19 18:30', location: 'Gløshaugen', post_at: '2030-11-16 12:00' })[k] ?? null, getChannel: () => getCh('VB'), getInteger: () => null, getBoolean: (k) => (k === 'weekly' ? true : null), getRole: () => null } })));
   gone.add(P[4]); d.leftSweepAt = 0; await step('left', () => ih.leftSweep(client, 'G')); await wait(150);
   if (!ih.hasLeft('G', P[4])) errors.push('member who left was not detected');
