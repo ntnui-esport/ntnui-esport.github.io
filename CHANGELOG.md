@@ -3,6 +3,13 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.5 · Closed applications point to #recruitment (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset. Only `src` changed.
+
+- Tryouts page (website and draft.ntnuiesport.com): when no round is open it says "Applications are closed" and sends
+  people to the #recruitment channel on Discord. Closed or upcoming rounds get an "Ask in #recruitment" button.
+
 ## 1.9.4 · Softer promises (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset.
