@@ -119,7 +119,13 @@ async function showVerify(i) {
   if (!enabled()) return fail(i, 'Automatic membership checks are not switched on yet. Use the **Membership Verification** button on the ticket panel instead.');
   const role = memberRole(i.guild);
   if (!role) return fail(i, 'The member role is not set up yet — please tell the board (`/ticketsetup config` → member_role).');
-  if (i.member?.roles?.cache?.has?.(role.id)) return ok(i, `You already have the ${role} role. You're all set! 🎉`, '✅ Already verified');
+  if (i.member?.roles?.cache?.has?.(role.id)) {
+    // 2.0: members can see their own status privately (only their own; nothing personal is shown)
+    const l = data(i.guildId).links?.[i.user.id];
+    const when = (t) => (t ? `<t:${Math.floor(t / 1000)}:R>` : 'not yet');
+    const extra = l ? `\n\n-# Checked automatically every few hours · last checked ${when(l.checkedAt)}${l.expiry ? ` · NTNUI membership valid until ${l.expiry}` : ''}.` : '\n\n-# You were verified by the board by hand.';
+    return ok(i, `You already have the ${role} role. You're all set! 🎉${extra}`, '✅ Already verified');
+  }
   if (triesLeft(i.user.id) <= 0) return fail(i, 'Too many tries in a short time. Wait an hour, or open a ticket and the board will check by hand.', '⏳ Slow down');
 
   const modal = new ModalBuilder().setCustomId('nm:modal').setTitle('Verify your NTNUI membership').addComponents(
@@ -200,22 +206,27 @@ async function onModal(i) {
 async function sync(client, gid, { fresh = true, force = false } = {}) {
   const d = data(gid);
   const linked = Object.entries(d.links);
-  d.lastSync = Date.now();
+  // 2.0: "last attempt" and "last successful check" are kept apart, so a failing NTNUI service is visible
+  d.lastAttempt = Date.now();
+  d.lastSync = Date.now(); // also paces the 6-hour timer (a failing service is retried at the next interval, not every 30 s)
   store.save();
-  if (!linked.length) return { checked: 0, added: 0, removed: 0, left: 0 };
-  const list = await memberList({ fresh });
-  if (!list.byNo.size) throw new Error('NTNUI sent an empty member list — nothing was changed, just in case');
+  if (!linked.length) { d.lastOk = Date.now(); d.lastError = null; store.save(); return { checked: 0, added: 0, removed: 0, left: 0, failed: [] }; }
+  let list;
+  try { list = await memberList({ fresh }); } catch (err) { d.lastError = { at: Date.now(), kind: 'service', text: `NTNUI's member list couldn't be fetched (${String(err?.message ?? err).slice(0, 80)}). Nothing was changed.` }; store.save(); throw err; }
+  if (!list.byNo.size) { d.lastError = { at: Date.now(), kind: 'service', text: 'NTNUI sent an empty member list. Nothing was changed.' }; store.save(); throw new Error('NTNUI sent an empty member list — nothing was changed, just in case'); }
 
   const plan = linked.map(([uid, l]) => ({ uid, l, m: list.byNo.get(l.ntnuiNo) }));
   const losing = plan.filter((p) => p.l.valid && !isActive(p.m)).length;
   // Safety net: if lots of people would lose the role at once, something is probably wrong on NTNUI's side.
   if (!force && d.autoRemove && losing > 5 && losing > linked.length * 0.4) {
+    d.lastError = { at: Date.now(), kind: 'safety', text: `${losing} of ${linked.length} would lose the member role at once, so nothing was changed (safety net).` };
+    store.save();
     throw new Error(`${losing} of ${linked.length} people would lose the member role at once — skipped this time, just in case. If memberships really ran out (new semester), use "Check Everyone Again" in the board panel`);
   }
 
   const guild = await client.guilds.fetch(gid);
   const role = memberRole(guild);
-  const res = { checked: plan.length, added: 0, removed: 0, left: 0 };
+  const res = { checked: plan.length, added: 0, removed: 0, left: 0, failed: [] };
   for (const { uid, l, m } of plan) {
     const active = isActive(m);
     const member = await guild.members.fetch(uid).catch((err) => (err?.code === 10007 ? 'gone' : null));
@@ -224,11 +235,17 @@ async function sync(client, gid, { fresh = true, force = false } = {}) {
     l.expiry = m?.ntnui_contract_expiry_date ?? l.expiry ?? null;
     if (!member || !role) { l.valid = active; continue; }
     const has = member.roles.cache.has(role.id);
-    if (active && !has) { await member.roles.add(role, 'NTNUI membership active again').then(() => res.added++).catch(() => {}); }
-    if (!active && has && d.autoRemove) { await member.roles.remove(role, 'NTNUI membership no longer active').then(() => res.removed++).catch(() => {}); }
+    // 2.0: a failed role change is reported (and retried next time), never silently ignored
+    if (active && !has) { await member.roles.add(role, 'NTNUI membership active again').then(() => res.added++).catch((err) => res.failed.push({ uid, what: 'add', why: err?.code === 50013 ? 'missing permission' : String(err?.message ?? err).slice(0, 60) })); }
+    if (!active && has && d.autoRemove) { await member.roles.remove(role, 'NTNUI membership no longer active').then(() => res.removed++).catch((err) => res.failed.push({ uid, what: 'remove', why: err?.code === 50013 ? 'missing permission' : String(err?.message ?? err).slice(0, 60) })); }
     l.valid = active;
+    l.state = active ? 'active' : m ? 'expired' : 'not-found'; // expired = on NTNUI's list but not active; not-found = not on the list
   }
+  d.lastOk = Date.now();
+  d.lastError = res.failed.length ? { at: Date.now(), kind: 'roles', text: `${res.failed.length} role change${res.failed.length > 1 ? 's' : ''} failed (${res.failed[0].why}). They are retried at the next check.` } : null;
+  d.lastResult = { at: Date.now(), checked: res.checked, added: res.added, removed: res.removed, left: res.left, failed: res.failed.length };
   store.save();
+  if (res.failed.length) await log(client, gid, `⚠️ Membership check: ${res.failed.length} role change${res.failed.length > 1 ? 's' : ''} failed: ${res.failed.slice(0, 5).map((f) => `<@${f.uid}> (${f.what}: ${f.why})`).join(', ')}${res.failed.length > 5 ? '…' : ''}. Check that my role is above ${role} in Server Settings → Roles.`, colors.warning);
   if (res.added || res.removed) await log(client, gid, `🔄 Membership check: ${res.added ? `${res.added} got ${role} back` : ''}${res.added && res.removed ? ' · ' : ''}${res.removed ? `${res.removed} lost ${role} (membership ran out)` : ''}.`, colors.primary);
   return res;
 }
@@ -277,14 +294,17 @@ async function onCommand(i) {
       `**Member role:** ${role ?? '*not set* (Ticket Settings → member_role)'}\n` +
       `**Verified by the bot:** ${links.length} (${links.filter((l) => l.valid).length} active)\n` +
       `**Remove role when membership runs out:** ${d.autoRemove ? 'on' : 'off'}\n` +
-      `**Last check:** ${when(d.lastSync)} · every 6 hours`,
+      `**Last attempt:** ${when(d.lastAttempt ?? d.lastSync)} · **last successful check:** ${when(d.lastOk)} · every 6 hours\n` +
+      `${d.lastError ? `**Last problem:** ${d.lastError.kind === 'service' ? '🌐 NTNUI service unavailable' : d.lastError.kind === 'safety' ? '🛟 safety net stopped it' : '⚠️ role changes failed'} ${when(d.lastError.at)}: ${d.lastError.text}\n` : '**Last problem:** none\n'}` +
+      `${d.lastResult ? `**Last result:** ${d.lastResult.checked} checked · ${d.lastResult.added} got the role · ${d.lastResult.removed} lost it · ${d.lastResult.left} left the server${d.lastResult.failed ? ` · ⚠️ ${d.lastResult.failed} role changes failed` : ''}` : ''}`,
       { title: '✅ Automatic membership checks' });
   }
   if (sub === 'check') {
     const user = i.options.getUser('member', true);
     const l = d.links[user.id];
     if (!l) return respond(i, `${user} was not verified by the bot (maybe by hand in a ticket, or not at all).`, { title: '🔎 Membership' });
-    return respond(i, `${user}: ${l.valid ? '🟢 active' : '🔴 not active'}\nVerified ${when(l.linkedAt)} · last checked ${when(l.checkedAt)}${l.expiry ? `\nNTNUI membership ends: ${l.expiry}` : ''}`, { title: '🔎 Membership' });
+    const stateText = l.valid ? '🟢 active' : l.state === 'not-found' ? '🔴 not on NTNUI\'s member list any more' : '🔴 membership expired (on NTNUI\'s list, not active)';
+    return respond(i, `${user}: ${stateText}${d.lastError?.kind === 'service' ? '\n-# ⚠️ NTNUI\'s service failed at the last check, so this may be out of date.' : ''}\nVerified ${when(l.linkedAt)} · last checked ${when(l.checkedAt)}${l.expiry ? `\nNTNUI membership ends: ${l.expiry}` : ''}`, { title: '🔎 Membership' });
   }
   if (sub === 'unlink') {
     const user = i.options.getUser('member', true);
@@ -303,7 +323,7 @@ async function onCommand(i) {
     if (!i.deferred && !i.replied) await i.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const r = await sync(i.client, i.guildId, { force: true });
-      return ok(i, `Checked ${r.checked} · ${r.added} got the role back · ${r.removed} lost it · ${r.left} had left the server.`, '🔄 Everyone checked');
+      return ok(i, `Checked ${r.checked} · ${r.added} got the role back · ${r.removed} lost it · ${r.left} had left the server.${r.failed?.length ? `\n⚠️ ${r.failed.length} role change${r.failed.length > 1 ? 's' : ''} failed (${r.failed[0].why}): they are retried next time. Check my role's position in Server Settings → Roles.` : ''}`, '🔄 Everyone checked');
     } catch (err) { return fail(i, `The check didn't finish: ${err.message}.`); }
   }
 }
