@@ -16,6 +16,7 @@ const ASSETS = path.join(__dirname, '..', '..', 'assets');
 const FILES = {
   'ntnui-logo.png': path.join(ASSETS, 'ntnui-logo.png'),
   'ntnui-banner.jpg': path.join(ASSETS, 'ntnui-banner.jpg'),
+  'recruitment-banner.jpg': path.join(ASSETS, 'recruitment-banner.jpg'),
   'match-live.png': path.join(ASSETS, 'match-live.png'),
   'logo-lol.png': path.join(ASSETS, 'logo-lol.png'),
   'logo-ow.png': path.join(ASSETS, 'logo-ow.png'),
@@ -259,4 +260,6 @@ function install() {
 const hasAsset = (name) => Boolean(available[name]);
 
 module.exports = {
-  titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset };
+  titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset,
+  // the Team Recruitment panel's own banner (falls back to the club banner if the picture is missing)
+  RECRUIT_BANNER: available['recruitment-banner.jpg'] ? 'attachment://recruitment-banner.jpg' : BANNER };

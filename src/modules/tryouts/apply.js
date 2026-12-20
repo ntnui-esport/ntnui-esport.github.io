@@ -11,7 +11,7 @@ const {
 } = require('discord.js');
 const store = require('../../store');
 const { colors } = require('../../config');
-const { BANNER } = require('../../util/brand');
+const { RECRUIT_BANNER } = require('../../util/brand');
 const { GAMES, roleLabel } = require('./games');
 const S = require('./state');
 const U = require('./ui');
@@ -60,7 +60,7 @@ function panelMessage(gid, { only = null } = {}) {
   const sameName = names.length === 1;
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
   const c = new ContainerBuilder().setAccentColor(colors.primary)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(BANNER)))
+    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(RECRUIT_BANNER)))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${sameName ? ` · ${names[0]}` : ''}${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. With Competitive and Community Teams, we'll try to find a place for every rank.`));
   if (!list.length) {
     c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent('No recruitment is running right now. New rounds are announced here and in the announcements channel.'));
