@@ -219,6 +219,16 @@ const camp = (id) => St.campaign('G', id);
 
   await step('review + browse', async () => {
     await press(MGR, `to:dash:${c.id}`); check(/awaiting review/.test(txt(MGR)), 'dashboard counts missing');
+    // stage dashboard: applications are open → the green button reviews, and the attention item jumps to the filtered list
+    const Mg = require('../src/modules/tryouts/manage');
+    check(Mg.stageOf(c) === 'open' && /Review Applications/.test(txt(MGR)) && txt(MGR).includes(`to:af:${c.id}:st.review`), 'open-stage dashboard has no review shortcut');
+    await press(MGR, `to:af:${c.id}:st.review`); check(/Filters:.*Awaiting review/.test(txt(MGR)), 'shortcut did not open the filtered applications');
+    await press(MGR, `to:tools:${c.id}`); check(/All Tools/.test(txt(MGR)) && /Placement/.test(txt(MGR)), 'All Tools did not open');
+    // a brand-new round is in the set-up stage and asks for a tryout session first
+    const fresh = St.newCampaign('G', { name: 'Stage Test', game: 'lol', tracks: ['competitive'], by: BOARD, test: true });
+    check(Mg.stageOf(fresh) === 'setup', `new round not in set-up stage (${Mg.stageOf(fresh)})`);
+    await press(BOARD, `to:dash:${fresh.id}`); check(/Create Tryout Session/.test(txt(BOARD)), 'set-up dashboard does not ask for a session first');
+    delete St.rec('G').campaigns[fresh.id];
     await press(MGR, `to:apps:${c.id}`); check(/Applications/.test(txt(MGR)), 'applications list did not open');
     await press(MGR, `to:afilter:${c.id}`, { values: ['track:community'] });
     check(/Player 10/.test(txt(MGR)) && !/Player 3/.test(txt(MGR)), 'track filter wrong');
@@ -288,6 +298,8 @@ const camp = (id) => St.campaign('G', id);
   await step('tryout day', async () => {
     await press(MGR, `to:gnew:${c.id}:${s1.id}`); check(/Start the session first|draft/.test(txt(MGR)), 'game before start');
     await press(MGR, `to:sstart:${c.id}:${s1.id}`);
+    await press(MGR, `to:dash:${c.id}`);
+    check(require('../src/modules/tryouts/manage').stageOf(c) === 'tryouts' && /Resume Session #/.test(txt(MGR)) && /Check In Players/.test(txt(MGR)) && /New Trial Game/.test(txt(MGR)), 'tryout-day dashboard actions missing');
     check(s1.status === 'live' && chans[s1.channels.textId] && chans[s1.channels.waitingId], 'session channels not created');
     const tch = chans[s1.channels.textId];
     check(tch.overwrites.some((o) => o.id === 'G' && o.deny) && tch.overwrites.some((o) => o.id === 'MGRROLE') && tch.overwrites.some((o) => o.id === P(1)), 'session channel permissions wrong');
@@ -462,6 +474,8 @@ const camp = (id) => St.campaign('G', id);
     await press(BOARD, `to:tretry:${c.id}`);
     check(!St.settings('G').teamVoiceCategoryId && chans[blue.voiceId].parentId === blue.categoryId && chans[blue.voiceId].overwrites.at(-1)?.allow?.ViewChannel === false, 'voice channel not moved back / not private again');
     check(/Teams announced/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel not completed');
+    check(require('../src/modules/tryouts/manage').stageOf(c) === 'published', 'published round not in the published stage');
+    await press(BOARD, `to:dash:${c.id}`); check(/View Final Teams|Fix Team Roles/.test(txt(BOARD)) && /Archive Round/.test(txt(BOARD)), 'published dashboard actions missing');
     // 🎮 Games: every running round side by side + one game in depth; the panel status lists every round
     await press(BOARD, 'to:games'); check(/Games Overview/.test(txt(BOARD)), 'games overview did not open');
     await press(BOARD, 'to:gamepick', { values: [c.id] });

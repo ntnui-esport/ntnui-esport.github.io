@@ -3,6 +3,16 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.8 · Simpler dashboard for Tryout Managers (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset. Only `src` (and docs) changed.
+
+- The round dashboard follows the recruitment stage (Set up › Applications › Tryouts › Teams › Published): one green
+  button for the usual next step, a few related shortcuts, and a few key numbers. Everything else moved to 🧰 All Tools.
+- Needs your attention: problems first, then what matters in this stage, each with a button straight to the filtered
+  screen (unreviewed, updated since review, unanswered invitations, can't make it, player rotation, not on a team,
+  team roles to fix, decision pending, closed DMs).
+
 ## 1.9.7 · Games overview + every round on the Tryouts Panel (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset. Only `src` changed.
