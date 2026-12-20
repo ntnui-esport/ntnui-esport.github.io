@@ -129,7 +129,7 @@
   function refreshMe() { return request('/me').then(function (r) { if (r.ok) state.me = r.data; render(); }); }
   function getForm(cid) {
     if (state.forms[cid]) return Promise.resolve(state.forms[cid]);
-    return request('/rounds/' + encodeURIComponent(cid) + '/form').then(function (r) { if (r.ok) state.forms[cid] = r.data; return r.ok ? r.data : { error: r.data.error }; });
+    return request('/rounds/' + encodeURIComponent(cid) + '/form').then(function (r) { if (r.ok && r.data.form) state.forms[cid] = r.data.form; return r.ok && r.data.form ? r.data.form : { error: r.data.error || 'Couldn\'t load the form.' }; });
   }
   function roundOf(cid) {
     var mine = myRound(cid);
