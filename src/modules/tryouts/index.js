@@ -77,7 +77,12 @@ async function tick(client, ctx) {
   if (failed.length) throw new Error(`recruitment background work failed (${failed.join('; ')})`);
 }
 
+/** The website (Tryouts page + recruitment API) is served by the bot's web server; start it if nothing else has. */
+function init(client) {
+  try { require('../inhouse/draftweb').start(client); } catch (err) { console.error('[tryouts] web server', err); }
+}
+
 module.exports = {
-  name: 'tryouts', prefix: 'to', commands: [], commandNames: [], onButton, onModal, tick,
+  name: 'tryouts', prefix: 'to', commands: [], commandNames: [], onButton, onModal, tick, init,
   statusLine: Manage.statusLine, panelMessage: Apply.panelMessage, ROUTES, MODAL_ROUTES,
 };

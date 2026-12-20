@@ -206,7 +206,9 @@ async function submitApplication(ctx) {
     const blocked = L.canApply(c, { editing: Boolean(prev && prev.status !== 'withdrawn') });
     if (blocked) return fail(blocked);
     const dr = c.drafts?.[user.id];
-    if (!dr || ![1, 2, 3].every((n) => dr.done?.includes(n))) return { error: 'Please finish all three steps first.', code: 'invalid' };
+    if (!dr) return { error: 'There is nothing to send: start the application first.', code: 'invalid' };
+    const missing = [1, 2, 3].find((n) => !dr.done?.includes(n));
+    if (missing) return { error: 'Please finish all three steps first.', code: 'invalid', step: missing };
     // re-check every step against the CURRENT round (sessions may have been cancelled, tracks changed…)
     for (const n of [1, 2, 3]) {
       const copy = JSON.parse(JSON.stringify(dr));

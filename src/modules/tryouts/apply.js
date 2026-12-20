@@ -50,7 +50,7 @@ function panelMessage(gid, { only = null } = {}) {
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
   const c = new ContainerBuilder().setAccentColor(colors.primary)
     .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(BANNER)))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. Everyone who applies hears back from us.`));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. Everyone who applies gets a team.`));
   if (!list.length) {
     c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent('No recruitment is running right now. New rounds are announced here and in the announcements channel.'));
   }

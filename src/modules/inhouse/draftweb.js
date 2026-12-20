@@ -323,6 +323,8 @@ function tooMany(req, kind, max, windowMs = 10_000) {
 }
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
+  // 🌐 the recruitment website API + the Tryouts page script (src/modules/tryouts/web/api.js)
+  if (await require('../tryouts/web/api').handle(req, res, url, { client, ip: visitorIp })) return;
   const parts = url.pathname.split('/').filter(Boolean);
 
   if (req.method === 'GET' && parts.length === 0) return send(res, 200, '<h1 style="font-family:sans-serif">NTNUI E-Sport draft server ✓</h1><p style="font-family:sans-serif">Open a draft link from your match lobby in Discord.</p>', 'text/html; charset=utf-8');
@@ -535,4 +537,4 @@ async function act(gid, m, b) {
   return { error: 'Unknown action.' };
 }
 
-module.exports = { publicBase: () => (server ? baseUrl : null), cardSig, start, stop, running, urlFor, personalUrl, personalVetoUrl, _whoFrom: whoFrom, _sign: sign, urlForVeto, wake, watching, notify, newKey, playersOf, _act: act, _state: state, _server: () => server };
+module.exports = { publicBase: () => (server ? baseUrl : null), cardSig, start, stop, running, urlFor, personalUrl, personalVetoUrl, _whoFrom: whoFrom, _sign: sign, urlForVeto, wake, watching, notify, newKey, playersOf, _act: act, _state: state, _server: () => server, visitorIp };
