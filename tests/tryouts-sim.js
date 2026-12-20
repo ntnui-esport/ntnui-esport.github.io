@@ -149,6 +149,8 @@ const camp = (id) => St.campaign('G', id);
     await new Promise((r) => setImmediate(r));
     check(c.tryoutAt && events.size === 1 && [...events.values()][0].name === '🎮 League of Legends Tryouts' && +[...events.values()][0].scheduledStartTime === c.tryoutAt, `round tryout time made no server event (${events.size})`);
     check(/planned start time/.test([...events.values()][0].description), 'round-only event should say planned start time');
+    check(Buffer.isBuffer([...events.values()][0].image) && [...events.values()][0].image.length > 10000, 'tryout event has no cover picture');
+    check(['lol', 'val', 'cs2', 'ow', 'deadlock'].every((k) => Ev0.coverOf(k)), 'a game has no event cover');
     check(/Tryout:/.test(txt(MGR)), 'Round Settings does not show the tryout time');
     await press(MGR, `to:dash:${c.id}`); check(!/No tryout day and start time/.test(txt(MGR)), 'dashboard asks for a tryout time that is set');
     const pubR = require('../src/modules/tryouts/web/views').publicRound({ ...c, status: 'open' });
