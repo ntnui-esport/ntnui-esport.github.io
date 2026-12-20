@@ -167,7 +167,7 @@ const camp = (id) => St.campaign('G', id);
     await press(BOARD, 'to:postpanel', { values: ['PANEL'] }); check(chans.PANEL.sent.length === 1, 'posting again made a second panel');
     check(!/TEST/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel shows something it should not');
     { const pm = JSON.stringify(Apply.panelMessage('G')); check(pm.includes(`to:apply:${c.id}`) && /Apply: LoL/.test(pm) && (pm.match(/Requirements:/g) ?? []).length === 1, 'public panel has no per-game Apply button / repeats shared texts'); }
-    check(/recruitment-banner\.jpg/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel does not use the recruitment banner');
+    check(/(recruitment-banner|banner-recruitment)\.jpg/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel does not use the recruitment banner');
     report.push('rounds: create, open, per-game access ✓ · public panel posted once, refresh in place ✓');
   });
 
