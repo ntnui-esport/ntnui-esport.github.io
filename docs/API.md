@@ -48,7 +48,7 @@ Base: `<RECRUIT_PUBLIC_URL>/api/recruit/v1`. All answers are JSON. Errors look l
 | `POST /rounds/:cid/availability` | step 3 fields | Update availability after submitting (also after applications close). |
 | `POST /rounds/:cid/withdraw` | `{}` | Withdraw: invitations end, session channel access is removed, managers are told. |
 | `POST /rounds/:cid/invites/:sid/confirm` | `{ ver }` | Confirm a tryout session. `ver` = the invitation's `ver` from `/me`; an older one answers 409 `stale`. |
-| `POST /rounds/:cid/invites/:sid/reschedule` | `{ ver, note, canAttend[] }` | Ask for another time. |
+| `POST /rounds/:cid/invites/:sid/reschedule` | `{ ver, note, canAttend[] }` | Tell the managers you can't make it ("Can't Make It"; `canAttend` optional). |
 | `POST /rounds/:cid/contact` | `{ message }` | Message the Tryout Managers (max 5 per 10 minutes). |
 
 Every change needs: the session cookie, `X-CSRF-Token` (from `/me`), an allowed `Origin`, `Content-Type:

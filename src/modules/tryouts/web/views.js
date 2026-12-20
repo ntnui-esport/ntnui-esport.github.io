@@ -31,7 +31,7 @@ function publicRound(c, { preview = false } = {}) {
   const status = publicStatus(c) ?? (preview && c.test && !['archived'].includes(c.status) ? (S.acceptsApplications(c) ? 'open' : 'closed') : null);
   if (!status) return null;
   const sessions = status === 'announced' ? [] : S.sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status) && (s.end ?? s.start) > Date.now())
-    .map((s) => ({ no: String(s.no), start: ms(s.start), end: ms(s.end), live: s.status === 'live' }));
+    .map((s) => ({ no: String(s.no), start: ms(s.start), end: s.openEnd ? null : ms(s.end), live: s.status === 'live' }));
   return {
     id: c.id, name: text(c.name, 80), game: gameView(c.game), status, test: Boolean(c.test && preview),
     acceptsApplications: status === 'open', opensAt: ms(c.opensAt), deadline: ms(c.deadline), announceAt: ms(c.announceAt),
@@ -58,7 +58,7 @@ function formDef(c) {
     tracks: [...(c.tracks ?? []).filter((t) => S.TRACKS[t]).map(trackView), ...((c.tracks ?? []).length > 1 ? [trackView('both')] : [])],
     days: S.DAYS.map(([id, label]) => ({ id, label })),
     commitment: S.COMMITMENT.map((x) => ({ id: x.id, label: x.label })),
-    sessions: Svc.openSessions(c).map((s) => ({ id: s.id, no: String(s.no), start: ms(s.start), end: ms(s.end) })),
+    sessions: Svc.openSessions(c).map((s) => ({ id: s.id, no: String(s.no), start: ms(s.start), end: s.openEnd ? null : ms(s.end) })),
     limits: { experience: 300, extra: 300 },
   };
 }
@@ -88,7 +88,7 @@ function labels(c, x) {
     sessions: (x.sessionAvail ?? []).map((sid) => c.sessions?.[sid]).filter(Boolean).map((s) => ({ no: String(s.no), start: ms(s.start) })),
   };
 }
-const INVITE_TEXT = { pending: 'Waiting for your answer', confirmed: 'Confirmed', reschedule: 'You asked for another time', replaced: 'Moved to another session', withdrawn: 'Withdrawn', cancelled: 'Cancelled by the Tryout Managers' };
+const INVITE_TEXT = { pending: 'Waiting for your answer', confirmed: 'Confirmed', reschedule: 'You told us you can\'t make it', replaced: 'Moved to another session', withdrawn: 'Withdrawn', cancelled: 'Cancelled by the Tryout Managers' };
 
 /**
  * Everything one applicant may see about themselves in one round. Never: observations, recommendations, the direct
@@ -103,7 +103,7 @@ function applicantView(gid, c, uid, { preview = false } = {}) {
   const stage = a ? S.applicantStage(c, a) : null;
   const team = a && S.outcomeOf(c, a) === 'placed' ? S.teamOf(c, uid) : null;
   const invites = a ? S.invitesOf(c, uid).filter((x) => x.invite.status !== 'replaced').slice(0, 6).map(({ session: s, invite: v }) => ({
-    sid: s.id, no: String(s.no), start: ms(s.start), end: ms(s.end), session: s.status, status: v.status, statusText: v.reconfirm && v.status === 'pending' ? 'New time: please confirm again' : (INVITE_TEXT[v.status] ?? v.status),
+    sid: s.id, no: String(s.no), start: ms(s.start), end: s.openEnd ? null : ms(s.end), session: s.status, status: v.status, statusText: v.reconfirm && v.status === 'pending' ? 'New time: please confirm again' : (INVITE_TEXT[v.status] ?? v.status),
     reconfirm: Boolean(v.reconfirm), ver: s.ver ?? 0, notes: text(s.notes, 500),
     canConfirm: !L.canAnswerInvite(c, s, uid, 'confirm'), canReschedule: ['pending', 'confirmed'].includes(v.status) && !L.canAnswerInvite(c, s, uid, 'reschedule'),
     otherSessions: Svc.openSessions(c).filter((x) => x.id !== s.id).map((x) => ({ id: x.id, no: String(x.no), start: ms(x.start) })),

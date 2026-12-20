@@ -141,8 +141,8 @@ function stepModal(c, dr, n, { avail = false } = {}) {
   ];
   const sessions = S.sessionsSorted(c).filter((s) => s.status === 'planned' && s.start > Date.now()).slice(0, 25);
   if (sessions.length) {
-    fields.push(U.selectField('sessions', 'Which tryout dates could you attend?', sessions.map((s) => ({ label: `Session #${s.no} · ${Sessions().fmtDate(s.start)}`, value: s.id })),
-      { selected: dr.sessionAvail ?? [], required: false, max: sessions.length, hint: 'We pick a date for you from these. Leave empty if none fit' }));
+    fields.push(U.selectField('sessions', 'Can you attend the tryout?', sessions.map((s) => ({ label: `Session #${s.no} · ${Sessions().fmtDate(s.start)}`, value: s.id })),
+      { selected: dr.sessionAvail ?? [], required: false, max: sessions.length, hint: 'The tryout time is fixed. Tick it if you can make it; if not, tell us below' }));
   }
   fields.push(U.textField('extra', 'Anything else we should know? (optional)', { required: false, max: 300, long: true, value: dr.extra }));
   return U.modal(id, `${g.short} application · ${avail ? 'Update Availability' : '3/3 Availability'}`, fields);
@@ -236,7 +236,7 @@ function mineScreen(gid, c, uid, top) {
   const inv = S.currentInvite(c, uid);
   const row1 = [];
   if (inv && !L.canAnswerInvite(c, inv.session, uid, 'confirm')) row1.push([`to:conf:${c.id}:${inv.session.id}`, inv.invite.reconfirm ? 'Confirm the New Time' : 'Confirm Session', '✅', ButtonStyle.Success]);
-  if (inv && ['pending', 'confirmed'].includes(inv.invite.status) && !L.canAnswerInvite(c, inv.session, uid, 'reschedule')) row1.push([`to:resched:${c.id}:${inv.session.id}`, 'Request Another Time', '🔁', ButtonStyle.Secondary]);
+  if (inv && ['pending', 'confirmed'].includes(inv.invite.status) && !L.canAnswerInvite(c, inv.session, uid, 'reschedule')) row1.push([`to:resched:${c.id}:${inv.session.id}`, 'Can\'t Make It', '🔁', ButtonStyle.Secondary]);
   const row2 = [];
   if (!L.canEditApplication(c, a)) row2.push([`to:edit:${c.id}`, 'Edit Application', '✏️', ButtonStyle.Primary]);
   if (!L.canUpdateAvailability(c, a)) row2.push([`to:avail:${c.id}`, 'Update Availability', '🗓️', ButtonStyle.Secondary]);
