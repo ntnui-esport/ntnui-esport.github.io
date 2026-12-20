@@ -11,7 +11,7 @@ const {
 } = require('discord.js');
 const store = require('../../store');
 const { colors } = require('../../config');
-const { RECRUIT_BANNER } = require('../../util/brand');
+const { RECRUIT_BANNER, bannerFor } = require('../../util/brand');
 const { GAMES, roleLabel } = require('./games');
 const S = require('./state');
 const U = require('./ui');
@@ -60,7 +60,7 @@ function panelMessage(gid, { only = null } = {}) {
   const sameName = names.length === 1;
   const sep = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
   const c = new ContainerBuilder().setAccentColor(colors.primary)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(RECRUIT_BANNER)))
+    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(only ? bannerFor(`recruit-${only.game}`) : (bannerFor('recruitment') ?? RECRUIT_BANNER))))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# Team Recruitment${sameName ? ` · ${names[0]}` : ''}${only?.test ? ' (TEST PREVIEW)' : ''}\nJoin an NTNUI E-Sport team. With Competitive and Community Teams, we'll try to find a place for every rank.`));
   if (!list.length) {
     c.addSeparatorComponents(sep()).addTextDisplayComponents(new TextDisplayBuilder().setContent('No recruitment is running right now. New rounds are announced here and in the announcements channel.'));
@@ -98,12 +98,17 @@ function panelMessage(gid, { only = null } = {}) {
 let refreshTimer = null;
 /** Update the posted public panel (never posts a new one). Bundles many changes into one edit. */
 function refreshPanel(client, gid, now = false) {
-  const run = async () => {
+  const run = () => require('../../util/lock').withLock(`panel:${gid}:recruit`, async () => {
     const p = S.rec(gid).panel;
     if (!p?.messageId || !client) return;
-    const ch = await client.channels.fetch(p.channelId).catch(() => null);
-    await ch?.messages?.edit(p.messageId, panelMessage(gid)).catch(() => {});
-  };
+    const Dc = require('../../util/dc');
+    const oc = await Dc.fetchChannel(client, p.channelId);
+    if (!oc.channel) { if (oc.error !== 'temporary') { p.broken = { at: Date.now(), reason: oc.error === 'gone' ? 'channel deleted' : 'no access to the channel' }; store.save(); } return; }
+    try { await oc.channel.messages.edit(p.messageId, panelMessage(gid)); p.updatedAt = Date.now(); delete p.broken; } catch (err) {
+      if (Dc.kind(err) !== 'temporary') p.broken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : 'no permission to edit it' };
+    }
+    store.save();
+  });
   if (now) return run();
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => run().catch(() => {}), 1500);

@@ -146,10 +146,15 @@ function start(withMembers) {
       if (i.isButton() || i.isModalSubmit() || i.isAnySelectMenu()) {
         const prefix = i.customId.split(':')[0];
         const m = modules.find((mod) => mod.prefix === prefix);
-        if (!m) return;
+        if (!m) { // a button from a feature that no longer exists (or an old panel): say so instead of "interaction failed"
+          return fail(i, 'This button is from an older version of the bot. Open the panel again (or ask the board to refresh it).').catch(() => {});
+        }
         return await (i.isModalSubmit() ? m.onModal?.(i) : m.onButton?.(i));
       }
     } catch (err) {
+      // The click took too long or was answered twice (Discord gives 3 s, then 15 min): nothing to tell anyone,
+      // and nothing to reply to. Logged quietly so it doesn't look like a bug in the health check.
+      if (require('./util/dc').isExpired(err)) { console.warn(`[interaction] expired or already answered: ${String(i.customId ?? i.commandName).split(':').slice(0, 2).join(':')}`); return; }
       const ref = Date.now().toString(36).slice(-5).toUpperCase(); // so staff can find this exact error in the console
       report(`interaction ${String(i.customId ?? i.commandName).split(':').slice(0, 2).join(':')} #${ref}`, err);
       await fail(i, `Something went wrong on my end (error #${ref}). Try again; if it keeps happening, tell an admin and mention #${ref}.`).catch(() => {});

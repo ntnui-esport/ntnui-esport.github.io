@@ -22,6 +22,17 @@ const FILES = {
   'logo-ow.png': path.join(ASSETS, 'logo-ow.png'),
   'logo-val.png': path.join(ASSETS, 'logo-val.png'),
 };
+// Optional feature banners (2.0): drop a picture called banner-<kind>.png (or .jpg) into assets/banners/ and that
+// panel uses it. Missing pictures never break anything: the panel falls back to the club banner.
+// The kinds and their sizes are listed in docs/ASSETS.md.
+const BANNER_KINDS = ['board', 'inhouse', 'market', 'aktiv', 'evolley', 'support', 'recruitment', 'recruit-lol', 'recruit-val', 'recruit-cs2', 'recruit-ow', 'recruit-deadlock', 'tryouts-staff', 'checkin'];
+const BANNER_DIR = path.join(ASSETS, 'banners');
+for (const kind of BANNER_KINDS) {
+  for (const ext of ['png', 'jpg']) {
+    const p = path.join(BANNER_DIR, `banner-${kind}.${ext}`);
+    if (fs.existsSync(p)) { FILES[`banner-${kind}.${ext}`] = p; break; }
+  }
+}
 const LOGO = 'attachment://ntnui-logo.png';
 const BANNER = 'attachment://ntnui-banner.jpg';
 const LIVE_BANNER = 'attachment://match-live.png';
@@ -258,8 +269,19 @@ function install() {
 }
 
 const hasAsset = (name) => Boolean(available[name]);
+/**
+ * The banner for a feature panel: its own picture when assets/banners/banner-<kind>.(png|jpg) exists, otherwise the
+ * fallback (the recruitment banner for recruitment kinds, the club banner for everything else). Never throws.
+ */
+function bannerFor(kind) {
+  for (const ext of ['png', 'jpg']) if (available[`banner-${kind}.${ext}`]) return `attachment://banner-${kind}.${ext}`;
+  if (String(kind).startsWith('recruit') && available['recruitment-banner.jpg']) return 'attachment://recruitment-banner.jpg';
+  return BANNER;
+}
+/** Which optional banners exist (for the Panel Directory and docs/ASSETS.md). */
+const bannerStatus = () => BANNER_KINDS.map((kind) => ({ kind, custom: ['png', 'jpg'].some((e) => available[`banner-${kind}.${e}`]) }));
 
 module.exports = {
-  titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset,
+  titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset, bannerFor, bannerStatus, BANNER_KINDS,
   // the Team Recruitment panel's own banner (falls back to the club banner if the picture is missing)
   RECRUIT_BANNER: available['recruitment-banner.jpg'] ? 'attachment://recruitment-banner.jpg' : BANNER };

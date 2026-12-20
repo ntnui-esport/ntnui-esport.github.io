@@ -529,20 +529,29 @@ const commands = [new SlashCommandBuilder().setName('panel').setDescription('Pos
 
 async function onCommand(i) {
   // Posting again in the same channel refreshes the panel in place; posting somewhere else moves it (never two panels)
-  const b = board(i.guildId);
-  const res = await require('./panels').placeMessage(i.client, b.panelChannelId ? { channelId: b.panelChannelId, messageId: b.panelMessageId } : null, i.channel, panelMessage(i.guildId));
-  if (!res) return fail(i, 'I couldn\'t post here — check that I can send messages in this channel.');
-  Object.assign(b, { channelId: i.channelId, panelChannelId: i.channelId, panelMessageId: res.message.id });
+  const P = require('./panels');
+  const res = await P.placeMessage(i.client, () => { const b = board(i.guildId); return b.panelChannelId ? { channelId: b.panelChannelId, messageId: b.panelMessageId } : null; },
+    i.channel, panelMessage(i.guildId), { lockKey: `panel:${i.guildId}:board` });
+  if (res.failed) return fail(i, P.placeText(res, i.channel));
+  Object.assign(board(i.guildId), { channelId: i.channelId, panelChannelId: i.channelId, panelMessageId: res.message.id, panelUpdatedAt: Date.now(), panelBroken: null });
   store.save();
   if (res.how === 'refreshed') return ok(i, 'The board panel in this channel is refreshed with the newest buttons. Nothing else was changed.', '🛠️ Board Panel Refreshed');
-  return ok(i, `The board panel is ${res.how === 'moved' ? 'moved here (the old one was removed)' : 'posted'} and pinned. **Keep this channel private to the board.**\nReplies to "Message Someone as the Board" also arrive here.`, '🛠️ Board Panel Posted');
+  return ok(i, `${P.placeText(res, i.channel).replace('The panel', 'The board panel')}\n**Keep this channel private to the board.** Replies to "Message Someone as the Board" also arrive here.`, '🛠️ Board Panel Posted');
 }
 
 async function refreshPanel(client, gid) {
-  const b = board(gid);
-  if (!b.panelChannelId) return;
-  const ch = await client.channels.fetch(b.panelChannelId).catch(() => null);
-  await ch?.messages.edit(b.panelMessageId, panelMessage(gid)).catch(() => {});
+  if (!board(gid).panelChannelId) return;
+  await require('../util/lock').withLock(`panel:${gid}:board`, async () => {
+    const b = board(gid);
+    if (!b.panelChannelId) return;
+    const Dc = require('../util/dc');
+    const oc = await Dc.fetchChannel(client, b.panelChannelId);
+    if (!oc.channel) { if (oc.error !== 'temporary') { b.panelBroken = { at: Date.now(), reason: oc.error === 'gone' ? 'channel deleted' : 'no access to the channel' }; store.save(); } return; }
+    try { await oc.channel.messages.edit(b.panelMessageId, panelMessage(gid)); b.panelUpdatedAt = Date.now(); b.panelBroken = null; } catch (err) {
+      if (Dc.kind(err) !== 'temporary') b.panelBroken = { at: Date.now(), reason: Dc.isGone(err) ? 'message deleted' : 'no permission to edit it' };
+    }
+    store.save();
+  });
 }
 
 // ── Buttons & menus ────────────────────────────────────────

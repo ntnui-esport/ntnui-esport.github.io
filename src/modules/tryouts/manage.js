@@ -634,12 +634,12 @@ async function onButton(i, parts) {
     const id = i.values?.[0] ?? i.channels?.first?.()?.id;
     const ch = id ? await i.client.channels.fetch(id).catch(() => null) : null;
     if (!ch) return U.say(i, '⚠️ Hold up', 'I can\'t see that channel.', 'bad');
-    const r = S.rec(gid);
-    const res = await require('../panels').placeMessage(i.client, r.panel, ch, Apply().panelMessage(gid));
-    if (!res) return U.say(i, '⚠️ Hold up', `I couldn't post in ${ch}. Check that I can send messages there.`, 'bad');
-    r.panel = { channelId: ch.id, messageId: res.message.id };
+    const P = require('../panels');
+    const res = await P.placeMessage(i.client, () => S.rec(gid).panel, ch, Apply().panelMessage(gid), { lockKey: `panel:${gid}:recruit` });
+    if (res.failed) return U.say(i, '⚠️ Hold up', P.placeText(res, ch), 'bad');
+    S.rec(gid).panel = { channelId: ch.id, messageId: res.message.id, updatedAt: Date.now() };
     store.save();
-    return U.show(i, setupScreen(i, `✅ The recruitment panel is ${res.how === 'refreshed' ? 'refreshed' : res.how === 'moved' ? 'moved to' : 'posted in'} ${ch}.`));
+    return U.show(i, setupScreen(i, `✅ ${P.placeText(res, ch).replace('The panel', 'The recruitment panel')}`));
   }
   if (action === 'new') return i.showModal(roundModal(null, { create: true }));
   if (action === 'newtest') return i.showModal(U.modal('to:m:newtest', 'New Test Round', [
