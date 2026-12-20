@@ -50,6 +50,20 @@ Every click is checked on the server side: a CS2 manager can't open League appli
    - **Post or move the public recruitment panel** (e.g. in #teams or #recruitment)
 3. The bot needs **Manage Channels**, **Manage Roles** (its role above the team roles) and **Move Members**.
 
+## The dashboard (start here)
+
+Tryouts Panel → **Dashboard** opens the round's dashboard. It follows the stage the round is in
+(🛠️ Set up › 📝 Applications › 🎮 Tryouts › 🧩 Teams › 📣 Published) and shows:
+
+- **one green button** for the usual next step (e.g. Create Tryout Session → Open Applications → Review Applications →
+  Start / Resume Session → Form Teams → View Final Teams or Fix Team Roles), plus a few related shortcuts;
+- **Needs your attention**: problems first, then what matters in this stage. Each item has a button that opens the
+  right screen already filtered (Unreviewed, Review Again, Unanswered, Can't Make It, Player Rotation, Not on a Team,
+  Fix Team Roles…);
+- **🧰 All Tools**: every statistic and action, for when you need something else.
+
+The 🎮 **Games** button on the Tryouts Panel shows all running rounds side by side, and each game in depth.
+
 ## The flow
 
 1. **Recruitment Rounds → New Recruitment Round**: name, game, deadline, announcement date, requirements.

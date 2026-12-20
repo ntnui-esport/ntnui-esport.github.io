@@ -126,64 +126,185 @@ function roundsScreen(i, top) {
 }
 
 // ── Dashboard ────────────────────────────────────────────────
+// The dashboard follows the stage the round is in, so a first-time Tryout Manager sees the one thing they most likely
+// need next (one green button), a few related shortcuts, and only the problems and people waiting that matter now.
+// Everything else stays one click away in 🧰 All Tools (the full overview with every action).
+const STAGES = [
+  { id: 'setup', label: 'Set up', emoji: '🛠️' },
+  { id: 'open', label: 'Applications', emoji: '📝' },
+  { id: 'tryouts', label: 'Tryouts', emoji: '🎮' },
+  { id: 'teams', label: 'Teams', emoji: '🧩' },
+  { id: 'published', label: 'Published', emoji: '📣' },
+];
+/** Which stage a round is in right now. */
+function stageOf(c) {
+  if (c.announcement?.publishedAt || c.status === 'completed' || c.status === 'archived') return 'published';
+  const sessions = Object.values(c.sessions ?? {});
+  const live = sessions.find((s) => s.status === 'live');
+  if (live) return 'tryouts';
+  if (c.status === 'draft' || c.status === 'upcoming' || (c.status === 'open' && c.opensAt && c.opensAt > Date.now())) return 'setup';
+  if (c.status === 'open') return 'open';
+  // closed: tryouts still to come (or today) → tryouts; all sessions over → teams
+  const soon = sessions.some((s) => s.status === 'planned');
+  return soon ? 'tryouts' : 'teams';
+}
+const liveSession = (c) => S.sessionsSorted(c).find((s) => s.status === 'live') ?? null;
+const nextSession = (c) => S.sessionsSorted(c).find((s) => s.status === 'planned' && s.start > Date.now() - 6 * 3_600_000) ?? S.sessionsSorted(c).find((s) => s.status === 'planned') ?? null;
+/** A shortcut to the applications list with one filter already applied (filter values use "." instead of ":"). */
+const filterBtn = (c, filter, label, emoji, style = ButtonStyle.Secondary) => [`to:af:${c.id}:${filter.replace(':', '.')}`, label, emoji, style];
+
+/** The main action and a few shortcuts for the round's stage. */
+function stageActions(i, c, n, stage) {
+  const id = c.id;
+  const live = liveSession(c);
+  const next = nextSession(c);
+  const admin = S.isAdmin(i);
+  if (stage === 'setup') {
+    const hasSession = Object.values(c.sessions ?? {}).some((s) => s.status !== 'cancelled');
+    return {
+      hint: hasSession ? 'Check the round and the public panel, then open applications.' : 'Add the tryout date and start time first, then open applications.',
+      main: hasSession ? [`to:copen:${id}`, 'Open Applications', '🟢', ButtonStyle.Success] : [`to:snew:${id}`, 'Create Tryout Session', '➕', ButtonStyle.Success],
+      more: [[`to:cset:${id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], hasSession ? [`to:snew:${id}`, 'Add Session', '➕', ButtonStyle.Secondary] : [`to:copen:${id}`, 'Open Applications', '🟢', ButtonStyle.Secondary],
+        [`to:preview:${id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary]],
+    };
+  }
+  if (stage === 'open') {
+    const main = n.review ? filterBtn(c, 'st:review', `Review Applications (${n.review})`, '🟡', ButtonStyle.Success)
+      : n.toInvite && next ? [`to:sinv:${id}:${next.id}`, `Invite to Session #${next.no}`, '📨', ButtonStyle.Success]
+        : [`to:apps:${id}`, 'Applications', '🗂️', ButtonStyle.Success];
+    return {
+      hint: n.review ? 'Review new applications, then invite competitive applicants to the tryout.' : n.toInvite ? 'Invite the reviewed applicants to the tryout.' : 'Keep an eye on new applications and confirmations.',
+      main,
+      more: [next ? [`to:sinv:${id}:${next.id}`, 'Invite Applicants', '📨', ButtonStyle.Secondary] : [`to:snew:${id}`, 'Create Session', '➕', ButtonStyle.Secondary],
+        filterBtn(c, 'st:invited', `Confirmations${n.pending ? ` (${n.pending} waiting)` : ''}`, '⏳'),
+        [`to:sess:${id}`, 'Sessions', '📅', ButtonStyle.Secondary]],
+    };
+  }
+  if (stage === 'tryouts') {
+    const s = live ?? next;
+    return {
+      hint: live ? `Session #${live.no} is running: check players in, build trial games and note what you see.` : s ? `Next: Session #${s.no} ${d(s.start, 'R')}. Start it when players arrive.` : 'Create a tryout session.',
+      main: s ? [`to:s:${id}:${s.id}`, live ? `Resume Session #${s.no}` : `Start Session #${s.no}`, live ? '🔴' : '▶️', ButtonStyle.Success] : [`to:snew:${id}`, 'Create Session', '➕', ButtonStyle.Success],
+      more: [live ? [`to:sci:${id}:${live.id}`, 'Check In Players', '☑️', ButtonStyle.Secondary] : [`to:sess:${id}`, 'Sessions', '📅', ButtonStyle.Secondary],
+        live ? [`to:gnew:${id}:${live.id}`, 'New Trial Game', '🎮', ButtonStyle.Secondary] : filterBtn(c, 'st:confirmed', 'Confirmed Players', '✅'),
+        [`to:rot:${id}`, 'Player Rotation', '🔄', ButtonStyle.Secondary], [`to:apps:${id}`, 'Notes & Profiles', '📝', ButtonStyle.Secondary]],
+    };
+  }
+  if (stage === 'teams') {
+    const unplaced = n.awaitingPlacement;
+    return {
+      hint: 'Form the teams, place everyone left over, then prepare the announcement.',
+      main: [`to:tf:${id}`, 'Form Teams', '🧩', ButtonStyle.Success],
+      more: [[`to:tun:${id}`, `Not on a Team${unplaced ? ` (${unplaced})` : ''}`, '🙋', ButtonStyle.Secondary], [`to:tann:${id}`, 'Prepare Announcement', '📣', ButtonStyle.Secondary], [`to:rot:${id}`, 'Player Rotation', '🔄', ButtonStyle.Secondary]],
+    };
+  }
+  const left = c.announcement?.publishedAt ? require('./publish').unresolvedOf(c).length : 0;
+  return {
+    hint: left ? 'The teams are out. A few players still need their team role.' : c.status === 'archived' ? 'This round is archived.' : 'The teams are out. When everything is settled, archive the round.',
+    main: left ? [`to:tra:${id}`, `Fix Team Roles (${left})`, '🔧', ButtonStyle.Danger] : [`to:tf:${id}`, 'View Final Teams', '👥', ButtonStyle.Success],
+    more: [left ? [`to:tf:${id}`, 'View Final Teams', '👥', ButtonStyle.Secondary] : [`to:tretry:${id}`, 'Check & Fix Team Channels', '🔧', ButtonStyle.Secondary, !admin],
+      [`to:carch:${id}`, 'Archive Round', '🗄️', ButtonStyle.Secondary, !admin || c.status === 'archived']],
+  };
+}
+
 function dashboard(i, c, top) {
+  const g = GAMES[c.game];
+  const n = S.counts(c);
+  const stage = stageOf(c);
+  const k = STAGES.findIndex((x) => x.id === stage);
+  const act = stageActions(i, c, n, stage);
+  const lines = [];
+  if (top) lines.push(top, '');
+  if (c.test) lines.push('🧪 **Test round.** Fake applicants, no real DMs, nothing public. Clean it up from **Test Tools** when you\'re done.', '');
+  lines.push(STAGES.map((x, j) => (j === k ? `**${x.emoji} ${x.label}**` : j < k ? `~~${x.label}~~` : x.label)).join('  ›  '), '');
+  lines.push(`👉 ${act.hint}`);
+  // a few numbers that matter in this stage, nothing more
+  const key = {
+    setup: [`${Object.values(c.sessions ?? {}).filter((s) => s.status !== 'cancelled').length} tryout session(s)`, c.deadline ? `deadline ${d(c.deadline, 'f')}` : 'no deadline set'],
+    open: [`**${n.total}** applicants`, `${n.confirmed} confirmed`, c.deadline ? `closes ${d(c.deadline, 'R')}` : null],
+    tryouts: [`${n.confirmed} confirmed`, liveSession(c) ? `${Object.keys(liveSession(c).checkedIn ?? {}).length} checked in` : null, `${n.total} applicants`],
+    teams: [`${Object.keys(c.teams ?? {}).length} teams`, `${n.awaitingPlacement} not on a team`, c.announceAt ? `announce ${d(c.announceAt)}` : null],
+    published: [`${Object.keys(c.teams ?? {}).length} teams announced ${d(c.announcement?.publishedAt)}`],
+  }[stage].filter(Boolean);
+  lines.push(`-# ${key.join(' · ')}`);
+  const todo = attention(i.guildId, c, n, stage);
+  lines.push('', todo.length ? '**Needs your attention**' : '✅ **Nothing needs your attention right now.**', ...todo.slice(0, 6).map((x) => x.text));
+  if (todo.length > 6) lines.push(`-# …and ${todo.length - 6} more in 🧰 All Tools.`);
+  const e = U.card({ title: `${g.emoji} ${g.name} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, note: 'Private to you. The green button is the usual next step; 🧰 All Tools has everything else.' });
+  const others = visibleCampaigns(i).filter((x) => x.id !== c.id);
+  const shortcuts = todo.filter((x) => x.go).slice(0, 5);
+  return U.screen(e, [
+    U.buttons([act.main, ...act.more].slice(0, 5)),
+    shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
+    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary]]),
+    others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
+  ]);
+}
+
+/** 🧰 All Tools: the full overview with every statistic and action (what the dashboard used to be). */
+function toolsScreen(i, c, top) {
   const g = GAMES[c.game];
   const n = S.counts(c);
   const st = S.CAMPAIGN_STATUS[c.status];
   const lines = [];
   if (top) lines.push(top, '');
-  if (c.test) lines.push('🧪 **Test round.** Fake applicants, no real DMs, nothing public. Clean it up from **Test Tools** when you\'re done.', '');
   lines.push(`${st.dot} **${st.label}**${c.status === 'open' && c.deadline ? ` · deadline ${d(c.deadline, 'f')} (${d(c.deadline, 'R')})` : ''}${c.announceAt ? ` · teams announced ${d(c.announceAt)}` : ''}`);
-  const todo = attention(i.guildId, c, n);
-  lines.push('', todo.length ? '**Needs your attention**' : '✅ **Nothing needs your attention right now.**', ...todo);
+  const todo = attention(i.guildId, c, n, stageOf(c));
+  if (todo.length) lines.push('', '**Needs your attention**', ...todo.map((x) => x.text));
   const fields = [
     { name: 'Applicants', value: `**${n.total}** total\n🏆 ${n.competitive} competitive only\n🤝 ${n.community} community only\n🔀 ${n.both} open to both${n.withdrawn ? `\n-# ${n.withdrawn} withdrawn` : ''}`, inline: true },
-    { name: 'Tryouts', value: `🟡 ${n.review} awaiting review\n📨 ${n.toInvite} awaiting invitation\n⏳ ${n.pending} pending confirmation\n✅ ${n.confirmed} confirmed\n🔁 ${n.reschedule} want another time`, inline: true },
+    { name: 'Tryouts', value: `🟡 ${n.review} awaiting review\n📨 ${n.toInvite} awaiting invitation\n⏳ ${n.pending} pending confirmation\n✅ ${n.confirmed} confirmed\n🔁 ${n.reschedule} can't make it`, inline: true },
     { name: 'Placement', value: `🤝 ${n.direct} direct Community candidates\n📅 ${n.upcoming} upcoming · ${n.done} completed sessions\n🧩 ${n.awaitingPlacement} awaiting placement\n👥 ${Object.keys(c.teams ?? {}).length} draft teams`, inline: true },
   ];
   const next = S.sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status));
   if (next.length) fields.push({ name: 'Sessions', value: next.slice(0, 4).map((s) => `${s.status === 'live' ? '🔴' : '📅'} **#${s.no}** ${d(s.start, 'f')} · ${Sessions().inviteSummary(s)}`).join('\n') });
-  const e = U.card({ title: `${g.emoji} ${g.name} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, fields, note: 'Every screen here is private. Applicants are never told about drafts or notes.' });
-  const others = visibleCampaigns(i).filter((x) => x.id !== c.id);
+  const e = U.card({ title: `🧰 All Tools · ${g.short} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, fields, note: 'Every screen here is private. Applicants are never told about drafts or internal notes.' });
   return U.screen(e, [
-    U.buttons([[`to:apps:${c.id}`, 'Applications', '🗂️', ButtonStyle.Primary], [`to:sess:${c.id}`, 'Sessions', '📅', ButtonStyle.Primary], [`to:rs:${c.id}`, `Another Time${n.reschedule ? ` (${n.reschedule})` : ''}`, '🔁', n.reschedule ? ButtonStyle.Primary : ButtonStyle.Secondary], [`to:rot:${c.id}`, 'Player Overview', '🔄', ButtonStyle.Secondary], [`to:tf:${c.id}`, 'Team Formation', '🧩', ButtonStyle.Success]]),
-    U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Secondary], [`to:cset:${c.id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary]]),
-    others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
+    U.buttons([[`to:apps:${c.id}`, 'Applications', '🗂️', ButtonStyle.Primary], [`to:sess:${c.id}`, 'Sessions', '📅', ButtonStyle.Primary], [`to:rs:${c.id}`, `Can't Make It${n.reschedule ? ` (${n.reschedule})` : ''}`, '🔁', n.reschedule ? ButtonStyle.Primary : ButtonStyle.Secondary], [`to:rot:${c.id}`, 'Player Rotation', '🔄', ButtonStyle.Secondary], [`to:tf:${c.id}`, 'Team Formation', '🧩', ButtonStyle.Success]]),
+    U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Secondary], [`to:cset:${c.id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary], [`to:tann:${c.id}`, 'Announcement', '📣', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Back to Dashboard', null, ButtonStyle.Secondary]]),
   ]);
 }
 
 /**
- * The things a manager should act on, most urgent first, each with how to get there. Only real work: problems,
- * people waiting for an answer, and players who risk being overlooked. Empty = nothing to do.
+ * The things a manager should act on, most urgent first, each with a shortcut straight to the right (filtered) screen.
+ * Problems first, then what matters in the current stage, then the rest. Empty = nothing to do.
+ * Returns [{ text, go: [customId, label, emoji], level: 'block'|'now'|'later' }].
  */
-function attention(gid, c, n = S.counts(c)) {
+function attention(gid, c, n = S.counts(c), stage = stageOf(c)) {
   const out = [];
   const plural = (k, one, many) => `**${k}** ${k === 1 ? one : many}`;
+  const add = (level, stages, text, go) => out.push({ level: level === 'block' ? 'block' : stages.includes(stage) ? 'now' : 'later', text, go });
+  const ALL = ['setup', 'open', 'tryouts', 'teams', 'published'];
+  const id = c.id;
   // problems first
   const p = c.publication;
-  if (p && require('./publish').interrupted(c)) out.push(`⛔ Team publishing stopped half-way (${p.status === 'revealing' ? 'it finishes automatically' : 'press Publish Teams again'}) · Team Formation → Announcement`);
-  else if (p?.status === 'failed' && p.errors?.length && !c.announcement?.publishedAt) out.push(`⛔ Team publishing failed: ${U.fit(p.errors[0], 120)} · Team Formation → Announcement`);
+  if (p && require('./publish').interrupted(c)) add('block', ALL, `⛔ Team publishing stopped half-way${p.status === 'revealing' ? ' (it finishes by itself)' : ''}`, [`to:tann:${id}`, 'Open Announcement', '📣']);
+  else if (p?.status === 'failed' && p.errors?.length && !c.announcement?.publishedAt) add('block', ALL, `⛔ Team publishing failed: ${U.fit(p.errors[0], 120)}`, [`to:tann:${id}`, 'Open Announcement', '📣']);
   if (c.announcement?.publishedAt) {
     const left = require('./publish').unresolvedOf(c).length;
-    if (left) out.push(`⛔ ${plural(left, 'player has', 'players have')} no team role yet · Team Formation → Announcement → Role Assignments`);
-    if (p?.errors?.length) out.push(`⚠️ After publishing: ${U.fit(p.errors[0], 120)}`);
+    if (left) add('block', ALL, `⛔ ${plural(left, 'player has', 'players have')} no team role yet`, [`to:tra:${id}`, 'Fix Team Roles', '🔧']);
+    if (p?.errors?.length) add('block', ALL, `⚠️ After publishing: ${U.fit(p.errors[0], 120)}`, [`to:tretry:${id}`, 'Check & Fix Channels', '🔧']);
   }
-  for (const s of Object.values(c.sessions ?? {})) for (const pr of s.problems ?? []) out.push(`⚠️ Session #${s.no}: ${U.fit(pr, 140)}`);
-  if (store.status().failingSince) out.push('⛔ The bot can\'t save its data right now: check the disk space in SparkedHost');
+  for (const s of Object.values(c.sessions ?? {})) for (const pr of s.problems ?? []) add('block', ALL, `⚠️ Session #${s.no}: ${U.fit(pr, 140)}`, [`to:s:${id}:${s.id}`, `Open Session #${s.no}`, '📅']);
+  if (store.status().failingSince) add('block', ALL, '⛔ The bot can\'t save its data right now: check the disk space in SparkedHost', null);
   // people waiting
-  if (n.review) out.push(`🟡 ${plural(n.review, 'application', 'applications')} to review · Applications → filter "Awaiting review"`);
-  if (n.changed) out.push(`✏️ ${plural(n.changed, 'application was', 'applications were')} changed after you looked at ${n.changed === 1 ? 'it' : 'them'} · filter "Updated since review"`);
-  if (n.toInvite) out.push(`📨 ${plural(n.toInvite, 'reviewed competitive applicant has', 'reviewed competitive applicants have')} no tryout invitation yet`);
-  if (n.reschedule) out.push(`🔁 ${plural(n.reschedule, 'applicant asked', 'applicants asked')} for another time · Another Time`);
-  if (n.pending) out.push(`⏳ ${plural(n.pending, 'invitation is', 'invitations are')} waiting for an answer · Sessions → Invitation Status`);
-  if (n.dmFailed) out.push(`📭 ${plural(n.dmFailed, 'applicant has', 'applicants have')} closed DMs (they see invitations in My Application and on the website) · filter "DM failed"`);
+  const next = nextSession(c);
+  if (n.review) add('now', ['open', 'setup', 'tryouts'], `🟡 ${plural(n.review, 'application', 'applications')} awaiting review`, [`to:af:${id}:st.review`, 'Unreviewed', '🟡']);
+  if (n.changed) add('now', ['open', 'tryouts', 'teams'], `✏️ ${plural(n.changed, 'application was', 'applications were')} updated after review`, [`to:af:${id}:st.changed`, 'Review Again', '✏️']);
+  if (n.toInvite) add('now', ['open', 'tryouts'], `📨 ${plural(n.toInvite, 'reviewed competitive applicant has', 'reviewed competitive applicants have')} no tryout invitation yet`, next ? [`to:sinv:${id}:${next.id}`, 'Invite', '📨'] : [`to:snew:${id}`, 'Create Session', '➕']);
+  if (n.reschedule) add('now', ['open', 'tryouts'], `🔁 ${plural(n.reschedule, 'applicant can\'t', 'applicants can\'t')} make the tryout`, [`to:rs:${id}`, 'Can\'t Make It', '🔁']);
+  if (n.pending) add('now', ['open', 'tryouts'], `⏳ ${plural(n.pending, 'invitation is', 'invitations are')} unanswered`, [`to:af:${id}:st.invited`, 'Unanswered', '⏳']);
+  if (n.dmFailed) add('later', [], `📭 ${plural(n.dmFailed, 'applicant has', 'applicants have')} closed DMs (they still see invitations in My Application)`, [`to:af:${id}:st.dmfail`, 'Closed DMs', '📭']);
   // on the day
-  if (n.notCheckedIn) out.push(`☑️ ${plural(n.notCheckedIn, 'confirmed player isn\'t', 'confirmed players aren\'t')} checked in at a live session`);
-  if (n.noGames) out.push(`🟠 ${plural(n.noGames, 'checked-in player hasn\'t', 'checked-in players haven\'t')} played a trial game yet · Player Overview`);
-  if (n.fewGames) out.push(`🟡 ${plural(n.fewGames, 'player has', 'players have')} played clearly fewer games than the others · Player Overview`);
-  // decisions
-  if (n.decisionPending) out.push(`⏳ ${plural(n.decisionPending, 'applicant is', 'applicants are')} marked "decision pending"${c.announcement?.publishedAt ? ': send them their final result from their profile' : ''}`);
-  return out.slice(0, 14);
+  const live = liveSession(c);
+  if (n.notCheckedIn && live) add('now', ['tryouts'], `☑️ ${plural(n.notCheckedIn, 'confirmed player isn\'t', 'confirmed players aren\'t')} checked in`, [`to:sci:${id}:${live.id}`, 'Check In', '☑️']);
+  if (n.noGames) add('now', ['tryouts', 'teams'], `🟠 ${plural(n.noGames, 'checked-in player hasn\'t', 'checked-in players haven\'t')} played a trial game yet`, [`to:rot:${id}`, 'Player Rotation', '🔄']);
+  if (n.fewGames) add('later', ['tryouts'], `🟡 ${plural(n.fewGames, 'player has', 'players have')} played clearly fewer games than the others`, [`to:rot:${id}`, 'Player Rotation', '🔄']);
+  // teams and decisions
+  if (['teams'].includes(stage) && n.awaitingPlacement) add('now', ['teams'], `🧩 ${plural(n.awaitingPlacement, 'applicant is', 'applicants are')} not on a team yet`, [`to:tun:${id}`, 'Not on a Team', '🧩']);
+  if (n.decisionPending) add('later', ['teams', 'published'], `⏳ ${plural(n.decisionPending, 'applicant is', 'applicants are')} marked "decision pending"${c.announcement?.publishedAt ? ': send them their final result' : ''}`, [`to:af:${id}:st.pending`, 'Decision Pending', '⏳']);
+  const rank = { block: 0, now: 1, later: 2 };
+  return out.map((x, k) => ({ ...x, k })).sort((a, b) => rank[a.level] - rank[b.level] || a.k - b.k).slice(0, 14);
 }
 
 // ── Round settings ───────────────────────────────────────────
@@ -588,6 +709,13 @@ async function onButton(i, parts) {
   }
   if (action === 'preview') return U.show(i, { ...Apply().panelMessage(gid, { only: c }), flags: (1 << 15) | (1 << 6) }, { fresh: true });
   if (action === 'apps') return U.show(i, appsScreen(i, c));
+  if (action === 'tools') return U.show(i, toolsScreen(i, c));
+  if (action === 'af') { // a shortcut from the dashboard: the applications list with one filter applied
+    const f = String(a2 ?? '').replace('.', ':');
+    const st = { cid: c.id, filters: filterOptions(c).some((o) => o.value === f) ? [f] : [], sort: 'newest', page: 0 };
+    browse.set(bkey(i), st);
+    return U.show(i, appsScreen(i, c));
+  }
   if (action === 'afilter') { const st = browse.get(bkey(i)) ?? { cid: c.id, sort: 'newest' }; Object.assign(st, { cid: c.id, filters: i.values ?? [], page: 0 }); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
   if (action === 'aclear') { const st = browse.get(bkey(i)); if (st) st.filters = []; return U.show(i, appsScreen(i, c)); }
   if (action === 'apage') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], sort: 'newest' }; st.page = Math.max(0, Number(a2) || 0); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
@@ -762,4 +890,4 @@ function tick(client) {
   }
 }
 
-module.exports = { gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+module.exports = { stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
