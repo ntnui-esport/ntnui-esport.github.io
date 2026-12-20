@@ -182,7 +182,6 @@ const SETUP = [
   { id: 'gamechannel', type: 'gamechannel', label: 'Managers\' channel for one game', why: 'Optional: keeps one game\'s applicants out of the shared channel' },
   { id: 'announceChannelId', type: 'channel', label: 'Team announcement channel', why: 'Where the joint team announcement is posted' },
   { id: 'categoryId', type: 'category', label: 'Category for tryout sessions', why: 'Session chat, waiting room and team voice channels go here' },
-  { id: 'teamCategoryId', type: 'category', label: 'Category for permanent teams', why: 'Each team\'s private text and voice channel go here' },
   { id: 'reminders', type: 'text', label: 'Session reminders', why: 'When confirmed players get a reminder DM' },
   { id: 'teamNaming', type: 'text', label: 'Team channel naming', why: 'e.g. {game}-{team} → lol-ntnui-blue' },
   { id: 'retention', type: 'text', label: 'Data retention', why: 'When unfinished applications and archived rounds\' personal data are deleted' },

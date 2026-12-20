@@ -17,7 +17,7 @@
 // Data: c.publication = { id, status, by, startedAt, beat, roster, step, errors[], revealAt, announce { channelId,
 //   messageIds[], sending }, dms { uid: result }, notifiedInterrupt, finishedAt }
 //   status: preflight · preparing · ready · revealing · done · failed
-// Per team: t.roleId, t.textId, t.voiceId (as before), t.opened, t.welcomeId, t.assign { uid: { status, at, why } }
+// Per team: t.roleId, t.categoryId (its own category), t.textId, t.voiceId, t.linked { category, text, voice, role } (reused, never deleted), t.opened, t.welcomeId, t.assign { uid: { status, at, why } }
 
 const { ChannelType, PermissionFlagsBits: P, OverwriteType } = require('discord.js');
 const store = require('../../store');
@@ -149,8 +149,19 @@ async function preflight(client, gid, c, i) {
     const role = await fetchRole(guild, t.roleId);
     if (role && me?.roles?.highest && typeof role.position === 'number' && role.position >= me.roles.highest.position) errors.push(`${t.name}: its role is above my bot role. Move my role higher in Server Settings → Roles.`);
   }
-  const teamCat = S.settings(gid).teamCategoryId;
-  if (teamCat && !(await Sessions().fetchCh(client, teamCat))) warnings.push('The team category from 🧰 Setup is gone: team channels are made without a category.');
+  // linked categories, channels and roles must still exist and be the right kind; new ones must fit in the server
+  let toMake = 0;
+  for (const t of Object.values(c.teams)) {
+    for (const k of LINK_KINDS) {
+      const id = t[LINK_FIELD[k]];
+      const thing = k === 'role' ? await fetchRole(guild, id) : await Sessions().fetchCh(client, id);
+      if (thing && k !== 'role' && thing.type !== LINK_TYPE[k]) errors.push(`${t.name}: the linked ${LINK_LABEL[k]} isn't a ${LINK_LABEL[k]} any more. Link another one (Team Formation → ${t.name} → Link Existing).`);
+      else if (!thing && t.linked?.[k]) errors.push(`${t.name}: the linked ${LINK_LABEL[k]} was deleted. Link another one or unlink it (Team Formation → ${t.name} → Link Existing).`);
+      else if (!thing && k !== 'role') toMake++;
+    }
+  }
+  const have = guild.channels?.cache?.size;
+  if (typeof have === 'number' && have + toMake > 500) errors.push(`The server has ${have} channels and publishing needs ${toMake} more: Discord allows 500. Delete old channels, or link existing team categories.`);
   const ch = await Sessions().fetchCh(client, announceChannelId(gid, c, i));
   if (!ch?.send) errors.push(c.test ? 'I can\'t find the managers\' channel for the test announcement (🧰 Setup).' : 'I can\'t find the announcement channel. Set it in 🧰 Setup.');
   else if (me && !canIn(ch, me, [P.ViewChannel, P.SendMessages])) errors.push(`I can't post in <#${ch.id}> (I need View Channel and Send Messages there).`);
@@ -183,35 +194,70 @@ function overwrites(client, gid, c, guild, role, { open }) {
     ...[...new Set(managers)].map((id) => ({ id, type: OverwriteType.Role, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.Connect, P.Speak, P.MoveMembers] })),
   ];
 }
-async function prepareTeam(client, gid, c, t, guild) {
+// Each team gets its OWN private category (named after the team) with its text and voice channel inside, matching
+// how the server is organised. Anything a manager linked (Team Formation → team → Link Existing) is reused as it is:
+// never recreated, never hidden from the people who can already see it, never deleted by clean-up.
+const LINK_KINDS = ['category', 'text', 'voice', 'role'];
+const LINK_FIELD = { category: 'categoryId', text: 'textId', voice: 'voiceId', role: 'roleId' };
+const LINK_TYPE = { category: ChannelType.GuildCategory, text: ChannelType.GuildText, voice: ChannelType.GuildVoice };
+const LINK_LABEL = { category: 'category', text: 'text channel', voice: 'voice channel', role: 'role' };
+const gone = (t, k) => Object.assign(new Error(`the linked ${LINK_LABEL[k]} for ${t.name} was deleted: link another one or unlink it`), { code: 'GONE' });
+/** Make sure the bot and the staff can see a linked channel/category, without touching anyone else's access. */
+async function ensureStaff(client, gid, c, ch) {
   const st = S.settings(gid);
+  const staff = [...new Set([st.adminRoleId, st.managerRoleId, st.gameRoles?.[c.game], store.guild(gid).board?.roleId].filter(Boolean))];
+  await withRetry(() => ch.permissionOverwrites.edit(client.user.id, { ViewChannel: true, SendMessages: true, Connect: true, ManageChannels: true, ManageRoles: true, MoveMembers: true, ReadMessageHistory: true }, { reason: 'Team Recruitment: linked team channel' }));
+  for (const id of staff) await withRetry(() => ch.permissionOverwrites.edit(id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, Connect: true, Speak: true }, { reason: 'Team Recruitment: staff access' }));
+}
+async function prepareTeam(client, gid, c, t, guild) {
   const name = Teams().channelName(gid, c, t);
   const roleName = `${c.test ? '[TEST] ' : ''}${GAMES[c.game].short} ${t.name}`.slice(0, 90);
   const track = (kind, id) => { if (c.test && id) (c.testArtifacts ??= []).push({ kind, id }); };
-  // role: the one made before, or a new one (never someone else's role with the same name: that could be a real team)
+  const reason = `Team Recruitment: ${c.name}`;
+  t.linked ??= {};
+  // role: a linked one, the one made before, or a new one (never someone else's role with the same name: that could be a real team)
   let role = await fetchRole(guild, t.roleId);
+  if (!role && t.linked.role) throw gone(t, 'role');
   if (!role) {
-    role = await withRetry(() => guild.roles.create({ name: roleName, mentionable: false, reason: `Team Recruitment: ${c.name}` }));
+    role = await withRetry(() => guild.roles.create({ name: roleName, mentionable: false, reason }));
     track('role', role.id);
     t.roleId = role.id; t.opened = false; checkpoint();
   }
-  const parent = st.teamCategoryId && await Sessions().fetchCh(client, st.teamCategoryId) ? st.teamCategoryId : undefined;
   const ow = overwrites(client, gid, c, guild, role, { open: Boolean(t.opened) });
-  let text = await Sessions().fetchCh(client, t.textId);
-  if (!text) {
-    text = await withRetry(() => guild.channels.create({ name, type: ChannelType.GuildText, parent, permissionOverwrites: ow, reason: `Team Recruitment: ${c.name}` }));
-    track('channel', text.id);
-    t.textId = text.id; t.welcomeId = null; checkpoint();
-  }
-  let voice = await Sessions().fetchCh(client, t.voiceId);
-  if (!voice) {
-    voice = await withRetry(() => guild.channels.create({ name: `🔊 ${c.test ? 'Test ' : ''}${GAMES[c.game].short} ${t.name}`.slice(0, 90), type: ChannelType.GuildVoice, parent, permissionOverwrites: ow, reason: `Team Recruitment: ${c.name}` }));
-    track('channel', voice.id);
-    t.voiceId = voice.id; checkpoint();
+  // the team's own category. A team announced before 1.9.1 (channels in the old shared category) is left exactly where
+  // it is: a deleted channel is made again next to its sibling, nothing is moved.
+  const legacy = Boolean((t.opened || c.announcement?.publishedAt) && !t.categoryId && !t.linked.category);
+  let cat = legacy ? null : await Sessions().fetchCh(client, t.categoryId);
+  if (cat && cat.type !== ChannelType.GuildCategory) cat = null;
+  if (!cat && t.linked.category) throw gone(t, 'category');
+  if (legacy) {
+    const sib = (await Sessions().fetchCh(client, t.textId)) ?? (await Sessions().fetchCh(client, t.voiceId));
+    cat = sib?.parentId ? { id: sib.parentId, legacy: true } : null;
+  } else if (!cat) {
+    cat = await withRetry(() => guild.channels.create({ name: `${c.test ? '[TEST] ' : ''}${t.name}`.slice(0, 90), type: ChannelType.GuildCategory, permissionOverwrites: ow, reason }));
+    track('channel', cat.id);
+    t.categoryId = cat.id; checkpoint();
+  } else if (t.linked.category) await ensureStaff(client, gid, c, cat);
+  for (const [k, field, type, make] of [
+    ['text', 'textId', ChannelType.GuildText, () => ({ name, type: ChannelType.GuildText })],
+    ['voice', 'voiceId', ChannelType.GuildVoice, () => ({ name: `🔊 ${c.test ? 'Test ' : ''}${GAMES[c.game].short} ${t.name}`.slice(0, 90), type: ChannelType.GuildVoice })],
+  ]) {
+    let ch = await Sessions().fetchCh(client, t[field]);
+    if (ch && ch.type !== type) ch = null;
+    if (!ch && t.linked[k]) throw gone(t, k);
+    if (!ch) {
+      ch = await withRetry(() => guild.channels.create({ ...make(), parent: cat?.id, permissionOverwrites: ow, reason }));
+      track('channel', ch.id);
+      t[field] = ch.id; if (k === 'text') t.welcomeId = null; checkpoint();
+    } else if (t.linked[k]) await ensureStaff(client, gid, c, ch);
+    else if (cat && !cat.legacy && ch.parentId !== cat.id && ch.setParent) {
+      // made by an older version in the shared team category: move it into the team's own category, access unchanged
+      await withRetry(() => ch.setParent(cat.id, { lockPermissions: false, reason }));
+    }
   }
   t.provisioned = true;
   t.error = null;
-  return { role, text, voice };
+  return { role, category: cat?.legacy ? null : cat, text: await Sessions().fetchCh(client, t.textId), voice: await Sessions().fetchCh(client, t.voiceId) };
 }
 
 // ── 4. Reveal ────────────────────────────────────────────────
@@ -255,7 +301,8 @@ async function revealTeam(client, gid, c, t, guild, me, { only = null } = {}) {
   if (!text || !voice) throw Object.assign(new Error(`a channel for ${t.name} was deleted`), { code: 'GONE' });
   if (!t.opened) {
     const teamPerms = { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, Connect: true, Speak: true, UseVAD: true, AttachFiles: true, EmbedLinks: true };
-    for (const ch of [text, voice]) await withRetry(() => ch.permissionOverwrites.edit(role.id, teamPerms, { reason: `Team Recruitment: ${c.name} announced` }));
+    const cat = await Sessions().fetchCh(client, t.categoryId);
+    for (const ch of [cat, text, voice].filter(Boolean)) await withRetry(() => ch.permissionOverwrites.edit(role.id, teamPerms, { reason: `Team Recruitment: ${c.name} announced` }));
     t.opened = true;
     checkpoint();
   }
@@ -515,4 +562,4 @@ async function tick(client, ctx) {
   }
 }
 
-module.exports = { adoptLegacy, run, repair, decideOutcomes, cancel, tick, preflight, prepareTeam, revealTeam, classify, rosterKey, rosterLocked, interrupted, isRunning, unresolvedOf, WHY, ACTIVE, _running: running };
+module.exports = { LINK_KINDS, LINK_FIELD, LINK_TYPE, LINK_LABEL, adoptLegacy, run, repair, decideOutcomes, cancel, tick, preflight, prepareTeam, revealTeam, classify, rosterKey, rosterLocked, interrupted, isRunning, unresolvedOf, WHY, ACTIVE, _running: running };
