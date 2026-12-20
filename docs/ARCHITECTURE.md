@@ -171,11 +171,21 @@ refreshes, the tick), `answers.js` handles players, `manage.js` the board's scre
 - Times are Discord timestamps (`ui.ts`) so everyone sees their own time zone. Staff screens are ephemeral.
 - Older screens use the same colours through `config.colors` and `util/embeds.js`; move them to `ui.card` when you touch them.
 
+## Recruitment website (1.9.0)
+
+`src/modules/tryouts/web/` serves the Tryouts page's API on the draft web server (`inhouse/draftweb.js` calls
+`web/api.handle()` first). `api.js` = routes, limits, CORS/CSRF/Origin, membership; `auth.js` = Discord OAuth2 and the
+signed session cookie; `views.js` = the ONLY place that decides what the website may see (field-by-field allow-list);
+`public/` = the page (`/recruit/`) and its script (`/recruit/app.js`). All changes go through `tryouts/service.js`,
+which Discord's screens use too, and `tryouts/lifecycle.js` decides what is still allowed. Details: docs/API.md,
+docs/WEBSITE.md.
+
 ## Decisions
 
 | Decision | Why |
 |---|---|
 | Keep the JSON file, no SQLite (for now) | Small data, one process, SparkedHost-friendly. Hardened instead: atomic fsync'd writes, backups, integrity check, migrations. Revisit if the file grows past ~20 MB or writes get slow (see `status()` in store.js). |
+| Website API inside the bot, on the existing tunnel | One source of truth (the bot's data), no second server or database, no paid hosting; WordPress only shows a page. |
 | One process, no extra services | Free hosting on SparkedHost; nothing to run or pay for. |
 | Long polling for the draft/veto websites | Works everywhere without WebSocket packages or extra ports. |
 | Personal signed links for captains | Server-side proof of who someone is without accounts or logins. |
