@@ -10,7 +10,7 @@ const {
   GAMES, LOL_TIERS, rating, rankText, profileUrl, accountName, cap, owTrackerUrl, owRankRating, tierDiv, isUnranked,
 } = require('./games');
 const { lolCurrentRank, lolAccount, owCurrentRanks } = require('./rankcheck');
-const { BANNER } = require('../../util/brand');
+const { bannerFor } = require('../../util/brand');
 const Core = require('./core');
 const Economy = require('./economy');
 const Leaderboard = require('./leaderboard');
@@ -355,7 +355,7 @@ function registrationPanel() {
       '### Why this season\'s peak?\n' +
       'Teams are balanced on everyone\'s **peak rank this season**, so please be honest — your profile link is shown to everyone in every match, and inhouse staff can adjust ratings.\n**No rank this season?** Use your peak from **last season** instead. **Never played ranked?** Just write `Unranked`.\n\n' +
       'Hit a new peak, or a new season started? Just click your game again to update. Registering also gives you the game\'s **inhouse role**. 📊 **My stats** shows your record.')
-    .setImage(BANNER);
+    .setImage(bannerFor('inhouse'));
   const row = new ActionRowBuilder().addComponents(
     ...Object.values(GAMES).map((g) => new ButtonBuilder().setCustomId(`ih:regbtn:${g.key}`).setLabel(g.name).setEmoji(g.logo).setStyle(ButtonStyle.Primary)),
     new ButtonBuilder().setCustomId('ih:hub').setLabel('My Inhouse').setEmoji('🏠').setStyle(ButtonStyle.Success),

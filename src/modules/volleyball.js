@@ -14,7 +14,7 @@ const store = require('../store');
 const { colors, volleyball: cfg } = require('../config');
 const { ok, fail, isUrl, rolePing } = require('../util/embeds');
 const { parseWhen, ts, TZ, addInterval } = require('../util/time');
-const { BANNER } = require('../util/brand');
+const { bannerFor } = require('../util/brand');
 const { DateTime } = require('luxon');
 
 const HOUR = 3_600_000;
@@ -70,7 +70,7 @@ function render(game) {
     .setTimestamp(game.start);
   if (game.waitlist.length) embed.addFields({ name: `⏳ Waitlist (${game.waitlist.length})`, value: list(game.waitlist, true) });
   if (cfg.thumbnail) embed.setThumbnail(cfg.thumbnail);
-  embed.setImage(game.image || BANNER);
+  embed.setImage(game.image || bannerFor('evolley'));
 
   const closed = game.locked || game.finished || game.cancelled;
   const row = new ActionRowBuilder().addComponents(

@@ -13,7 +13,7 @@ const {
 const store = require('../store');
 const { colors, tickets: cfg } = require('../config');
 const { ok, fail, respond, chunk } = require('../util/embeds');
-const { BANNER } = require('../util/brand');
+const { bannerFor } = require('../util/brand');
 
 const P = PermissionFlagsBits;
 const CLOSE_REASONS = [['resolved', 'Resolved', '✅'], ['answered', 'Question answered', '💬'], ['noreply', 'No reply from the member', '⏳'], ['duplicate', 'Duplicate ticket', '📑'], ['other', 'Other (type a reason)', '✏️']];
@@ -67,7 +67,7 @@ function panelMessage(guild) {
     .setColor(colors.ticket)
     .setTitle(cfg.panelTitle)
     .setDescription(`${cfg.panelIntro}\n\n## Support Types:\n${sections}`)
-    .setImage(BANNER)
+    .setImage(bannerFor('support'))
     .setFooter({ text: cfg.panelFooter ?? `${guild.name} • Support`, iconURL: guild.iconURL() ?? undefined });
 
   const buttons = cfg.types.filter((t) => !t.hidden).map((t) =>

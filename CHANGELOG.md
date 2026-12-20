@@ -3,6 +3,46 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.0.0 · Polish: every panel easier, safer and more honest (December 2026)
+
+Board
+- **📥 Board Inbox**: everything waiting on the board in one list (Do now / This week / FYI) with shortcuts:
+  recruitment, check-in, tickets, feedback, stuck inhouse matches, duo requests, shoutouts, aktivHverdag games and short
+  shifts, EVOLLEY sign-ups, and bot problems (saving, backups, failing jobs, broken panels).
+- **🧭 Panel Directory** (every posted panel, where, permissions, Refresh / Repair / Jump) and **✅ Setup Checklist**.
+- **🎫 Ticket Inbox**; tickets get Unclaim, Take Over, Waiting on Member, and a resolution reason when closed.
+- **📢 Announcement builder**: templates (save your own), preview before sending, channel + role ping, scheduling.
+- Membership sync: last attempt vs last successful check, NTNUI service problems vs expired memberships, failed role
+  changes reported; members see their own status with /verify.
+- Anonymous feedback: case status (open / replied / handled), reopen, optionally tell the sender (still anonymous).
+
+Recruitment
+- Applications: grouped filters with every option (no more cut at 25), search, Quick Review (Previous / Mark Reviewed &
+  Next / Next), Bulk Actions with preview (mark reviewed, invite), filters kept when you come back.
+- Spreadsheet export (CSV for Excel / Google Sheets, formula-safe; internal notes only for Recruitment Admins).
+- Live session view: checked in, playing, free, not played yet, absent / can't make it, games per player.
+- Manager Guide (5 pages) on the dashboard and the Tryouts Panel.
+- Team formation: Preview Player Messages (the private result DMs), warning when a team shares no free day.
+
+Inhouse and Studiepoeng
+- **🏠 My Inhouse** on the registration and queue panels.
+- Market: every purchase shows your balance before and after; the Hype Horn asks before charging; inventory shows a
+  pending shoutout and your last transactions.
+
+Check-In
+- Teams that may be short next semester, and a comparison with the last check-in (no answer is never "leaving").
+
+Reliability
+- Panels are never posted twice: posting is locked, and a Discord hiccup or missing permission changes nothing (only a
+  really deleted panel is reposted). Applies to the Board, feature, recruitment, registration, ticket, feedback, queue
+  and leaderboard panels.
+- Ticket transcripts are saved before a ticket channel is deleted.
+- Buttons from older versions and expired clicks get a clear answer instead of an error.
+- Optional feature banners (assets/banners/, see docs/ASSETS.md) with fallbacks.
+- New tests: tests/unit/overhaul.test.js; fixed a website test that failed late in the evening.
+
+Update: upload the zip (src, assets, docs, tests, package.json). **No `npm install`, no `npm run deploy`.**
+
 ## 1.10.2 · Banner for the Team Recruitment panel (December 2026)
 
 - The public Team Recruitment panel has its own banner (assets/recruitment-banner.jpg, same style as the tryout

@@ -25,7 +25,7 @@ const FILES = {
 // Optional feature banners (2.0): drop a picture called banner-<kind>.png (or .jpg) into assets/banners/ and that
 // panel uses it. Missing pictures never break anything: the panel falls back to the club banner.
 // The kinds and their sizes are listed in docs/ASSETS.md.
-const BANNER_KINDS = ['board', 'inhouse', 'market', 'aktiv', 'evolley', 'support', 'recruitment', 'recruit-lol', 'recruit-val', 'recruit-cs2', 'recruit-ow', 'recruit-deadlock', 'tryouts-staff', 'checkin'];
+const BANNER_KINDS = ['board', 'inhouse', 'market', 'aktiv', 'evolley', 'support', 'recruitment', 'recruit-lol', 'recruit-val', 'recruit-cs2', 'recruit-ow', 'recruit-deadlock', 'tryouts-staff'];
 const BANNER_DIR = path.join(ASSETS, 'banners');
 for (const kind of BANNER_KINDS) {
   for (const ext of ['png', 'jpg']) {

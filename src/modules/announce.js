@@ -196,7 +196,9 @@ async function tick(client, ctx) {
       inFlight.add(x.id);
       store.flush();
       try {
-        const ch = await client.channels.fetch(x.channelId).catch(() => null);
+        const oc = await require('../util/dc').fetchChannel(client, x.channelId);
+        if (oc.error === 'temporary') { x.status = 'scheduled'; continue; } // Discord hiccup before anything was sent: try again next tick
+        const ch = oc.channel;
         const msg = ch?.send ? await ch.send(payloadOf(gid, x)).catch((err) => ({ err })) : { err: new Error('channel not found') };
         if (!msg || msg.err) {
           x.status = 'failed'; x.error = String(msg?.err?.message ?? 'unknown').slice(0, 120);

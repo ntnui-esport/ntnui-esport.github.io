@@ -59,7 +59,7 @@ async function shopMessage(client, gid) {
   const price = (it) => (it.free ? '`you choose`' : `\`${SP} ${it.from ? 'from ' : ''}${spNum(it.price)}\``);
   // Shop window
   const shopC = new ContainerBuilder().setAccentColor(0xf5c542)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://ntnui-banner.jpg')))
+    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(require('../../util/brand').bannerFor('market'))))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${SP} Studiepoeng Market\nTreat yourself — **everything lasts until the season ends.**\n-# 💸 Earn more: **+20** per inhouse · **+10** for MVP · win bets · collect bounties`));
   for (const cat of CATEGORIES) {
     shopC.addTextDisplayComponents(new TextDisplayBuilder().setContent(`### ${cat.title}`));

@@ -21,7 +21,7 @@ const store = require('../store');
 const { colors } = require('../config');
 const { ok, fail } = require('../util/embeds');
 const { autoDefer } = require('../util/defer');
-const { BANNER, titleCase, keepCase } = require('../util/brand');
+const { bannerFor, titleCase, keepCase } = require('../util/brand');
 
 const allModules = () => require('./index');
 const IH = () => require('./inhouse')._;
@@ -252,7 +252,7 @@ function panelMessage(gid) {
     return new ButtonBuilder().setCustomId(`bd:${id}`).setLabel(text).setEmoji(emoji).setStyle(id === 'inbox' && urgent ? ButtonStyle.Danger : style);
   };
   const c = new ContainerBuilder().setAccentColor(colors.primary)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(BANNER)))
+    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(bannerFor('board'))))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('# 🛠️ Board Panel\nEach button opens a **private menu only you can see**.\n-# Only the board can use these buttons. For anyone else they do nothing.'))
     .addSeparatorComponents(sep())
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('**⚡ Quick Actions**'))
