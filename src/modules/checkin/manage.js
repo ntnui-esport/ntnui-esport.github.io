@@ -160,6 +160,14 @@ function runScreen(i, x, top) {
     const g = S.GAMES[game];
     extra.push(`${g.emoji} **${g.short}**: ✅ ${n.stay} · ❌ ${n.leave} · ❔ ${n.unsure} · ${S.WAITING} ${n.none}`);
   }
+  // 2.0: teams that may have roster problems (fewer players staying than a full team), and the last check-in to compare
+  const SIZE = { lol: 5, val: 5, cs2: 5, ow: 5, deadlock: 6 };
+  const risky = Object.values(x.teams).map((t) => ({ t, n: S.countTeam(t) })).filter(({ t, n }) => n.stay < (SIZE[t.game] ?? 5) && (n.leave || n.none || n.unsure))
+    .sort((p, q) => p.n.stay - q.n.stay);
+  if (risky.length) extra.push('', `⚠️ **Teams that may be short next semester (${risky.length})**`, ...risky.slice(0, 8).map(({ t, n }) => `• ${t.name}: ✅ ${n.stay}/${SIZE[t.game] ?? 5} staying · ❌ ${n.leave} · ❔ ${n.unsure} · ${S.WAITING} ${n.none} no answer`),
+    '-# No answer is never counted as leaving, and nobody is removed from a team automatically.');
+  const prev = S.runs(i.guildId).find((r) => !r.test && r.status === 'closed' && r.id !== x.id);
+  if (prev) { const p = S.countRun(prev); extra.push(`-# Last check-in (${prev.name}): ✅ ${p.stay} staying · ❌ ${p.leave} leaving · ❔ ${p.unsure} not sure · ${p.none} no answer, of ${p.total}.`); }
   const unreachable = Object.values(x.teams).flatMap((t) => S.activePlayers(t).filter(([, p]) => p.dm === 'failed' && !p.answer && !t.messageId).map(([uid, p]) => S.who(uid, p)));
   extra.push('', `📌 Live overview: ${x.overview.channelId ? `<#${x.overview.channelId}>` : 'not posted (press **Post or Move Overview**)'}`,
     `📨 DMs ${x.dm ? 'on' : 'off'} · 🔔 Auto reminders ${x.test ? 'off in test mode' : x.autoRemind ? 'on' : 'off'}${x.reminders.manual ? ` · last manual reminder ${U.ts(x.reminders.manual, 'R')}` : ''}`);
