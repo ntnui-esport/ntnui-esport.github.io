@@ -351,7 +351,7 @@ const camp = (id) => St.campaign('G', id);
     await press(MGR, `to:sci:${c.id}:${s1.id}`);
     await press(MGR, `to:sciset:${c.id}:${s1.id}`, { values: [1, 3, 4, 5, 6, 7, 8, 11, 12].map(P) });
     check(Object.keys(s1.checkedIn).length === 9, 'check-in failed');
-    await press(MGR, `to:s:${c.id}:${s1.id}`); check(/Missing \(1\)/.test(txt(MGR)), 'missing players not shown');
+    await press(MGR, `to:s:${c.id}:${s1.id}`); check(/Absent \(1\)/.test(txt(MGR)), 'absent players not shown');
     // game 1
     if (Object.keys(s1.games).length === 0) await press(MGR, `to:gnew:${c.id}:${s1.id}`);
     game1 = Object.values(s1.games)[0];

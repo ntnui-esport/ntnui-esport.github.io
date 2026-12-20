@@ -237,7 +237,7 @@ function dashboard(i, c, top) {
   return U.screen(e, [
     U.buttons([act.main, ...act.more].slice(0, 5)),
     shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
-    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary]]),
+    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
     others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
   ]);
 }
@@ -594,7 +594,7 @@ function bulkScreen(i, c, top) {
 }
 
 // ── One applicant (private, managers only) ───────────────────
-function applicantScreen(i, c, uid, top) {
+function applicantScreen(i, c, uid, top, { back } = {}) {
   const g = GAMES[c.game];
   const a = c.apps[uid];
   if (!a) return U.screen(U.note('⚠️ Not Found', 'That application no longer exists.', 'bad'), [U.buttons([[`to:apps:${c.id}`, 'Back', null, ButtonStyle.Secondary]])]);
@@ -640,7 +640,7 @@ function applicantScreen(i, c, uid, top) {
   const at = order.indexOf(uid);
   const prev = at > 0 ? order[at - 1] : null;
   const next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
-  const reviewRow = at >= 0 ? U.buttons([
+  const reviewRow = at >= 0 && !back ? U.buttons([
     [`to:a:${c.id}:${prev ?? uid}`, 'Previous', '◀️', ButtonStyle.Secondary, !prev],
     [`to:arevn:${c.id}:${uid}`, a.status === 'submitted' || a.changed ? (next ? 'Mark Reviewed & Next' : 'Mark Reviewed') : (next ? 'Next' : 'Done'), '✅', ButtonStyle.Success, a.status === 'withdrawn' && !next],
     [`to:a:${c.id}:${next ?? uid}`, 'Next', '▶️', ButtonStyle.Secondary, !next],
@@ -654,7 +654,7 @@ function applicantScreen(i, c, uid, top) {
       [`to:adir:${c.id}:${uid}`, a.direct ? 'Not a Direct Community Pick' : 'Direct Community Candidate', '🤝', ButtonStyle.Secondary, final || !S.wantsCommunity(a)],
       [`to:anote:${c.id}:${uid}`, 'Add Observation', '📝', ButtonStyle.Secondary],
       [`to:ahist:${c.id}:${uid}`, 'History', '🕓', ButtonStyle.Secondary]]),
-    U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
+    U.buttons([back ?? [`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
       ...(pendingAfter ? [[`to:apend:${c.id}:${uid}`, 'Send Final Result: Not Placed', '📮', ButtonStyle.Primary]] : !final ? [[`to:adec:${c.id}:${uid}`, a.decision === 'pending' ? 'Decision Not Pending' : 'Mark Decision Pending', '⏳', ButtonStyle.Secondary]] : []),
       ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
   ]);
@@ -687,6 +687,43 @@ function addNote(c, uid, by, textValue, where) {
   return true;
 }
 
+
+// ── 📘 First-time manager guide (2.0) ─────────────────────────
+// Five short pages a new Tryout Manager can read in two minutes, plus a practice round with fake applicants.
+const GUIDE = [
+  { title: 'How Recruitment Works', lines: [
+    'One **recruitment round** = one game, one semester. Every round moves through five stages, and the **Dashboard** always shows the stage and the one thing to do next (the green button):',
+    '🛠️ **Set up** → 📝 **Applications** → 🎮 **Tryouts** → 🧩 **Teams** → 📣 **Published**',
+    '', 'You only ever see the games you manage. Nothing you do here is shown to applicants unless a screen says so: observations, recommendations and draft teams are always private.',
+    'You decide everything. The bot never picks or places players by itself.'] },
+  { title: 'Before Applications Open', lines: [
+    '1. **Round Settings → Edit Dates**: the application deadline, the tryout day and start time, and the expected announcement date. All times are Norwegian time.',
+    '2. **Preview Public Panel** to see what members will see.', '3. **Open Applications**. The round appears on the recruitment panel and the website, and applications close by themselves at the deadline.'] },
+  { title: 'Reviewing and Inviting', lines: [
+    '• **Applications → Filter by…** narrows the list (status, track, roles, rank, availability, sessions, trial games, placement). **Search** finds a name or game account.',
+    '• **⚡ Quick Review** walks through your list one by one: read, add an observation if you like, then **Mark Reviewed & Next**. Your filters stay put.',
+    '• Invite from the applicant\'s profile, from the session (**Invite Applicants**), or for the whole list at once with **📦 Bulk Actions** (you see exactly who is invited before anything is sent).',
+    '• The Dashboard\'s **Needs your attention** list tells you who hasn\'t answered and who can\'t make it.'] },
+  { title: 'On the Tryout Day', lines: [
+    '1. Dashboard → **Start Session**. The bot makes the session chat and waiting room.',
+    '2. **Check In** the players who arrive (or check in everyone in the waiting room).',
+    '3. **New Trial Game**: put players in slots, publish, and the bot moves them to voice. The session screen shows who is playing, who is free, how many games each person has played, and who hasn\'t played yet.',
+    '4. After a game, use **Add an observation about…** on the game screen. Short and factual helps most.',
+    '5. **End Session** when you\'re done. Observations and games are kept.'] },
+  { title: 'Forming and Announcing Teams', lines: [
+    '1. **Form Teams**: create teams or link an existing team (its category, channels and role are reused, never deleted).',
+    '2. **Not on a Team** shows everyone still unplaced.', '3. **Prepare Announcement**: check the public text and the result each applicant will get, then publish. The bot gives roles and makes channels in safe steps and can resume after a restart.',
+    '', '🧪 **Practise first:** a test round is private, full of fake applicants, sends no real DMs and posts nothing public. Clean it up when you\'re done.'] },
+];
+function guideScreen(i, page = 0) {
+  const k = Math.max(0, Math.min(GUIDE.length - 1, Number(page) || 0));
+  const p = GUIDE[k];
+  return U.screen(U.note(`📘 Manager Guide · ${k + 1}/${GUIDE.length} · ${p.title}`, p.lines, 'info', 'Open this guide any time from the Tryouts Panel or the Dashboard.'), [
+    U.buttons([[`to:guide:${k - 1}`, 'Previous', '◀️', ButtonStyle.Secondary, k === 0], [`to:guide:${k + 1}`, 'Next', '▶️', ButtonStyle.Primary, k === GUIDE.length - 1],
+      ['to:newtest', 'Practise With a Test Round', '🧪', ButtonStyle.Success], ['to:dash', 'Dashboard', '📊', ButtonStyle.Secondary]]),
+  ]);
+}
+
 // ── Buttons ──────────────────────────────────────────────────
 /** The campaign in a button, checked: the person must manage that game. */
 function guard(i, cid) {
@@ -701,6 +738,7 @@ async function onButton(i, parts) {
   const gid = i.guildId;
   if (!S.isManager(i)) return U.sayNew(i, '⚠️ Hold up', DENY, 'bad');
 
+  if (action === 'guide') return U.show(i, guideScreen(i, a1));
   if (action === 'rounds' || action === 'hub') return U.show(i, roundsScreen(i));
   if (action === 'games') return U.show(i, gamesScreen(i));
   if (action === 'gamepick' || action === 'game') { const r = guard(i, action === 'game' ? a1 : U.picked(i)[0]); return r.error ? U.say(i, '⚠️ Hold up', r.error, 'bad') : U.show(i, gameScreen(i, r.c)); }
@@ -1085,4 +1123,4 @@ function tick(client) {
 /** For exports: this manager's current list. */
 const _view = (i, c) => { const st = viewOf(i, c); return { ...st, list: applyFilters(c, st.filters, st.sort, st.q) }; };
 
-module.exports = { _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+module.exports = { guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };

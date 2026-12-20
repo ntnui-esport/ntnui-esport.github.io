@@ -57,7 +57,7 @@ const PANELS = {
     status: ['tryouts'],
     rows: () => [
       [btn('to:dash', 'Dashboard', '📊'), btn('to:games', 'Games', '🎮'), btn('to:rounds', 'Recruitment Rounds', '📋'), btn('to:newtest', 'Test Mode', '🧪', ButtonStyle.Secondary)],
-      [btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary)],
+      [btn('to:guide:0', 'Manager Guide', '📘', ButtonStyle.Secondary), btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary)],
     ],
     foot: () => '-# Team Recruitment: applications, tryout sessions, trial games, team formation and the joint announcement',
   },
