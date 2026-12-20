@@ -30,11 +30,12 @@ const gameView = (key) => ({ key, name: GAMES[key].name, short: GAMES[key].short
 function publicRound(c, { preview = false } = {}) {
   const status = publicStatus(c) ?? (preview && c.test && !['archived'].includes(c.status) ? (S.acceptsApplications(c) ? 'open' : 'closed') : null);
   if (!status) return null;
-  const sessions = status === 'announced' ? [] : S.sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status) && (s.end ?? s.start) > Date.now())
-    .map((s) => ({ no: String(s.no), start: ms(s.start), end: s.openEnd ? null : ms(s.end), live: s.status === 'live' }));
+  // tryout times: the sessions, plus the round's own tryout time while no session is planned on that day
+  const sessions = status === 'announced' ? [] : S.tryoutTimes(c)
+    .map((t) => ({ no: t.s ? String(t.s.no) : '', start: ms(t.start), end: ms(t.end), live: t.live }));
   return {
     id: c.id, name: text(c.name, 80), game: gameView(c.game), status, test: Boolean(c.test && preview),
-    acceptsApplications: status === 'open', opensAt: ms(c.opensAt), deadline: ms(c.deadline), announceAt: ms(c.announceAt),
+    acceptsApplications: status === 'open', opensAt: ms(c.opensAt), deadline: ms(c.deadline), announceAt: ms(c.announceAt), tryoutAt: ms(c.tryoutAt),
     announcedAt: ms(c.announcement?.publishedAt), sessions, tracks: (c.tracks ?? []).filter((t) => S.TRACKS[t]).map(trackView),
     bothAllowed: (c.tracks ?? []).length > 1, requirements: text(c.requirements, 600), contact: text(c.contact, 300), faq: text(c.faq, 1500),
   };

@@ -22,13 +22,14 @@ const Sessions = () => require('./sessions');
 const Test = () => require('./testmode');
 
 const DENY = 'Only Tryout Managers can use this.';
+const syncEvents = (i, c) => require('./events').syncCampaign(i.client, i.guildId, c).catch(() => {});
 const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : '—');
 const fmtInput = (ms) => (ms ? Sessions().fmtInput(ms) : '');
 
 // ── Games: every running round side by side, and one game in depth ──
 const liveRounds = (i) => visibleCampaigns(i).filter((c) => !c.test && !['completed', 'archived'].includes(c.status))
   .sort((x, y) => ORDER.indexOf(x.game) - ORDER.indexOf(y.game));
-const tryoutTimes = (c) => S.sessionsSorted(c).filter((s) => ['planned', 'live'].includes(s.status)).map((s) => `${s.status === 'live' ? '🔴 ' : ''}${d(s.start, 'F')}`);
+const tryoutTimes = (c) => S.tryoutTimes(c).map((t) => `${t.live ? '🔴 ' : ''}${d(t.start, 'F')}`);
 function gamesScreen(i, top) {
   const list = liveRounds(i);
   const lines = [];
@@ -286,6 +287,8 @@ function attention(gid, c, n = S.counts(c), stage = stageOf(c)) {
     if (p?.errors?.length) add('block', ALL, `⚠️ After publishing: ${U.fit(p.errors[0], 120)}`, [`to:tretry:${id}`, 'Check & Fix Channels', '🔧']);
   }
   for (const s of Object.values(c.sessions ?? {})) for (const pr of s.problems ?? []) add('block', ALL, `⚠️ Session #${s.no}: ${U.fit(pr, 140)}`, [`to:s:${id}:${s.id}`, `Open Session #${s.no}`, '📅']);
+  if (!c.test && !S.tryoutTimes(c).length && ['setup', 'open'].includes(stage)) add('now', ['setup', 'open'], '📅 No tryout day and start time set yet (it goes on the panel, the website and the server\'s Events)', [`to:cedit:${id}`, 'Edit Dates', '✏️']);
+  for (const ev of Object.values(c.dayEvents ?? {})) if (ev.error) { add('block', ALL, `⚠️ Server event: ${U.fit(ev.error, 140)}`, null); break; }
   if (store.status().failingSince) add('block', ALL, '⛔ The bot can\'t save its data right now: check the disk space in SparkedHost', null);
   // people waiting
   const next = nextSession(c);
@@ -314,11 +317,12 @@ function roundScreen(i, c, top) {
   if (top) lines.push(top, '');
   lines.push(`**Status:** ${S.CAMPAIGN_STATUS[c.status].dot} ${S.CAMPAIGN_STATUS[c.status].label}`,
     `**Applications:** ${c.opensAt ? `open ${d(c.opensAt, 'f')}` : 'open as soon as you press Open Applications'} · deadline ${d(c.deadline, 'f')}`,
+    `**Tryout:** ${c.tryoutAt ? `${d(c.tryoutAt, 'F')} (planned start)` : '— not set yet: press Edit Dates and add the tryout day and start time'}`,
     `**Teams announced:** ${d(c.announceAt)}`,
     `**Tracks:** ${c.tracks.map((t) => `${S.TRACKS[t].emoji} ${S.TRACKS[t].label}`).join(' · ')}`,
     `**Requirements:** ${c.requirements || '—'}`, `**Contact:** ${c.contact || '—'}`, `**Extra FAQ:** ${c.faq ? U.fit(c.faq, 200) : '—'}`);
   const admin = S.isAdmin(i);
-  const row1 = [[`to:cedit:${c.id}`, 'Edit Dates & Texts', '✏️', ButtonStyle.Primary], [`to:cfaq:${c.id}`, 'Contact & FAQ', '❔', ButtonStyle.Secondary]];
+  const row1 = [[`to:cedit:${c.id}`, 'Edit Dates', '✏️', ButtonStyle.Primary], [`to:cfaq:${c.id}`, 'Requirements & FAQ', '❔', ButtonStyle.Secondary]];
   if (c.status === 'draft' || c.status === 'closed') row1.push([`to:copen:${c.id}`, 'Open Applications', '🟢', ButtonStyle.Success]);
   if (c.status === 'open') row1.push([`to:cclose:${c.id}`, 'Close Applications', '🟡', ButtonStyle.Secondary]);
   const row2 = [[`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary], [`to:ccopy:${c.id}`, 'Copy as New Round', '📄', ButtonStyle.Secondary]];
@@ -336,21 +340,22 @@ function roundModal(c, { create = false, test = false } = {}) {
   const fields = [];
   fields.push(U.textField('name', 'Name', { value: c?.name, placeholder: 'e.g. Spring 2027', max: 60 }));
   if (create) fields.push(U.selectField('game', 'Game', ORDER.map((k) => ({ label: GAMES[k].name, value: k, emoji: GAMES[k].emoji })), { selected: [c?.game ?? 'lol'] }));
+  fields.push(U.textField('tryout', 'Tryout day and start time', { value: fmtInput(c?.tryoutAt), placeholder: 'DD.MM.YYYY HH:MM, e.g. 16.01.2027 14:00', max: 20, required: false, hint: 'Shown on Discord, the website and in the server\'s Events' }));
   fields.push(U.textField('deadline', 'Application deadline', { value: fmtInput(c?.deadline), placeholder: 'DD.MM.YYYY HH:MM, e.g. 20.01.2027 23:59', max: 20, required: !test }));
   fields.push(U.textField('announce', 'Expected team announcement date', { value: fmtInput(c?.announceAt), placeholder: 'DD.MM.YYYY HH:MM (optional)', max: 20, required: false }));
   if (!create) fields.push(U.textField('opens', 'Applications open (optional)', { value: fmtInput(c?.opensAt), placeholder: 'DD.MM.YYYY HH:MM. Empty = when you press Open', max: 20, required: false }));
-  fields.push(U.textField('req', 'Eligibility & membership requirements', { value: c?.requirements ?? 'NTNUI membership and the NTNUI E-Sport kontingent (team players also need a SiT training membership).', long: true, max: 500, required: false }));
-  return U.modal(create ? `to:m:${test ? 'newtest' : 'new'}` : `to:m:cedit:${c.id}`, create ? (test ? 'New Test Round' : 'New Recruitment Round') : 'Edit Dates & Texts', fields);
+  return U.modal(create ? `to:m:${test ? 'newtest' : 'new'}` : `to:m:cedit:${c.id}`, create ? (test ? 'New Test Round' : 'New Recruitment Round') : 'Edit Dates', fields);
 }
 /** Read dates from the round form. Returns an error or null. */
+const DEFAULT_REQ = 'NTNUI membership and the NTNUI E-Sport kontingent (team players also need a SiT training membership).';
 function readRound(i, c, { create = false } = {}) {
   const when = (id) => { const t = U.text(i, id); if (!t) return { v: null }; const v = parseWhen(t); return v ? { v } : { err: `I couldn't read the date "${U.fit(t, 30)}". Write it like 20.01.2027 18:00.` }; };
-  const dl = when('deadline'); const an = when('announce'); const op = create ? { v: null } : when('opens');
-  for (const x of [dl, an, op]) if (x.err) return x.err;
+  const dl = when('deadline'); const an = when('announce'); const op = create ? { v: null } : when('opens'); const tr = when('tryout');
+  for (const x of [tr, dl, an, op]) if (x.err) return x.err;
   c.name = U.text(i, 'name') || c.name;
   if (create) c.game = U.picks(i, 'game')[0] ?? c.game;
-  c.deadline = dl.v; c.announceAt = an.v; c.opensAt = op.v;
-  c.requirements = U.text(i, 'req');
+  c.deadline = dl.v; c.announceAt = an.v; c.opensAt = op.v; c.tryoutAt = tr.v;
+  if (create) c.requirements = DEFAULT_REQ;
   if (c.deadline && c.opensAt && c.opensAt >= c.deadline) return 'Applications must open before the deadline.';
   return null;
 }
@@ -649,7 +654,8 @@ async function onButton(i, parts) {
   if (action === 'dash') return U.show(i, dashboard(i, c));
   if (action === 'cset') return U.show(i, roundScreen(i, c));
   if (action === 'cedit') { const b = L.canEditRound(c); return b ? U.show(i, roundScreen(i, c, `⚠️ ${b.reason}`)) : i.showModal(roundModal(c)); }
-  if (action === 'cfaq') return i.showModal(U.modal(`to:m:cfaq:${c.id}`, 'Contact & FAQ', [
+  if (action === 'cfaq') return i.showModal(U.modal(`to:m:cfaq:${c.id}`, 'Requirements & FAQ', [
+    U.textField('req', 'Eligibility & membership requirements', { value: c.requirements, long: true, max: 500, required: false }),
     U.textField('contact', 'How to reach the Tryout Managers', { value: c.contact, placeholder: 'e.g. DM @Emil or use Contact Tryout Managers', max: 200, required: false }),
     U.textField('faq', 'Extra FAQ text (optional)', { value: c.faq, long: true, max: 1500, required: false, hint: 'Shown under the standard FAQ' }),
   ]));
@@ -706,7 +712,7 @@ async function onButton(i, parts) {
   }
   if (action === 'ccopy') {
     const n = S.newCampaign(gid, { name: `${c.name} (copy)`, game: c.game, tracks: [...c.tracks], requirements: c.requirements, contact: c.contact, faq: c.faq, by: i.user.id, test: false });
-    return U.show(i, roundScreen(i, n, '📄 New round created from the template. Set its dates (Edit Dates & Texts), then Open Applications.'));
+    return U.show(i, roundScreen(i, n, '📄 New round created from the template. Set its dates and tryout time (Edit Dates), then Open Applications.'));
   }
   if (action === 'preview') return U.show(i, { ...Apply().panelMessage(gid, { only: c }), flags: (1 << 15) | (1 << 6) }, { fresh: true });
   if (action === 'apps') return U.show(i, appsScreen(i, c));
@@ -808,6 +814,7 @@ async function onModal(i, parts) {
     if (err) return U.sayNew(i, '⚠️ Hold up', err, 'bad');
     if (!S.isManager(i, c.game)) return U.sayNew(i, '⚠️ Hold up', `You don't manage ${GAMES[c.game].name} recruitment.`, 'bad');
     const n = S.newCampaign(gid, { ...c, by: i.user.id });
+    syncEvents(i, n);
     return U.show(i, roundScreen(i, n, `✅ **${n.name}** created. Check the details, then press **Open Applications**.`));
   }
   if (kind === 'newtest') {
@@ -848,14 +855,16 @@ async function onModal(i, parts) {
     const copy = { ...c };
     const err = readRound(i, copy);
     if (err) return U.show(i, roundScreen(i, c, `⚠️ ${err}`));
-    Object.assign(c, { name: copy.name, deadline: copy.deadline, announceAt: copy.announceAt, opensAt: copy.opensAt, requirements: copy.requirements });
+    Object.assign(c, { name: copy.name, deadline: copy.deadline, announceAt: copy.announceAt, opensAt: copy.opensAt, tryoutAt: copy.tryoutAt });
     delete c.openedShown;
     if (c.status === 'closed' && c.deadline && c.deadline > Date.now() && c.closedByDeadline && !L.canOpenApplications(c)) { c.status = 'open'; delete c.closedByDeadline; }
     store.save();
     Apply().refreshPanel(i.client, gid);
-    return U.show(i, roundScreen(i, c, '✅ Saved.'));
+    syncEvents(i, c);
+    return U.show(i, roundScreen(i, c, `✅ Saved.${c.tryoutAt && !c.test ? ' The tryout day is added to the server\'s Events within a minute.' : ''}`));
   }
   if (kind === 'cfaq') {
+    c.requirements = U.text(i, 'req');
     c.contact = U.text(i, 'contact');
     c.faq = U.text(i, 'faq');
     store.save();
