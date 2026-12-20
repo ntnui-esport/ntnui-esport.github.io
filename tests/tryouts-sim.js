@@ -462,6 +462,12 @@ const camp = (id) => St.campaign('G', id);
     await press(BOARD, `to:tretry:${c.id}`);
     check(!St.settings('G').teamVoiceCategoryId && chans[blue.voiceId].parentId === blue.categoryId && chans[blue.voiceId].overwrites.at(-1)?.allow?.ViewChannel === false, 'voice channel not moved back / not private again');
     check(/Teams announced/.test(JSON.stringify(Apply.panelMessage('G'))), 'public panel not completed');
+    // 🎮 Games: every running round side by side + one game in depth; the panel status lists every round
+    await press(BOARD, 'to:games'); check(/Games Overview/.test(txt(BOARD)), 'games overview did not open');
+    await press(BOARD, 'to:gamepick', { values: [c.id] });
+    check(/In Depth/.test(txt(BOARD)) && /Main roles/i.test(txt(BOARD)) && /Ranks/.test(txt(BOARD)), 'game in depth did not open');
+    await press(MGR, `to:game:${c.id}`); check(/In Depth/.test(txt(MGR)), 'manager could not open the game in depth');
+
     report.push('teams: drafts private ✓ · no player on two teams ✓ · competitive-only blocked until agreed ✓ · captains, subs, roles ✓ · only admins publish ✓ · failed onboarding → no announcement, retry without duplicates ✓ · roles, channels, welcome, announcement, private results ✓ · shared voice category: visible to all, team-only to join ✓');
   });
 

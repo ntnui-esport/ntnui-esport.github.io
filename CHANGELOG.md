@@ -3,6 +3,16 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 1.9.7 · Games overview + every round on the Tryouts Panel (December 2026)
+
+No `npm install`, no `npm run deploy`, nothing reset. Only `src` changed.
+
+- Fix: the Tryouts Panel only listed the first 3 running rounds, so a 4th game (League) was missing. It now lists
+  every running round, in game order.
+- New 🎮 **Games** button on the Tryouts Panel: every running round side by side (status, deadline, tryout time,
+  applicants), and per game an **In Depth** view: applicants by track and week, forms still being filled in, main and
+  second roles, rank spread and highest peak, tryout sessions, invitations, teams, and the game's staff role/channel.
+
 ## 1.9.6 · Apply like the inhouse registration (December 2026)
 
 No `npm install`, no `npm run deploy`, nothing reset. Only `src` changed.
