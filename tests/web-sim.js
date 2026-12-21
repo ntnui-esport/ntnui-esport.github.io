@@ -27,7 +27,7 @@ process.on('unhandledRejection', (e) => errors.push('UNHANDLED ' + (e?.stack ?? 
 global.fetch = async () => ({ status: 404, json: async () => null, text: async () => '', arrayBuffer: async () => new ArrayBuffer(0) });
 
 const S = path.join(ROOT, 'src') + '/';
-const store = require(S + 'store'); store.load(); require(S + 'util/brand').install();
+const store = require(S + 'store'); store.load(); { const B = require(S + 'util/brand'); B.install(); B.onDuplicate = (id) => errors.push(`two buttons share the id ${id} (Discord would refuse the message)`); }
 const { MessagePayload } = require(path.join(ROOT, 'node_modules/discord.js'));
 const tryouts = require(S + 'modules/tryouts');
 const St = require(S + 'modules/tryouts/state');

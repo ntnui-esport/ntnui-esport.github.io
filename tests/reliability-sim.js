@@ -21,7 +21,7 @@ process.on('unhandledRejection', (e) => errors.push('UNHANDLED ' + (e?.stack ?? 
 global.fetch = async () => ({ status: 404, json: async () => null, text: async () => '', arrayBuffer: async () => new ArrayBuffer(0) });
 
 const S = path.join(ROOT, 'src') + '/';
-const store = require(S + 'store'); store.load(); require(S + 'util/brand').install();
+const store = require(S + 'store'); store.load(); { const B = require(S + 'util/brand'); B.install(); B.onDuplicate = (id) => errors.push(`two buttons share the id ${id} (Discord would refuse the message)`); }
 const { MessagePayload, PermissionFlagsBits: PF } = require(path.join(ROOT, 'node_modules/discord.js'));
 const tryouts = require(S + 'modules/tryouts');
 const St = require(S + 'modules/tryouts/state');
@@ -34,6 +34,21 @@ const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(`
 
 const render = (p) => { const mp = new MessagePayload({ client: { options: { jsonTransformer: (x) => x } } }, p); mp.resolveBody(); return mp.body; };
 const limits = (where, b) => {
+  { const ids = new Set(); const walk = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(walk);
+    if (x.custom_id && x.type !== undefined && x.type !== 4) { if (ids.has(x.custom_id)) errors.push(`${where}: two components share the id ${x.custom_id}`); ids.add(x.custom_id); }
+    if (x.type === 2 && (x.label ?? '').length > 80) errors.push(`${where}: button label longer than 80`);
+    if (x.type >= 3 && x.type <= 8 && x.type !== 4) { // select menus: Discord's limits
+      const opts = x.options ?? []; const vals = new Set();
+      if (x.type === 3 && (opts.length > 25 || opts.length < 1)) errors.push(`${where}: select ${x.custom_id} has ${opts.length} options`);
+      for (const o of opts) { if (vals.has(o.value)) errors.push(`${where}: select ${x.custom_id} repeats the value ${o.value}`); vals.add(o.value);
+        if (!o.label || o.label.length > 100) errors.push(`${where}: select option label empty or > 100`); if ((o.description ?? '').length > 100) errors.push(`${where}: option description > 100`); if (String(o.value).length > 100) errors.push(`${where}: option value > 100`); }
+      if ((x.placeholder ?? '').length > 150) errors.push(`${where}: placeholder > 150`);
+      if (x.max_values != null && x.type === 3 && x.max_values > opts.length) errors.push(`${where}: select ${x.custom_id} max_values ${x.max_values} > ${opts.length} options`);
+      if (x.min_values != null && x.max_values != null && x.min_values > x.max_values) errors.push(`${where}: min_values > max_values`);
+    }
+    if (x.type === 2 && x.style === 5 && !/^https?:\/\//.test(x.url ?? '')) errors.push(`${where}: link button without a valid url`);
+    if (x.type === 2 && !x.label && !x.emoji) errors.push(`${where}: button with neither label nor emoji`);
+    for (const v of Object.values(x)) if (v && typeof v === 'object') walk(v); }; walk(b.components); }
   const rows = (cs) => (cs ?? []).forEach((r) => {
     if (r.type === 1 && r.components.length > 5) errors.push(`${where}: >5 in a row`);
     if (r.type === 1) for (const c of r.components) if (c.type === 3 && (c.options?.length > 25 || !c.options?.length || (c.max_values ?? 1) > c.options.length)) errors.push(`${where}: select with ${c.options?.length} options / max ${c.max_values}`);

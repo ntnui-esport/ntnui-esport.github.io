@@ -196,6 +196,36 @@ function titleCaseBody(body) {
 }
 
 let installed = false;
+/**
+ * Safety net: Discord refuses a whole message ("Invalid Form Body") when two buttons or menus share an id.
+ * A later duplicate button is dropped (an emptied row goes too) and reported, so the screen still opens.
+ * Tests set brand.onDuplicate to turn this into a failure, so the screens themselves get fixed.
+ */
+function dedupeIds(components) {
+  const seen = new Set();
+  const walk = (list) => {
+    const out = [];
+    for (const c of list) {
+      if (!c || typeof c !== 'object') { out.push(c); continue; }
+      const id = c.custom_id;
+      if (id && c.type !== 4) {
+        if (seen.has(id)) { try { module.exports.onDuplicate(id); } catch { /* */ } continue; }
+        seen.add(id);
+      }
+      if (Array.isArray(c.components)) {
+        c.components = walk(c.components);
+        if (c.type === 1 && !c.components.length) continue; // an action row with nothing left
+      }
+      if (c.accessory?.custom_id) { if (seen.has(c.accessory.custom_id)) { try { module.exports.onDuplicate(c.accessory.custom_id); } catch { /* */ } c.accessory.custom_id += ':dup'; } seen.add(c.accessory.custom_id); }
+      out.push(c);
+    }
+    return out;
+  };
+  const fixed = walk(components);
+  components.length = 0;
+  components.push(...fixed);
+}
+
 function install() {
   if (installed) return;
   installed = true;
@@ -235,6 +265,7 @@ function install() {
       const strip = (o) => (Array.isArray(o) ? o.map(strip) : o && typeof o === 'object' ? (Object.keys(o).forEach((k) => { o[k] = strip(o[k]); }), o) : typeof o === 'string' ? o.replace(/\u2060/g, '') : o);
       for (const k of ['content', 'embeds', 'components']) if (this.body[k] != null) this.body[k] = strip(this.body[k]);
     }
+    if (Array.isArray(this.body.components)) dedupeIds(this.body.components);
     const own = (this.options.files ?? []).map((f) => f?.name).filter(Boolean);
     const needed = referencedFiles([this.body.embeds ?? [], this.body.components ?? []]).filter((n) => !own.includes(n));
     if (needed.length) {
@@ -282,6 +313,7 @@ function bannerFor(kind) {
 const bannerStatus = () => BANNER_KINDS.map((kind) => ({ kind, custom: ['png', 'jpg'].some((e) => available[`banner-${kind}.${e}`]) }));
 
 module.exports = {
+  onDuplicate: (id) => console.warn(`[ui] two buttons with the id ${id}: the second one was left out`), dedupeIds,
   titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset, bannerFor, bannerStatus, BANNER_KINDS,
   // the Team Recruitment panel's own banner (falls back to the club banner if the picture is missing)
   RECRUIT_BANNER: available['recruitment-banner.jpg'] ? 'attachment://recruitment-banner.jpg' : BANNER };

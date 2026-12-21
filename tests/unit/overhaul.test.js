@@ -144,3 +144,25 @@ test('optional banners fall back gracefully when the file is missing', () => {
   for (const k of brand.BANNER_KINDS) assert.ok(brand.bannerFor(k) === null || typeof brand.bannerFor(k) === 'string' || typeof brand.bannerFor(k) === 'object', k);
   assert.ok(Array.isArray(brand.BANNER_KINDS) && brand.BANNER_KINDS.includes('board'));
 });
+
+test('a message with two buttons sharing an id is repaired instead of refused by Discord', () => {
+  const seen = [];
+  const keep = brand.onDuplicate; brand.onDuplicate = (id) => seen.push(id);
+  const comps = [{ type: 1, components: [{ type: 2, custom_id: 'a' }, { type: 2, custom_id: 'b' }] }, { type: 1, components: [{ type: 2, custom_id: 'a' }] }, { type: 1, components: [{ type: 2, custom_id: 'c' }] }];
+  brand.dedupeIds(comps);
+  brand.onDuplicate = keep;
+  assert.deepEqual(seen, ['a']);
+  assert.equal(comps.length, 2, 'the emptied row is removed');
+  assert.deepEqual(comps.flatMap((r) => r.components.map((c) => c.custom_id)), ['a', 'b', 'c']);
+});
+
+test('Board Inbox never repeats a navigation button as a shortcut', () => {
+  const store = require(path.join(SRC, 'store'));
+  const Inbox = require(path.join(SRC, 'modules', 'inbox'));
+  const g = store.guild('GI');
+  g.board = { panelChannelId: 'C', panelMessageId: 'M', panelBroken: { at: Date.now(), reason: 'message deleted' } };
+  g.tickets = { open: { T1: { userId: 'u', channelId: 'T1', openedAt: Date.now() - 5 * 86_400_000, claimedBy: 'x' } } };
+  const msg = Inbox.inboxMessage({ guilds: { cache: new Map() }, channels: { cache: new Map() } }, 'GI');
+  const ids = msg.components.flatMap((r) => r.toJSON().components.map((c) => c.custom_id).filter(Boolean));
+  assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(', ')}`);
+});

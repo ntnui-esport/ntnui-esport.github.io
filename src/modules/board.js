@@ -597,6 +597,7 @@ async function onButton(i) {
     if (action === 'wc') { wiz.delete(a); return i.update({ embeds: [new EmbedBuilder().setColor(colors.muted).setDescription('Cancelled — nothing was changed.')], components: [] }); }
     if (!st || st.userId !== i.user.id) return fail(i, 'This menu expired — open the action again from the panel.');
     const o = st.action.options.filter(isPicker)[st.step];
+    if (!o) return fail(i, 'This step is already done (double click or an old menu). Open the action again from the panel if you need to.');
     if (action === 'ws') st.values[o.name] = null;
     else if (o.type === 6) { st.values[o.name] = i.users?.first() ?? null; st.members[o.name] = i.members?.first() ?? null; }
     else if (o.type === 7) { const id = i.channels?.first()?.id; st.values[o.name] = id ? await i.client.channels.fetch(id).catch(() => i.channels.first()) : null; }
@@ -892,6 +893,7 @@ async function onModal(i) {
     const t = TEMPLATES[b] ?? TEMPLATES.blank;
     const title = i.fields.getTextInputValue('title').trim();
     const text = i.fields.getTextInputValue('text').trim();
+    if (!title || !text) return fail(i, 'The title and the message can\'t be empty. Nothing was sent.');
     await i.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
     const user = await i.client.users.fetch(a).catch(() => null);
     const sent = await user?.send({ embeds: [new EmbedBuilder().setColor(t.color).setTitle(`${t.emoji} ${title}`).setDescription(text)

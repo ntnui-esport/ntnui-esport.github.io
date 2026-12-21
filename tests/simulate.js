@@ -56,7 +56,7 @@ global.fetch = async (url, opts) => {
 };
 
 const S = path.join(ROOT, 'src') + '/';
-const store = require(S + 'store'); store.load(); require(S + 'util/brand').install();
+const store = require(S + 'store'); store.load(); { const B = require(S + 'util/brand'); B.install(); B.onDuplicate = (id) => errors.push(`two buttons share the id ${id} (Discord would refuse the message)`); }
 const { MessagePayload } = require(path.join(ROOT, 'node_modules/discord.js'));
 const modules = require(S + 'modules');
 const MAPS = require(S + 'modules/inhouse/maps');
@@ -66,7 +66,10 @@ const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(`
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── Render exactly like Discord would receive it, and check Discord's limits ──
-const render = (p) => { const mp = new MessagePayload({ client: { options: { jsonTransformer: (x) => x } } }, p); mp.resolveBody(); return mp.body; };
+const MODALS = new Map(); // every form the bot opened (for the crawler)
+const SEEN = new Map(); // every button / menu the bot ever showed → its JSON (for the crawler at the end)
+const collect = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(collect); if (x.custom_id && x.type !== 4 && !x.disabled && !SEEN.has(x.custom_id)) SEEN.set(x.custom_id, x); for (const v of Object.values(x)) if (v && typeof v === 'object') collect(v); };
+const render = (p) => { const mp = new MessagePayload({ client: { options: { jsonTransformer: (x) => x } } }, p); mp.resolveBody(); collect(mp.body.components); return mp.body; };
 const count = (cs) => (cs ?? []).reduce((n, c) => n + 1 + count(c.components) + (c.accessory ? 1 : 0), 0);
 const collectHeadings = (b) => {
   for (const e of b.embeds ?? []) if (e.title) headings.add(e.title);
@@ -84,6 +87,24 @@ const checkLimits = (where, body) => {
   if ((body.content ?? '').length > 2000) errors.push(`${where}: content > 2000`);
   const rows = (cs) => (cs ?? []).forEach((r) => { if (r.type === 1 && r.components.length > 5) errors.push(`${where}: >5 buttons in a row`); if (r.type === 17) rows(r.components); });
   rows(body.components);
+  // like Discord: every button/menu id in one message must be unique, ids ≤ 100 chars, labels ≤ 80 chars
+  const ids = new Set();
+  const walk = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(walk);
+    if (x.custom_id && x.type !== undefined && x.type !== 4) { if (ids.has(x.custom_id)) errors.push(`${where}: two components share the id ${x.custom_id} (Discord: Invalid Form Body)`); ids.add(x.custom_id); if (x.custom_id.length > 100) errors.push(`${where}: id longer than 100`); }
+    if (x.type === 2 && (x.label ?? '').length > 80) errors.push(`${where}: button label longer than 80`);
+    if (x.type >= 3 && x.type <= 8 && x.type !== 4) { // select menus: Discord's limits
+      const opts = x.options ?? []; const vals = new Set();
+      if (x.type === 3 && (opts.length > 25 || opts.length < 1)) errors.push(`${where}: select ${x.custom_id} has ${opts.length} options`);
+      for (const o of opts) { if (vals.has(o.value)) errors.push(`${where}: select ${x.custom_id} repeats the value ${o.value}`); vals.add(o.value);
+        if (!o.label || o.label.length > 100) errors.push(`${where}: select option label empty or > 100`); if ((o.description ?? '').length > 100) errors.push(`${where}: option description > 100`); if (String(o.value).length > 100) errors.push(`${where}: option value > 100`); }
+      if ((x.placeholder ?? '').length > 150) errors.push(`${where}: placeholder > 150`);
+      if (x.max_values != null && x.type === 3 && x.max_values > opts.length) errors.push(`${where}: select ${x.custom_id} max_values ${x.max_values} > ${opts.length} options`);
+      if (x.min_values != null && x.max_values != null && x.min_values > x.max_values) errors.push(`${where}: min_values > max_values`);
+    }
+    if (x.type === 2 && x.style === 5 && !/^https?:\/\//.test(x.url ?? '')) errors.push(`${where}: link button without a valid url`);
+    if (x.type === 2 && !x.label && !x.emoji) errors.push(`${where}: button with neither label nor emoji`);
+    for (const v of Object.values(x)) if (v && typeof v === 'object') walk(v); };
+  walk(body.components);
   if (JSON.stringify(body).includes('⁠')) errors.push(`${where}: invisible title marker left in the message`);
 };
 
@@ -117,8 +138,8 @@ const I = (u, extra = {}) => ({ guildId: 'G', guild, client, user: { id: u, user
   reply: async function (p) { const b = render(p); checkLimits('reply', b); this.replied = true; last[u] = JSON.stringify(b); return { id: 'r' }; },
   editReply: async function (p) { const b = render(p); checkLimits('editReply', b); last[u] = JSON.stringify(b); },
   update: async function (p) { const b = render(p); checkLimits('update', b); this.replied = true; last[u] = JSON.stringify(b); },
-  followUp: async (p) => { last[u] = JSON.stringify(render(p)); }, deferUpdate: async function () { this.deferred = true; }, deferReply: async function () { this.deferred = true; },
-  showModal: async (m) => { last[u + ':modal'] = m.toJSON(); }, ...extra });
+  followUp: async (p) => { const b = render(p); checkLimits('followUp', b); last[u] = JSON.stringify(b); }, deferUpdate: async function () { this.deferred = true; }, deferReply: async function () { this.deferred = true; },
+  showModal: async (m) => { const j = m.toJSON(); last[u + ':modal'] = j; if (!MODALS.has(j.custom_id)) MODALS.set(j.custom_id, j); }, ...extra });
 const fields = (map, selects = {}) => ({ getTextInputValue: (k) => { if (!(k in map)) throw new Error('no field ' + k); return map[k]; }, getStringSelectValues: (k) => selects[k] ?? [] });
 const msgText = (u) => (last[u] ?? '').replace(/\\n/g, ' ');
 const ID = (k) => '2000000000000000' + String(k).padStart(2, '0'); const P = [...Array(24).keys()].map(ID);
@@ -162,6 +183,13 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
     if (!/pn:hub:inhouse/.test(pj) || !/pn:hub:aktiv/.test(pj)) errors.push('board panel: shortcuts to the Inhouse / aktivHverdag panels missing');
     if (/bd:open:ih|bd:open:ak/.test(pj)) errors.push('board panel still shows inhouse / aktivHverdag screens itself');
     // quick actions
+    { // a broken panel and an old open ticket give shortcuts that are also navigation buttons: never twice in one message
+      const g = store.guild('G'); const bd = (g.board ??= {});
+      const keep = { ...bd }; bd.panelChannelId ??= 'BOARDCH'; bd.panelMessageId ??= 'm0'; bd.panelBroken = { at: Date.now(), reason: 'message deleted' };
+      (g.tickets ??= {}).open ??= {}; g.tickets.open.TKSIM = { userId: P[7], channelId: 'TKSIM', openedAt: Date.now() - 4 * 86_400_000, claimedBy: 'S' };
+      await board.onButton(I('S', { customId: 'bd:inbox' }));
+      g.board = keep; delete g.tickets.open.TKSIM;
+    }
     await board.onButton(I('S', { customId: 'bd:inbox' })); if (!/Board Inbox/.test(msgText('S'))) errors.push('board inbox did not open: ' + msgText('S').slice(0, 100));
     await board.onButton(I('S', { customId: 'bd:lookuppick', users: coll([{ id: P[0], username: 'p0', createdTimestamp: Date.now() - 1e10, displayAvatarURL: () => null }]) }));
     if (!/Inhouses/.test(msgText('S'))) errors.push('member lookup did not show inhouse info: ' + msgText('S').slice(0, 150));
@@ -1579,6 +1607,71 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     errors.splice(n0, errors.filter((e, k) => k >= n0 && /db\.json was unreadable/.test(e)).length); // that message is expected here
     if (store.guildIds().length !== before || !store.guildIds().length) errors.push('a broken db.json was not restored from the backup');
     store.flush();
+  });
+
+  // ── Crawler: press every button and menu the bot showed during this run (as a board member), like a curious admin.
+  // Nothing may crash, and every click must get an answer (otherwise Discord shows "This interaction failed").
+  await step('crawl', async () => {
+    const SKIP = /^(bd:(season|seasonform|restart|shutdown)|bk:(restore|go)|cc:(wipe|reset)|ih:dm)/; // whole-season / restart actions: tested on their own above
+    let pressed = 0; const silent = []; const crashed = [];
+    for (const who of [P[5], 'S']) { // first a normal member (must be refused politely), then a board member
+    const done = new Set();
+    for (let round = 0; round < (who === 'S' ? 3 : 1); round++) {
+      for (const [id, c] of [...SEEN]) {
+        if (done.has(id) || SKIP.test(id) || c.style === 5) continue;
+        done.add(id);
+        const prefix = id.split(':')[0];
+        const m = modules.find((x) => x.prefix === prefix);
+        if (!m) { errors.push(`crawl: ${id} belongs to no module (old button)`); continue; }
+        const extra = { customId: id, isButton: () => c.type === 2, isAnySelectMenu: () => c.type !== 2, isModalSubmit: () => false, isStringSelectMenu: () => c.type === 3, isUserSelectMenu: () => c.type === 5, isRoleSelectMenu: () => c.type === 6, isChannelSelectMenu: () => c.type === 8 };
+        if (c.type === 3) extra.values = [c.options?.find((o) => !o.default)?.value ?? c.options?.[0]?.value].filter(Boolean);
+        if (c.type === 5) { extra.values = [P[11]]; extra.users = coll([{ id: P[11], bot: false, username: P[11] }]); extra.members = coll([mem(P[11])]); }
+        if (c.type === 6) { extra.values = ['STAFF']; extra.roles = coll([{ id: 'STAFF', name: 'Staff', position: 1 }]); }
+        if (c.type === 8) { extra.values = ['CRAWLCH']; extra.channels = coll([getCh('CRAWLCH')]); }
+        const it = I(who, extra);
+        let answered = false;
+        for (const k of ['reply', 'update', 'deferReply', 'deferUpdate', 'showModal', 'editReply']) { const f = it[k]; it[k] = async function (...a) { answered = true; return f.apply(this, a); }; }
+        const n0 = errors.length;
+        try {
+          await Promise.race([m.onButton(it), wait(4000).then(() => { throw new Error('took longer than 4 s'); })]);
+        } catch (e) { crashed.push(`${id} (as ${who === 'S' ? 'board' : 'member'}): ${String(e?.message ?? e).split('\n')[0]}`); }
+        pressed++;
+        if (!answered && !crashed.some((x) => x.startsWith(id + ' '))) silent.push(`${id} (as ${who === 'S' ? 'board' : 'member'})`);
+        for (const e of errors.splice(n0)) errors.push(`crawl ${id}: ${e}`);
+      }
+    }
+    }
+    for (const x of crashed) errors.push(`crawl: pressing ${x}`);
+    for (const x of silent) warns.push(`crawl: ${x} gave no answer (Discord would say "This interaction failed")`);
+    report.push(`crawler: pressed ${pressed} different buttons and menus · ${crashed.length} crashed · ${silent.length} without an answer`);
+  });
+  // Every form the bot opened, sent back with nonsense and with empty answers: must be refused politely, never crash.
+  await step('crawl-forms', async () => {
+    let sent = 0; const crashed = []; const silent = [];
+    const inputs = (j) => { const out = []; const walk = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(walk); if (x.custom_id && (x.type === 4 || x.type === 3 || x.type === 5)) out.push(x); for (const v of Object.values(x)) if (v && typeof v === 'object') walk(v); }; walk(j.components); return out; };
+    for (const [id, j] of [...MODALS]) {
+      const m = modules.find((x) => x.prefix === id.split(':')[0]);
+      if (!m?.onModal || /^(bd:seasonform|bk:)/.test(id)) continue;
+      for (const kind of ['nonsense', 'empty', 'long']) {
+        const vals = {}; const sel = {};
+        for (const x of inputs(j)) {
+          if (x.type === 4) vals[x.custom_id] = kind === 'empty' ? '' : kind === 'long' ? '=1+1 '.repeat(Math.ceil((x.max_length ?? 4000) / 5)).slice(0, x.max_length ?? 4000) : 'zz?! -5';
+          else sel[x.custom_id] = kind === 'empty' ? [] : [x.options?.[0]?.value].filter(Boolean);
+        }
+        const flds = { getTextInputValue: (k) => { if (!(k in vals)) throw new Error(`no field ${k}`); return vals[k]; }, getStringSelectValues: (k) => sel[k] ?? [], getSelectedUsers: () => (kind === 'empty' ? null : coll([{ id: P[11], tag: P[11], username: P[11], bot: false }])), getUploadedFiles: () => null };
+        const it = I('S', { customId: id, fields: flds, isModalSubmit: () => true, isButton: () => false, isAnySelectMenu: () => false });
+        let answered = false;
+        for (const k of ['reply', 'update', 'deferReply', 'deferUpdate', 'showModal', 'editReply']) { const f = it[k]; it[k] = async function (...a) { answered = true; return f.apply(this, a); }; }
+        const n0 = errors.length; let bad = false;
+        try { await Promise.race([m.onModal(it), wait(4000).then(() => { throw new Error('took longer than 4 s'); })]); } catch (e) { bad = true; crashed.push(`${id} (${kind}): ${String(e?.message ?? e).split('\n')[0]}`); }
+        sent++;
+        if (!answered && !bad) silent.push(`${id} (${kind})`);
+        for (const e of errors.splice(n0)) errors.push(`crawl form ${id} (${kind}): ${e}`);
+      }
+    }
+    for (const x of crashed) errors.push(`crawl: form ${x}`);
+    for (const x of silent) errors.push(`crawl: form ${x} gave no answer`);
+    report.push(`forms: ${MODALS.size} forms sent back ${sent} times with nonsense, empty and over-long answers · ${crashed.length} crashed · ${silent.length} unanswered`);
   });
 
   out(report.join('\n'));
