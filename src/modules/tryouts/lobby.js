@@ -99,6 +99,22 @@ function warnings(c, s, g, gid = null) {
 }
 
 /** Who can be picked, with the manager's filter. Already-assigned players stay pickable (to move or swap them). */
+/**
+ * Rotation indicator (2.1): how many started games in a row this checked-in player has sat out in this session since
+ * their last game (or since they checked in). Information only.
+ */
+function satOut(s, uid) {
+  const started = Object.values(s.games ?? {}).filter((g) => ['published', 'done'].includes(g.status)).sort((a, b) => a.no - b.no);
+  let n = 0;
+  for (let k = started.length - 1; k >= 0; k--) {
+    const g = started[k];
+    if ([0, 1].some((side) => Object.values(g.teams?.[side] ?? {}).includes(uid))) break;
+    const inAt = typeof s.checkedIn?.[uid] === 'number' ? s.checkedIn[uid] : s.checkedIn?.[uid]?.at;
+    if (inAt && g.publishedAt && g.publishedAt < inAt) break; // they weren't here yet
+    n++;
+  }
+  return n;
+}
 function candidates(c, s, g, filter, slot) {
   const counts = playCounts(c);
   const busy = Sessions().busyPlayers(s, g.no);
@@ -163,8 +179,9 @@ function builderScreen(i, c, s, g, top) {
   // 🎮 playing now · 🟢 checked in · ✅ confirmed · ⏳ invited, no answer · ⚪ other
   const playerOpts = cands.map(({ a, played, planned, busy, here }) => {
     const inv = s.invites[a.uid]?.status;
+    const out = s.checkedIn[a.uid] && !busy && !here ? satOut(s, a.uid) : 0;
     return {
-      label: `${a.name}${here ? ' (in this game)' : ''} · ${played} played${planned ? `, ${planned} upcoming` : ''}`, value: a.uid,
+      label: `${a.name}${here ? ' (in this game)' : ''} · ${played} played${planned ? `, ${planned} upcoming` : ''}${out >= 2 ? ` · sat out ${out}` : ''}`, value: a.uid,
       emoji: busy ? '🎮' : s.checkedIn[a.uid] ? '🟢' : inv === 'confirmed' ? '✅' : inv === 'pending' ? '⏳' : '⚪',
       description: `${S.shortRank(a.current)} · peak ${S.shortRank(a.peak)} · ${roleLabel(c.game, a.primary)}/${roleLabel(c.game, a.secondary)}${busy ? ` · playing G${busy}` : s.checkedIn[a.uid] ? ' · checked in' : inv === 'confirmed' ? ' · confirmed' : ''}`,
     };
@@ -309,12 +326,13 @@ function rotationScreen(i, c, sid, page = 0) {
   const lines = [];
   if (!list.length) lines.push('Nobody has been put in a game yet.');
   for (const x of list.slice(page * PER, (page + 1) * PER)) {
-    const flag = x.games.length === 0 ? '🟠 ' : x.games.length < avg - 1 ? '🟡 ' : '';
+    const out = s && s.checkedIn?.[x.u] ? satOut(s, x.u) : 0;
+    const flag = `${x.games.length === 0 ? '🟠 ' : x.games.length < avg - 1 ? '🟡 ' : ''}${out >= 2 ? `⏳${out} ` : ''}`;
     const gs = x.games.map((t) => `${s ? '' : `#${t.ss.no}`}G${t.g.no}${SIDE_EMOJI[t.side]}${Manage().slotLabel(c, t.slot)}${t.g.status === 'done' ? '✓' : '○'}`).join(' ');
     lines.push(`${flag}**${x.a.name}** · ${S.shortRank(x.a.current)} · ${roleLabel(c.game, x.a.primary)}/${roleLabel(c.game, x.a.secondary)} · ${x.done} played\n-# ${gs || 'no games yet'}`);
   }
   const all = S.sessionsSorted(c);
-  return U.screen(U.note(`🔄 Player Rotation · ${s ? `Session #${s.no}` : 'All Sessions'}`, lines, 'info', `✓ played · ○ upcoming · 🟠 no games · 🟡 clearly fewer than average (${avg.toFixed(1)}). Information only: nothing is assigned automatically.`), [
+  return U.screen(U.note(`🔄 Player Rotation · ${s ? `Session #${s.no}` : 'All Sessions'}`, lines, 'info', `✓ played · ○ upcoming · 🟠 no games · 🟡 clearly fewer than average (${avg.toFixed(1)})${s ? ' · ⏳N sat out the last N games' : ''}. Information only: nothing is assigned automatically.`), [
     all.length ? U.menu(`to:rotpick:${c.id}`, 'Which session?', [{ label: 'All sessions', value: 'all', default: !s }, ...all.slice(-24).map((x) => ({ label: `Session #${x.no} · ${Sessions().fmtDate(x.start)}`, value: x.id, default: s?.id === x.id }))]) : null,
     U.buttons([[`to:rotpage:${c.id}:${s?.id ?? 'all'}:${page - 1}`, 'Previous', '◀️', ButtonStyle.Secondary, page <= 0], [`to:rotpage:${c.id}:${s?.id ?? 'all'}:${page + 1}`, 'Next', '▶️', ButtonStyle.Secondary, page >= pages - 1], s ? [`to:s:${c.id}:${s.id}`, 'Back to Session', null, ButtonStyle.Secondary] : [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
   ]);
@@ -346,7 +364,8 @@ async function onButton(i, parts) {
     store.save();
     return U.show(i, builderScreen(i, c, s, g, `➕ Game ${pad(g.no)} created as a draft. Fill the slots, then **Publish Game**.`));
   }
-  const g = s.games[action === 'gopen' ? i.values?.[0] : gno];
+  if (action === 'gopen' && U.turnPage(i)) return U.show(i, Sessions().sessionScreen(i, c, s));
+  const g = s.games[action === 'gopen' ? U.picked(i)[0] : gno];
   if (!g) return U.show(i, Sessions().sessionScreen(i, c, s, '⚠️ That game no longer exists.'));
   const key = `${gid}:${c.id}:${s.id}:${g.no}`;
   return withLock(key, async () => {
@@ -516,4 +535,4 @@ async function onModal(i, parts) {
   return null;
 }
 
-module.exports = { GAME_STATUS, filled, playersOf, working, hasEdits, publishGame, newGame, playCounts, warnings, candidates, builderScreen, gameCard, ensureVoice, movePlayers, finishGame, rotationScreen, onButton, onModal };
+module.exports = { satOut, GAME_STATUS, filled, playersOf, working, hasEdits, publishGame, newGame, playCounts, warnings, candidates, builderScreen, gameCard, ensureVoice, movePlayers, finishGame, rotationScreen, onButton, onModal };

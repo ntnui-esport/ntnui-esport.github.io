@@ -3,6 +3,38 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.1.0 · Stability before January recruitment (December 2026)
+
+Full report, tests and what to check on the live server: docs/RELEASE-2.1.0.md.
+
+Fixes
+- Bulk invitations / "mark reviewed": each preview has its own single-use button; if anything changed since the
+  preview, nothing happens and an updated preview is shown.
+- Invitations are saved before any DM, every person is re-checked right before their DM, and cancelling or moving the
+  session mid-way stops the rest. Results say delivered / DMs closed / skipped (why) / replaced / already invited.
+- Save first, then act: announcements, invitations, reminders, ticket deletion and EVOLLEY board posts never go out
+  when saving fails; after a restart, half-finished ones are checked or reported, never sent twice.
+- Tickets are only deleted when the full transcript is saved in the log channel; otherwise they are kept with
+  Try Closing Again / Archive Instead. Failed deletions are retried.
+- "Thinking…" no longer blocks forms or turns private answers on public panels into panel edits.
+- The duplicate-button safety net no longer invents ids; the duplicates it found are fixed (incl. the tryouts
+  dashboard in the Applications stage).
+- Panels: a restart while posting never leaves two panels; old copies that couldn't be removed are tracked and
+  can be removed from the Panel Directory.
+- Announcement builder: double clicks post once, scheduled posts can be edited or cancelled, unclear Discord answers
+  are checked in the channel instead of re-sent.
+- Membership sync reports failed look-ups, a missing role and failed role changes separately.
+- No more silently cut lists in recruitment and announcements (pages and "… and N more").
+- Inhouse queue: switching role keeps your place.
+
+New (optional, decisions always stay with the managers)
+- Recruitment: ⚖️ Compare, 📌 Shortlist, 📋 Evaluation (free text, five criteria), rotation "sat out N",
+  ⚠️ clash warnings between games, 🗒️ handover notes, 📊 attendance report (+ spreadsheet columns), ↩️ returning
+  players from Team Check-In, ✅ Before Announcing checklist.
+- Board Inbox: take / release / snooze items. Bot Health: "Needs a hand" list with Save Now and Retry Ticket Deletion.
+- New test suite tests/stability-sim.js (160 applicants, two managers, failed saves, restarts).
+- No `npm install`, no `npm run deploy`.
+
 ## 2.0.2 · Fixes after the first live test (December 2026)
 
 - **Board Inbox** failed with "Something went wrong" (Discord: Invalid Form Body) when a shortcut was the same button as

@@ -19,7 +19,8 @@ const INVITE = { pending: 'Invited (no answer)', confirmed: 'Confirmed', resched
 function rows(c, list, { internal = false } = {}) {
   const g = GAMES[c.game];
   const head = ['Name', 'Discord username', 'Discord id', 'Game account', 'Profile link', 'Track', 'Main role', 'Second role', 'Current rank', 'Season peak',
-    'Free days', 'Commitment', 'Can attend sessions', 'Status', 'Invitation', 'Invited to session', 'Checked in', 'Trial games played', 'Team (draft or final)', 'Team published', 'Applied (UTC)'];
+    'Free days', 'Commitment', 'Can attend sessions', 'Status', 'Invitation', 'Invited to session', 'Checked in', 'Trial games played', 'Team (draft or final)', 'Team published', 'Applied (UTC)',
+    'Sessions attended', 'No-shows', 'Shortlisted'];
   if (internal) head.push('Recommendation (internal)', 'Decision pending', 'Observations (internal)');
   const out = [head];
   for (const a of list) {
@@ -34,7 +35,9 @@ function rows(c, list, { internal = false } = {}) {
       (a.sessionAvail ?? []).map((sid) => (c.sessions[sid] ? `#${c.sessions[sid].no}` : null)).filter(Boolean).join(', '),
       S.stage(c, a).label, inv ? (INVITE[inv.invite.status] ?? inv.invite.status) : '', inv ? `#${inv.session.no}` : '', checked ? 'Yes' : 'No',
       S.trialsOf(c, a.uid).filter((t) => t.done).length, team?.name ?? '', team && c.announcement?.publishedAt ? 'Yes' : 'No', iso(a.submittedAt)];
-    if (internal) row.push(a.rec ? S.REC[a.rec]?.label ?? a.rec : '', a.decision === 'pending' ? 'Yes' : '', (a.notes ?? []).map((n) => `${iso(n.at)}${n.where ? ` (${n.where})` : ''}: ${n.text}`).join(' | '));
+    const p = require('./insights').participation(c, a.uid);
+    row.push(p.attended, p.noShow, a.shortlist ? 'Yes' : '');
+    if (internal) row.push(a.rec ? S.REC[a.rec]?.label ?? a.rec : '', a.decision === 'pending' ? 'Yes' : '', (a.notes ?? []).map((n) => `${iso(n.at)}${n.kind === 'eval' ? ' [evaluation]' : ''}${n.where ? ` (${n.where})` : ''}: ${n.text}`).join(' | '));
     out.push(row);
   }
   return out;

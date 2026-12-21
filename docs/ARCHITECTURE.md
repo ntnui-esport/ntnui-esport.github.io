@@ -192,6 +192,11 @@ docs/WEBSITE.md.
 | `src/modules/directory.js` (`pd`) | Panel Directory (every posted panel, where, permissions, Refresh / Repair / Jump) and the Setup Checklist. |
 | `src/modules/announce.js` (`an`) | Announcement builder: templates, preview, role ping, scheduling (sent exactly once, even across restarts). |
 | `src/modules/inhouse/hub.js` | My Inhouse: registration, queue status and why you can't join, current match, position, Studiepoeng. |
+| `src/modules/tryouts/insights.js` | 2.1 manager helpers: compare, shortlist, evaluation, handover, attendance, returning players, clash warnings, Before Announcing checklist. Information only, never decides. |
+| `src/modules/tryouts/sessions.js` `sendInvites()` | Save all invites first (rollback on failure), then re-check each person before their DM; one run per session; `recoverQueued()` after restarts. |
+| `src/modules/tryouts/manage.js` bulk | Single-use action ids + fingerprint of the previewed list; a changed list gives a new preview. |
+| `src/modules/tickets.js` `closeNow()` | Delete a ticket only after the complete transcript is in the log channel; `settings.closing` jobs retried by `tick()`. |
+| `src/util/defer.js` `autoDefer()` | "Thinking…" for slow handlers without blocking modals; private stays private, V2 flag kept. |
 | `src/modules/tryouts/export.js` | Applicant spreadsheet (internal observations only for Recruitment Admins). |
 | `src/util/brand.js` `bannerFor()` | Optional feature banners from `assets/banners/` with fallbacks (docs/ASSETS.md). |
 

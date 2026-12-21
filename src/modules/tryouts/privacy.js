@@ -22,7 +22,7 @@
 const store = require('../../store');
 const S = require('./state');
 
-const APP_PERSONAL = ['account', 'experience', 'extra', 'days', 'sessionAvail', 'notes', 'updates', 'verified', 'current', 'peak', 'commitment', 'username', 'rec', 'direct', 'primary', 'secondary', 'contact'];
+const APP_PERSONAL = ['account', 'experience', 'extra', 'days', 'sessionAvail', 'notes', 'updates', 'verified', 'current', 'peak', 'commitment', 'username', 'rec', 'direct', 'primary', 'secondary', 'contact', 'shortlist'];
 
 /** Anonymous numbers for a round, kept after personal data is gone. */
 function aggregate(c) {
@@ -78,6 +78,7 @@ async function purgeCampaign(client, c, by) {
   const drafts = Object.keys(c.drafts ?? {}).length;
   c.drafts = {};
   scrubInvites(c);
+  delete c.handover; // free-text notes between managers can name people
   const lines = (c.log ?? []).length;
   c.log = [{ at: Date.now(), by, text: `personal data deleted (${lines} history lines removed)` }];
   const msgs = await deleteStaffMessages(client, c);

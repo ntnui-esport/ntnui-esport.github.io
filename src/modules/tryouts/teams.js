@@ -318,7 +318,7 @@ function announceScreen(i, c, top) {
   } else {
     lines.push(`**${Object.keys(c.teams).length} teams** · ${Object.values(c.teams).reduce((n, t) => n + t.members.length, 0)} players · ${unassigned(c).length} applicants not placed`);
     lines.push('', blocks.length ? '⛔ **Fix these before publishing:**' : '✅ **Ready to publish.**');
-    lines.push(...issues.slice(0, 15).map((x) => `${x.level === 'block' ? '⛔' : '⚠️'} ${x.text}`));
+    lines.push(...U.capLines(issues.map((x) => `${x.level === 'block' ? '⛔' : '⚠️'} ${x.text}`), 15, (n) => `-# … and **${n} more** to check (fix the ones above first; the list updates).`));
     if (p?.status === 'failed' && p.errors?.length) lines.push('', '**Last try stopped before anything was revealed:**', ...p.errors.slice(0, 8).map((x) => `⚠️ ${x}`), '-# Fix it and press Publish again: prepared roles and channels are reused, never duplicated.');
     lines.push('', `**Publishing will:** 1) check my permissions, the channels and every player, 2) prepare each team's own private category with a team chat, voice channel and role (or reuse the ones linked with 🔗 Link Existing), hidden until the announcement, 3) check every team is ready, and only then 4) post the announcement ${c.test ? 'in the managers\' channel (test round: never in public)' : S.settings(i.guildId).announceChannelId ? `in <#${S.settings(i.guildId).announceChannelId}>` : '(⛔ set the announcement channel in 🧰 Setup first)'}, open the team channels, give players their role, welcome each team and message everyone else privately.`);
   }
@@ -330,7 +330,8 @@ function announceScreen(i, c, top) {
       done ? [`to:tretry:${c.id}`, 'Check & Fix Team Channels', '🔧', ButtonStyle.Secondary, !admin || busy]
         : stuck ? [`to:tpubyes:${c.id}`, 'Resume Publishing', '▶️', ButtonStyle.Success, !admin]
           : [`to:tpubask:${c.id}`, 'Publish Teams', '📣', ButtonStyle.Success, !admin || busy || blocks.length > 0 || noChannel],
-      [`to:tf:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+      done ? null : [`to:cl:${c.id}`, 'Before Announcing', '✅', ButtonStyle.Secondary],
+      [`to:tf:${c.id}`, 'Back', null, ButtonStyle.Secondary]].filter(Boolean)),
     done || canStop ? U.buttons([
       ...(done ? [[`to:tra:${c.id}`, `Role Assignments${unresolved.length ? ` (${unresolved.length})` : ''}`, '🧾', unresolved.length ? ButtonStyle.Primary : ButtonStyle.Secondary]] : []),
       ...(canStop ? [[`to:tpubstop:${c.id}`, 'Stop & Unlock Rosters', '✋', ButtonStyle.Danger]] : [])]) : null,
@@ -351,7 +352,7 @@ function playerMessagesPreview(c) {
     `**⏳ Still being decided (${groups.pending.length})**`, '-# Applicants marked "decision pending" or "needs another look".', `> ${Pub().resultText(c, { outcome: 'pending' }, null)}`, '',
     `**💜 Not placed this round (${groups.notplaced.length})**`, `> ${Pub().resultText(c, { outcome: 'notplaced' }, null)}`,
   ];
-  if (groups.pending.length) lines.push('', `Still being decided: ${groups.pending.map((a) => a.name).slice(0, 15).join(', ')}${groups.pending.length > 15 ? '…' : ''}`);
+  if (groups.pending.length) lines.push('', `Still being decided (${groups.pending.length}): ${U.nameList(groups.pending.map((a) => a.name), 900)}`);
   return U.screen(U.note(`✉️ Player Messages · ${GAMES[c.game].short}`, lines, 'info', 'PREVIEW · only you can see this. Sent privately once, when the teams are published. Notes and observations are never included.'));
 }
 
@@ -440,8 +441,9 @@ async function onButton(i, parts) {
     const blocks = allIssues(c).filter((x) => x.level === 'block');
     if (blocks.length) return U.show(i, announceScreen(i, c, '⛔ Fix the problems first.'));
     const n = Object.values(c.teams).reduce((k, t) => k + t.members.length, 0);
-    return U.say(i, '📣 Publish the Final Teams?', [`I'll check everything first and prepare **${Object.keys(c.teams).length} teams** in secret. Only when every team is ready do I post the joint announcement${c.test ? ' (test: in the managers\' channel)' : ''}, give **${n} players** their role, open the team channels and message **${unassigned(c).length}** applicants who weren't placed.`, '', 'Rosters are locked while this runs. Once the announcement is out it can\'t be undone from here.'], 'warn',
-      [U.buttons([[`to:tpubyes:${c.id}`, 'Yes, Publish', '📣', ButtonStyle.Success], [`to:tann:${c.id}`, 'Not Yet', null, ButtonStyle.Secondary]])]);
+    const open = require('./insights').checklist(gid, c).filter((x) => !x.ok);
+    return U.say(i, '📣 Publish the Final Teams?', [...(open.length ? [`⬜ **${open.length} reminder${open.length === 1 ? '' : 's'} from the Before Announcing checklist:** ${open.map((x) => x.text).join(' · ')}`, ''] : ['✅ Before Announcing checklist: everything looks ready.', '']), `I'll check everything first and prepare **${Object.keys(c.teams).length} teams** in secret. Only when every team is ready do I post the joint announcement${c.test ? ' (test: in the managers\' channel)' : ''}, give **${n} players** their role, open the team channels and message **${unassigned(c).length}** applicants who weren't placed.`, '', 'Rosters are locked while this runs. Once the announcement is out it can\'t be undone from here.'], 'warn',
+      [U.buttons([[`to:tpubyes:${c.id}`, 'Yes, Publish', '📣', ButtonStyle.Success], [`to:cl:${c.id}`, 'Open the Checklist', '✅', ButtonStyle.Secondary], [`to:tann:${c.id}`, 'Not Yet', null, ButtonStyle.Secondary]])]);
   }
   if (action === 'tpubyes' || action === 'tretry') {
     if (action === 'tpubyes' && !done && !Pub().interrupted(c) && allIssues(c).some((x) => x.level === 'block')) return U.show(i, announceScreen(i, c, '⛔ Fix the problems first.'));

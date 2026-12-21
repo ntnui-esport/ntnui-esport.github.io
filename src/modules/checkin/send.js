@@ -156,7 +156,11 @@ async function ask(client, gid, x) {
 async function remind(client, gid, x, kind = 'manual', ctx = null) {
   const out = { dms: 0, failed: 0, chats: 0, waiting: 0, skipped: 0 };
   const auto = kind !== 'manual';
-  if (auto) { x.reminders[kind] = x.reminders[kind] && x.reminders[kind] !== 'sending' ? x.reminders[kind] : 'sending'; store.flush(); }
+  if (auto) {
+    const was = x.reminders[kind];
+    x.reminders[kind] = was && was !== 'sending' ? was : 'sending';
+    if (!store.flush()) { x.reminders[kind] = was; return { ...out, error: 'saving failed, so no reminders were sent (they go out once saving works again)' }; }
+  }
   for (const t of Object.values(x.teams)) {
     if (ctx && !ctx.alive()) { store.save(); return out; } // stopped by the scheduler: the rest goes out on the next run
     const waiting = S.activePlayers(t).filter(([, p]) => !p.answer).map(([uid]) => uid);

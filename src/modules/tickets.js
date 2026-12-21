@@ -320,6 +320,11 @@ async function onButton(i) {
     return closeTicket(i, r?.[1] ?? 'Resolved');
   }
 
+  if (action === 'archive') {
+    if (!isStaff(i.member, settings, type.boardOnly)) return fail(i, 'Only staff can archive tickets.');
+    return archiveTicket(i, settings, ticket);
+  }
+
   if (action === 'cancelclose') {
     return i.update({ embeds: [new EmbedBuilder().setColor(colors.muted).setDescription('Close cancelled.')], components: [] });
   }
@@ -411,27 +416,46 @@ async function openTicket(i, type, answers) {
 }
 
 // ── Closing + transcript ────────────────────────────────────
-async function buildTranscript(channel) {
+// 2.1 rules: a ticket channel is only ever deleted when its COMPLETE transcript is saved in the log channel AND the
+// "closed" state is saved to disk. A failed history fetch is retried and never mistaken for the start of the
+// conversation; a conversation longer than the limit, a missing log channel or a failed upload keeps the channel (staff
+// can then archive it: closed, member removed, nothing deleted). A channel that couldn't be deleted (missing
+// permission, Discord down, or a restart during the 5-second countdown) is retried by the tick and reported.
+const MAX_MESSAGES = 10_000;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** → { text, complete, count, problem } (complete = every message from the very first one is in the text) */
+async function buildTranscript(channel, { tries = 3, pause = 1500 } = {}) {
   const all = [];
   let before;
-  while (all.length < 5000) {
-    const batch = await channel.messages.fetch({ limit: 100, before }).catch(() => null);
-    if (!batch?.size) break;
+  let complete = false;
+  let problem = null;
+  while (all.length < MAX_MESSAGES) {
+    let batch = null;
+    let lastErr = null;
+    for (let t = 0; t < tries && !batch; t++) {
+      batch = await channel.messages.fetch({ limit: 100, before }).catch((err) => { lastErr = err; return null; });
+      if (!batch && t < tries - 1) await wait(pause * (t + 1));
+    }
+    if (!batch) { problem = `couldn't read the message history (${String(lastErr?.message ?? 'no answer from Discord').slice(0, 80)})`; break; }
+    if (!batch.size) { complete = true; break; } // Discord said: nothing older. That's the real start.
     all.push(...batch.values());
     before = batch.last().id;
+    if (batch.size < 100) { complete = true; break; }
   }
+  if (!complete && !problem) problem = `the conversation is longer than ${MAX_MESSAGES} messages`;
   all.reverse();
   const lines = all.map((m) => {
     const time = new Date(m.createdTimestamp).toISOString().replace('T', ' ').slice(0, 16);
     let text = m.content || '';
-    for (const e of m.embeds) {
+    for (const e of m.embeds ?? []) {
       text += `\n    [embed] ${e.title ?? ''} ${e.description ?? ''}`.trimEnd();
       for (const f of e.fields ?? []) text += `\n      ${f.name}: ${f.value}`;
     }
-    for (const a of m.attachments.values()) text += `\n    [file] ${a.url}`;
-    return `[${time} UTC] ${m.author.tag}: ${text}`;
+    for (const a of m.attachments?.values?.() ?? []) text += `\n    [file] ${a.url}`;
+    return `[${time} UTC] ${m.author?.tag ?? m.author?.username ?? '?'}: ${text}`;
   });
-  return `Transcript of #${channel.name}\n${'='.repeat(50)}\n\n${lines.join('\n')}\n`;
+  const head = `Transcript of #${channel.name}\n${'='.repeat(50)}\n${complete ? '' : `⚠️ INCOMPLETE: ${problem}. Only the newest ${all.length} messages are below.\n`}\n`;
+  return { text: `${head}${lines.join('\n')}\n`, complete, count: all.length, problem };
 }
 
 const closing = new Set();
@@ -443,10 +467,20 @@ async function closeTicket(i, reason) {
   closing.add(channel.id);
   try { await closeNow(i, settings, channel, ticket, reason); } finally { closing.delete(channel.id); }
 }
+const keepButtons = () => [new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId('ticket:close').setLabel('Try Closing Again').setEmoji('🔒').setStyle(ButtonStyle.Danger),
+  new ButtonBuilder().setCustomId('ticket:archive').setLabel('Archive Instead (Keep the Channel)').setEmoji('🗄️').setStyle(ButtonStyle.Secondary))];
+async function keepOpen(channel, why) {
+  await channel.send({ embeds: [new EmbedBuilder().setColor(colors.warning).setTitle('⚠️ Ticket Not Closed').setDescription(`${why}\n\nSo I kept this channel and nothing was deleted. Fix it and press **Try Closing Again**, or **Archive** the ticket: it's marked closed, the member loses access, and the channel stays as the record.`)], components: keepButtons() }).catch(() => {});
+}
 async function closeNow(i, settings, channel, ticket, reason) {
   const type = typeById(ticket.typeId);
-  const transcript = await buildTranscript(channel);
-  const file = () => new AttachmentBuilder(Buffer.from(transcript, 'utf8'), { name: `transcript-${channel.name}.txt` });
+  if (!settings.logChannelId) return keepOpen(channel, 'There is no transcript channel set (Board Panel → 🧰 Setup → Ticket Settings → log channel), so a transcript can\'t be saved.');
+  const log = await i.client.channels.fetch(settings.logChannelId).catch(() => null);
+  if (!log?.send) return keepOpen(channel, `I can't use the transcript channel <#${settings.logChannelId}> (deleted, or I'm missing View Channel / Send Messages / Attach Files there).`);
+  const tr = await buildTranscript(channel);
+  if (!tr.complete) return keepOpen(channel, `The transcript would be incomplete: ${tr.problem}.`);
+  const file = () => new AttachmentBuilder(Buffer.from(tr.text, 'utf8'), { name: `transcript-${channel.name}.txt` });
   const firstAnswer = answersOf(ticket)[0];
   const summary = new EmbedBuilder()
     .setColor(colors.danger)
@@ -459,30 +493,79 @@ async function closeNow(i, settings, channel, ticket, reason) {
       { name: 'Closed', value: `<t:${Math.floor(Date.now() / 1000)}:f>`, inline: true },
       { name: 'Verified', value: ticket.verifiedBy ? `✅ by <@${ticket.verifiedBy}>` : '—', inline: true },
       { name: 'Close reason', value: reason.slice(0, 1024) },
-      { name: firstAnswer.q.slice(0, 256), value: (firstAnswer.a || '—').slice(0, 1024) },
+      ...(firstAnswer ? [{ name: firstAnswer.q.slice(0, 256), value: (firstAnswer.a || '—').slice(0, 1024) }] : []),
+      { name: 'Messages', value: String(tr.count), inline: true },
     )
     .setTimestamp();
 
-  // 2.0: the transcript is saved BEFORE anything is deleted. If it can't be saved, the channel stays (nothing is lost).
-  if (settings.logChannelId) {
-    const log = await i.client.channels.fetch(settings.logChannelId).catch(() => null);
-    const saved = log ? await log.send({ embeds: [summary], files: [file()] }).then(() => true).catch((e) => { console.warn('[tickets] transcript not saved', e.message); return false; }) : false;
-    if (!saved) {
-      await channel.send({ embeds: [new EmbedBuilder().setColor(colors.warning).setTitle('⚠️ Ticket Not Closed')
-        .setDescription(`I couldn't save the transcript in <#${settings.logChannelId}> (deleted channel or missing permissions: I need View Channel, Send Messages and Attach Files there). So I kept this channel, and nothing was deleted.\n\nFix the log channel (Board Panel → 🧰 Setup → Ticket Settings) and press **Close** again.`)] }).catch(() => {});
-      return;
-    }
-  }
+  // 1. the transcript is saved BEFORE anything is deleted, and the upload is checked
+  const sent = await log.send({ embeds: [summary], files: [file()] }).catch((e) => { console.warn('[tickets] transcript not saved', e.message); return null; });
+  if (!sent || (sent.attachments && sent.attachments.size === 0)) return keepOpen(channel, `I couldn't save the transcript in <#${settings.logChannelId}> (I need View Channel, Send Messages and Attach Files there).`);
+  // 2. the closed state must be on disk before the channel goes (a restart can then finish the deletion)
+  const was = settings.open[channel.id];
   delete settings.open[channel.id];
-  store.save();
+  settings.closing ??= {};
+  settings.closing[channel.id] = { number: ticket.number, at: Date.now() + 5000, by: i.user.id, logMessageId: sent.id, tries: 0 };
+  try { store.persist('the closed ticket'); } catch (err) {
+    settings.open[channel.id] = was; delete settings.closing[channel.id]; store.save();
+    return keepOpen(channel, `The transcript is saved in <#${settings.logChannelId}>, but I couldn't save my own data (${err.message}).`);
+  }
   const owner = await i.client.users.fetch(ticket.ownerId).catch(() => null);
-  await owner?.send({
+  const dmOk = owner ? await owner.send({
     embeds: [EmbedBuilder.from(summary).setDescription(`Your ticket in **${i.guild.name}** has been closed. A copy of the conversation is attached.`)],
     files: [file()],
-  }).catch(() => {}); // DMs closed — that's fine
+  }).then(() => true).catch(() => false) : false;
+  if (!dmOk) await sent.edit({ embeds: [EmbedBuilder.from(summary).setFooter({ text: 'The member\'s DMs are closed: they did not get a copy.' })] }).catch(() => {});
 
   await channel.send({ embeds: [new EmbedBuilder().setColor(colors.danger).setDescription(`🔒 Ticket closed by ${i.user}. This channel will be deleted in **5 seconds**.`)] }).catch(() => {});
-  setTimeout(() => channel.delete(`Ticket closed by ${i.user.tag}`).catch(() => {}), 5000);
+  setTimeout(() => finishDelete(i.client, i.guildId, channel.id).catch(() => {}), 5000);
+}
+/** Delete a closed ticket's channel (the transcript is already saved). Failures are kept and retried by the tick. */
+async function finishDelete(client, gid, channelId) {
+  const settings = store.guild(gid).tickets;
+  const job = settings.closing?.[channelId];
+  if (!job) return;
+  const Dc = require('../util/dc');
+  const oc = await Dc.fetchChannel(client, channelId);
+  let done = oc.error === 'gone';
+  let why = oc.error ?? null;
+  if (oc.channel) {
+    try { await oc.channel.delete(`Ticket #${pad(job.number)} closed (transcript saved)`); done = true; } catch (err) { done = Dc.isGone(err); why = Dc.kind(err); }
+  }
+  if (done) { delete settings.closing[channelId]; store.save(); return true; }
+  job.tries = (job.tries ?? 0) + 1;
+  job.at = Date.now() + Math.min(60 * 60_000, 60_000 * 2 ** job.tries);
+  job.problem = why === 'denied' ? 'I\'m missing Manage Channels' : why === 'temporary' ? 'Discord didn\'t answer' : 'unknown problem';
+  store.save();
+  if (job.tries === 2 && oc.channel) await oc.channel.send({ embeds: [new EmbedBuilder().setColor(colors.warning).setDescription(`⚠️ This ticket is closed and its transcript is saved, but I couldn't delete the channel (${job.problem}). I'll keep trying; staff can also delete it by hand.`)] }).catch(() => {});
+  if (job.tries === 3) require('../util/alerts').alert(client, { key: `ticket-del-${channelId}`, kind: 'warn', title: '🎫 A Closed Ticket Channel Wasn\'t Deleted', lines: [`Ticket #${pad(job.number)} (<#${channelId}>) is closed and its transcript is saved, but I can't delete the channel (${job.problem}). Delete it by hand, or give me **Manage Channels** in the ticket category.`] }).catch(() => {});
+  return false;
+}
+/** Archive: closed, the member loses access, the channel stays as the record (when a transcript can't be saved). */
+async function archiveTicket(i, settings, ticket) {
+  const ch = i.channel;
+  const errors = [];
+  await ch.permissionOverwrites?.edit?.(ticket.ownerId, { ViewChannel: false, SendMessages: false }).catch((e) => errors.push(`member access (${e.code ?? e.message})`));
+  await ch.setName?.(`closed-${pad(ticket.number)}`).catch(() => {});
+  const was = settings.open[ch.id];
+  delete settings.open[ch.id];
+  settings.archived ??= {};
+  settings.archived[ch.id] = { number: ticket.number, ownerId: ticket.ownerId, typeId: ticket.typeId, at: Date.now(), by: i.user.id };
+  try { store.persist('the archived ticket'); } catch (err) { settings.open[ch.id] = was; delete settings.archived[ch.id]; store.save(); return fail(i, `Not archived: ${err.message}.`); }
+  if (settings.logChannelId) {
+    const log = await i.client.channels.fetch(settings.logChannelId).catch(() => null);
+    await log?.send({ embeds: [new EmbedBuilder().setColor(colors.muted).setDescription(`🗄️ Ticket #${pad(ticket.number)} (<@${ticket.ownerId}>) was archived by ${i.user} without a transcript upload. The channel <#${ch.id}> is kept as the record.`).setTimestamp()] }).catch(() => {});
+  }
+  return respond(i, `🗄️ Archived. The ticket is closed${errors.length ? `, but I couldn't remove the member's access (${errors.join(', ')}): do it by hand` : ' and the member can no longer see it'}. Nothing was deleted: this channel is the record. Delete it by hand when you no longer need it.`, { title: '🗄️ Ticket Archived', color: colors.muted });
+}
+let lastSweep = 0;
+async function tick(client) {
+  if (Date.now() - lastSweep < 60_000) return;
+  lastSweep = Date.now();
+  for (const gid of store.guildIds()) {
+    const jobs = store.guild(gid).tickets?.closing ?? {};
+    for (const [cid, job] of Object.entries(jobs)) if (Date.now() >= (job.at ?? 0)) await finishDelete(client, gid, cid).catch(() => {});
+  }
 }
 
 // If someone deletes a ticket channel by hand, forget it.
@@ -490,8 +573,10 @@ function init(client) {
   client.on('channelDelete', (ch) => {
     if (!ch.guildId) return;
     const s = store.guild(ch.guildId).tickets;
-    if (s.open[ch.id]) {
+    if (s.open[ch.id] || s.closing?.[ch.id] || s.archived?.[ch.id]) {
       delete s.open[ch.id];
+      if (s.closing) delete s.closing[ch.id];
+      if (s.archived) delete s.archived[ch.id];
       store.save();
     }
   });
@@ -499,5 +584,5 @@ function init(client) {
 
 module.exports = {
   name: 'tickets', commands: [setupCommand, ticketCommand], commandNames: ['ticketsetup', 'ticket'],
-  prefix: 'ticket', onCommand, onButton, onModal, init, panelMessage, ticketEmbed, ticketButtons, openTicket, inboxScreen, CLOSE_REASONS,
+  prefix: 'ticket', onCommand, onButton, onModal, init, tick, panelMessage, buildTranscript, finishDelete, ticketEmbed, ticketButtons, openTicket, inboxScreen, CLOSE_REASONS,
 };

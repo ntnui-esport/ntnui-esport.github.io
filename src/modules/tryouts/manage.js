@@ -119,7 +119,7 @@ function roundsScreen(i, top) {
   const lines = [];
   if (top) lines.push(top, '');
   if (!list.length) lines.push('There are no recruitment rounds yet. Start one with **New Recruitment Round**. Want to try everything first? **New Test Round** fills a private round with fake applicants.');
-  for (const c of list.slice(0, 15)) lines.push(`${S.CAMPAIGN_STATUS[c.status].dot} **${GAMES[c.game].short} · ${c.name}**${c.test ? ' `TEST`' : ''} · ${S.CAMPAIGN_STATUS[c.status].label} · ${S.activeApps(c).length} applicants`);
+  lines.push(...U.capLines(list.map((c) => `${S.CAMPAIGN_STATUS[c.status].dot} **${GAMES[c.game].short} · ${c.name}**${c.test ? ' `TEST`' : ''} · ${S.CAMPAIGN_STATUS[c.status].label} · ${S.activeApps(c).length} applicants`), 15, (n) => `-# … and ${n} more rounds: all of them are in the list below (it has pages).`));
   return U.screen(U.note('🏆 Recruitment Rounds', lines, 'info', 'One round = one game, one semester. Archived rounds keep their rosters and records.'), [
     list.length ? U.pagedMenu(i, 'to:dashpick', 'Open a round', list.map(campaignOption)) : null,
     U.buttons([['to:new', 'New Recruitment Round', '➕', ButtonStyle.Success], ['to:newtest', 'New Test Round', '🧪', ButtonStyle.Secondary], ['to:setup', 'Setup', '🧰', ButtonStyle.Secondary]]),
@@ -176,7 +176,7 @@ function stageActions(i, c, n, stage) {
     return {
       hint: n.review ? 'Review new applications, then invite competitive applicants to the tryout.' : n.toInvite ? 'Invite the reviewed applicants to the tryout.' : 'Keep an eye on new applications and confirmations.',
       main,
-      more: [next ? [`to:sinv:${id}:${next.id}`, 'Invite Applicants', '📨', ButtonStyle.Secondary] : [`to:snew:${id}`, 'Create Session', '➕', ButtonStyle.Secondary],
+      more: [main[0].startsWith('to:sinv:') ? [`to:apps:${id}`, 'Applications', '🗂️', ButtonStyle.Secondary] : next ? [`to:sinv:${id}:${next.id}`, 'Invite Applicants', '📨', ButtonStyle.Secondary] : [`to:snew:${id}`, 'Create Session', '➕', ButtonStyle.Secondary],
         filterBtn(c, 'st:invited', `Confirmations${n.pending ? ` (${n.pending} waiting)` : ''}`, '⏳'),
         [`to:sess:${id}`, 'Sessions', '📅', ButtonStyle.Secondary]],
     };
@@ -231,15 +231,18 @@ function dashboard(i, c, top) {
   const todo = attention(i.guildId, c, n, stage);
   lines.push('', todo.length ? '**Needs your attention**' : '✅ **Nothing needs your attention right now.**', ...todo.slice(0, 6).map((x) => x.text));
   if (todo.length > 6) lines.push(`-# …and ${todo.length - 6} more in 🧰 All Tools.`);
+  const lastHo = c.handover?.[c.handover.length - 1];
+  if (lastHo) lines.push('', `🗒️ **Latest handover note** (<@${lastHo.by}>, ${d(lastHo.at, 'R')}): ${U.fit(lastHo.text, 200)}`);
   const e = U.card({ title: `${g.emoji} ${g.name} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, note: 'Private to you. The green button is the usual next step; 🧰 All Tools has everything else.' });
   const others = visibleCampaigns(i).filter((x) => x.id !== c.id);
   // a shortcut that is already one of the buttons above or below is left out (Discord refuses two buttons with one id)
-  const taken = new Set([act.main, ...act.more].slice(0, 5).map((b) => b?.[0]).concat([`to:tools:${c.id}`, `to:test:${c.id}`, 'to:rounds', 'to:guide:0']));
+  const top5 = [act.main, ...act.more].filter((b, j, all) => b && all.findIndex((x) => x?.[0] === b[0]) === j).slice(0, 5);
+  const taken = new Set(top5.map((b) => b[0]).concat([`to:tools:${c.id}`, `to:test:${c.id}`, 'to:rounds', 'to:guide:0']));
   const shortcuts = todo.filter((x) => x.go && !taken.has(x.go[0]) && (taken.add(x.go[0]), true)).slice(0, 5);
   return U.screen(e, [
-    U.buttons([act.main, ...act.more].slice(0, 5)),
+    U.buttons(top5),
     shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
-    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
+    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), [`to:ho:${c.id}`, `Handover${c.handover?.length ? ` (${c.handover.length})` : ''}`, '🗒️', ButtonStyle.Secondary], ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
     others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
   ]);
 }
@@ -265,6 +268,7 @@ function toolsScreen(i, c, top) {
   return U.screen(e, [
     U.buttons([[`to:apps:${c.id}`, 'Applications', '🗂️', ButtonStyle.Primary], [`to:sess:${c.id}`, 'Sessions', '📅', ButtonStyle.Primary], [`to:rs:${c.id}`, `Can't Make It${n.reschedule ? ` (${n.reschedule})` : ''}`, '🔁', n.reschedule ? ButtonStyle.Primary : ButtonStyle.Secondary], [`to:rot:${c.id}`, 'Player Rotation', '🔄', ButtonStyle.Secondary], [`to:tf:${c.id}`, 'Team Formation', '🧩', ButtonStyle.Success]]),
     U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Secondary], [`to:cset:${c.id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary], [`to:tann:${c.id}`, 'Announcement', '📣', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Back to Dashboard', null, ButtonStyle.Secondary]]),
+    U.buttons([[`to:cmp:${c.id}`, 'Compare Applicants', '⚖️', ButtonStyle.Secondary], [`to:ho:${c.id}`, `Handover Notes${c.handover?.length ? ` (${c.handover.length})` : ''}`, '🗒️', ButtonStyle.Secondary], [`to:rep:${c.id}`, 'Attendance Report', '📊', ButtonStyle.Secondary], [`to:cl:${c.id}`, 'Before Announcing', '✅', ButtonStyle.Secondary]]),
   ]);
 }
 
@@ -446,6 +450,7 @@ function filterOptions(c, group = null) {
       { label: 'Awaiting review', value: 'st:review' }, { label: 'Reviewed', value: 'st:reviewed' }, { label: 'Invited, not answered yet', value: 'st:invited' },
       { label: 'Confirmed for a tryout', value: 'st:confirmed' }, { label: 'Can\'t make the tryout', value: 'st:reschedule' }, { label: 'Direct Community candidate', value: 'st:direct' },
       { label: 'Updated since review', value: 'st:changed' }, { label: 'DM failed (closed DMs)', value: 'st:dmfail' }, { label: 'Decision pending', value: 'st:pending' },
+      { label: 'Shortlisted 📌', value: 'st:short' }, { label: 'Has an evaluation 📋', value: 'st:evald' }, { label: 'Returning player (last check-in)', value: 'st:returning' },
       { label: 'Withdrawn', value: 'st:withdrawn' }],
     track: ['competitive', 'community', 'both'].filter((t) => (t === 'both' ? c.tracks.length > 1 : c.tracks.includes(t))).map((t) => ({ label: S.TRACKS[t].label, value: `track:${t}`, emoji: S.TRACKS[t].emoji })),
     roles: [...g.roles.map((r) => ({ label: `${r.label} (main role)`, value: `role:${r.id}` })), ...g.roles.map((r) => ({ label: `${r.label} (second role)`, value: `sec:${r.id}` }))],
@@ -469,6 +474,7 @@ function matchesSearch(c, a, q) {
   try { ign = String(GAMES[c.game].ign(a.account ?? {}) ?? ''); } catch { /* */ }
   return [a.name, a.username, ign, a.uid, a.account?.riotId, a.account?.battletag].some((x) => x && String(x).toLowerCase().includes(n));
 }
+const gidOf = (c) => store.guildIds().find((g) => store.guild(g).recruitment?.campaigns?.[c.id] === c) ?? null;
 function applyFilters(c, filters, sort, q = null) {
   const groups = {};
   for (const f of filters) { const [k, v] = f.split(':'); (groups[k] ??= []).push(v); }
@@ -478,7 +484,7 @@ function applyFilters(c, filters, sort, q = null) {
   const avg = played.length ? played.reduce((x, y) => x + y, 0) / played.length : 0;
   const test = {
     track: (a, v) => a.track === v,
-    st: (a, v) => (v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : v === 'changed' ? Boolean(a.changed)
+    st: (a, v) => (v === 'short' ? Boolean(a.shortlist) : v === 'evald' ? (a.notes ?? []).some((n) => n.kind === 'eval') : v === 'returning' ? Boolean(require('./insights').returningOf(gidOf(c), c.game, a.uid)) : v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : v === 'changed' ? Boolean(a.changed)
       : v === 'dmfail' ? S.invitesOf(c, a.uid).some((x) => x.invite.dm === 'failed' && ['pending', 'confirmed'].includes(x.invite.status))
         : v === 'pending' ? (a.outcome === 'pending' || a.decision === 'pending' || a.rec === 'further') : S.stage(c, a).id === v || (v === 'reviewed' && a.status === 'reviewed')),
     role: (a, v) => a.primary === v,
@@ -550,13 +556,20 @@ function appsScreen(i, c, top) {
       [`to:asort:${c.id}`, `Sort: ${SORTS[st.sort] ?? SORTS.newest}`, '↕️', ButtonStyle.Secondary], [`to:asearch:${c.id}`, st.q ? 'Change Search' : 'Search', '🔎', ButtonStyle.Secondary],
       [`to:aclear:${c.id}`, 'Clear All', null, ButtonStyle.Secondary, !st.filters.length && !st.q && !st.group]]),
     U.buttons([[`to:aquick:${c.id}`, `Quick Review${list.length ? ` (${list.length})` : ''}`, '⚡', ButtonStyle.Success, !list.length], [`to:abulk:${c.id}`, 'Bulk Actions', '📦', ButtonStyle.Secondary, !list.length],
-      [`to:export:${c.id}`, 'Export Spreadsheet', '📄', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary]]),
+      [`to:export:${c.id}`, 'Export Spreadsheet', '📄', ButtonStyle.Secondary], [`to:cmp:${c.id}`, 'Compare', '⚖️', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary]]),
   ]);
 }
 
 // ── 📦 Bulk actions (always with a preview of exactly who is affected) ──
+// 2.1: every preview gets its OWN single-use action id (in the green button). An old confirmation button can never run
+// a newer preview, a second press does nothing, and before anything happens the previewed people, their applications,
+// their invitations and the session are compared with the moment of the preview: if anything that matters changed,
+// nothing happens and an updated preview is shown instead.
 const bulkKey = (i, c) => `${bkey(i)}:${c.id}`;
-const bulkPending = new Map(); // bulkKey → { kind, sid, uids, at }
+const bulkPending = new Map(); // action id → { key, by, cid, kind, sid, uids, fp, at }
+const bulkLatest = new Map(); // bulkKey → the newest action id (the screen shows that one)
+const BULK_TTL = 15 * 60_000;
+const newActionId = () => require('crypto').randomBytes(6).toString('hex');
 function bulkPlan(c, kind, list, sid) {
   const s = sid ? c.sessions[sid] : null;
   if (kind === 'review') {
@@ -570,31 +583,92 @@ function bulkPlan(c, kind, list, sid) {
   }
   return { go: [], skip: list.length, why: '' };
 }
+/** Everything a bulk action depends on, as one string: if it differs from the preview's, the preview is out of date. */
+function bulkFingerprint(c, kind, uids, sid) {
+  const s = sid ? c.sessions[sid] : null;
+  const people = uids.map((u) => {
+    const a = c.apps[u];
+    if (!a) return [u, 'gone'];
+    const cur = S.currentInvite(c, u);
+    return [u, a.status, a.updatedAt ?? a.submittedAt ?? 0, a.changed ? 1 : 0, s ? (s.invites[u]?.status ?? '-') : '', cur ? `${cur.session.id}:${cur.invite.status}` : '-'];
+  });
+  const round = [c.status, L.finalised(c) ? 1 : 0, c.publication?.status ?? '-'];
+  const sess = s ? [s.id, s.status, s.ver ?? 0, s.start] : [];
+  return require('crypto').createHash('sha1').update(JSON.stringify([kind, people, round, sess])).digest('hex').slice(0, 16);
+}
+function newBulk(i, c, kind, sid, uids) {
+  const id = newActionId();
+  for (const [k, v] of bulkPending) if (Date.now() - v.at > BULK_TTL) bulkPending.delete(k);
+  bulkPending.set(id, { key: bulkKey(i, c), by: i.user.id, cid: c.id, kind, sid, uids: [...uids], fp: bulkFingerprint(c, kind, uids, sid), at: Date.now() });
+  bulkLatest.set(bulkKey(i, c), id);
+  return id;
+}
 function bulkScreen(i, c, top) {
   const st = viewOf(i, c);
   const list = applyFilters(c, st.filters, st.sort, st.q);
-  const pend = bulkPending.get(bulkKey(i, c));
+  const id = bulkLatest.get(bulkKey(i, c));
+  const pend = id ? bulkPending.get(id) : null;
   const lines = [];
   if (top) lines.push(top, '');
   const parts = filterSummary(c, st);
-  lines.push(`Bulk actions work on the **${list.length}** applicant${list.length === 1 ? '' : 's'} in your current list${parts.length ? ` (${parts.join(' · ')})` : ' (everyone)'}.`, 'Pick an action: you\'ll see exactly who it affects before anything happens.');
   const rows = [];
   if (pend) {
-    const plan = bulkPlan(c, pend.kind, list.filter((a) => pend.uids.includes(a.uid)), pend.sid);
+    // the preview shows exactly the people captured when it was made (not whatever the list holds now)
+    const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
     const s = pend.sid ? c.sessions[pend.sid] : null;
-    lines.push('', pend.kind === 'review' ? `**Mark as reviewed: ${plan.go.length}**` : `**Invite to Session #${s?.no} (${d(s?.start, 'f')}): ${plan.go.length}**`);
-    lines.push(plan.go.length ? U.fit(plan.go.map((a) => a.name).join(', '), 1500) : 'Nobody: everyone in the list is already done.');
+    lines.push(pend.kind === 'review' ? `**Mark as reviewed: ${plan.go.length}**` : `**Invite to Session #${s?.no} (${d(s?.start, 'f')}): ${plan.go.length}**`);
+    lines.push(plan.go.length ? U.nameList(plan.go.map((a) => a.name), 1500) : 'Nobody: everyone in the list is already done.');
     if (plan.skip) lines.push(`-# ${plan.skip} skipped (${plan.why}).`);
-    if (plan.moving?.length) lines.push(`⚠️ ${plan.moving.length} already have an invitation to another session; it will be replaced: ${U.fit(plan.moving.map((a) => a.name).join(', '), 400)}`);
+    if (plan.moving?.length) lines.push(`⚠️ ${plan.moving.length} already have an invitation to another session; it will be replaced: ${U.nameList(plan.moving.map((a) => a.name), 400)}`);
     if (pend.kind === 'invite') lines.push('-# Each person gets the invitation by DM (or in My Application if their DMs are closed).');
-    rows.push(U.buttons([[`to:abulkgo:${c.id}`, pend.kind === 'review' ? `Mark ${plan.go.length} Reviewed` : `Send ${plan.go.length} Invitation${plan.go.length === 1 ? '' : 's'}`, '✅', ButtonStyle.Success, !plan.go.length], [`to:abulk:${c.id}`, 'Cancel', null, ButtonStyle.Secondary]]));
+    lines.push(`-# Preview made ${d(pend.at, 'R')}. This button works once; if anything changes before you press it, you'll see an updated preview first.`);
+    rows.push(U.buttons([[`to:abulkgo:${c.id}:${id}`, pend.kind === 'review' ? `Mark ${plan.go.length} Reviewed` : `Send ${plan.go.length} Invitation${plan.go.length === 1 ? '' : 's'}`, '✅', ButtonStyle.Success, !plan.go.length], [`to:abulk:${c.id}`, 'Cancel', null, ButtonStyle.Secondary]]));
   } else {
+    lines.push(`Bulk actions work on the **${list.length}** applicant${list.length === 1 ? '' : 's'} in your current list${parts.length ? ` (${parts.join(' · ')})` : ' (everyone)'}.`, 'Pick an action: you\'ll see exactly who it affects before anything happens.');
     const sessions = S.sessionsSorted(c).filter((x) => ['planned', 'live'].includes(x.status));
     rows.push(U.buttons([[`to:abulkprep:${c.id}:review`, 'Mark Reviewed…', '✅', ButtonStyle.Primary, L.finalised(c)]]));
-    if (sessions.length && !L.finalised(c)) rows.push(U.menu(`to:abulkinv:${c.id}`, 'Invite everyone in the list to…', sessions.slice(0, 25).map((x) => ({ label: `Session #${x.no} · ${Sessions().fmtDate(x.start)}`, value: x.id, description: Sessions().inviteSummary(x) }))));
+    if (sessions.length && !L.finalised(c)) rows.push(U.pagedMenu(i, `to:abulkinv:${c.id}`, 'Invite everyone in the list to…', sessions.map((x) => ({ label: `Session #${x.no} · ${Sessions().fmtDate(x.start)}`, value: x.id, description: Sessions().inviteSummary(x) }))));
   }
   rows.push(U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary]]));
   return U.screen(U.note('📦 Bulk Actions', lines, pend ? 'warn' : 'info', 'Nothing happens until you press the green button. Rosters and placements are never changed in bulk.'), rows);
+}
+/** Run a confirmed bulk action. Returns a screen. */
+async function runBulk(i, c, id) {
+  const gid = i.guildId;
+  const pend = id ? bulkPending.get(id) : null;
+  if (pend) bulkPending.delete(id); // single use: a second press (or a double click) finds nothing
+  if (bulkLatest.get(bulkKey(i, c)) === id) bulkLatest.delete(bulkKey(i, c));
+  if (!pend || pend.by !== i.user.id || pend.cid !== c.id || Date.now() - pend.at > BULK_TTL) {
+    return bulkScreen(i, c, '⌛ That confirmation button is no longer valid (it was already used, replaced by a newer preview, or expired). Nothing was changed: pick the action again.');
+  }
+  if (L.finalised(c)) return bulkScreen(i, c, '⚠️ Recruitment is finished. Nothing was changed.');
+  if (pend.sid && !c.sessions[pend.sid]) return bulkScreen(i, c, '⚠️ That session no longer exists. Nothing was changed.');
+  if (pend.kind === 'invite') { const b = L.canInvite(c, c.sessions[pend.sid]); if (b) return bulkScreen(i, c, `⚠️ ${b.reason} Nothing was changed.`); }
+  // anything material changed since the preview (another manager, an applicant, the session)? → updated preview
+  if (bulkFingerprint(c, pend.kind, pend.uids, pend.sid) !== pend.fp) {
+    newBulk(i, c, pend.kind, pend.sid, pend.uids);
+    return bulkScreen(i, c, '🔄 **Something changed since that preview** (another manager or an applicant acted, or the session changed). Nothing was done yet: check the updated list below and press the button again.');
+  }
+  const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
+  if (pend.kind === 'review') {
+    const was = plan.go.map((a) => [a, a.status]);
+    for (const a of plan.go) a.status = 'reviewed';
+    S.history(c, i.user.id, `marked ${plan.go.length} applications reviewed (bulk)`);
+    try { store.persist('the reviewed marks'); } catch (err) {
+      for (const [a, st] of was) a.status = st;
+      c.history?.pop();
+      store.save();
+      return bulkScreen(i, c, `⚠️ Nothing was changed: ${err.message}.`);
+    }
+    refreshStaffPanel(i.client, gid);
+    return appsScreen(i, c, `✅ ${plan.go.length} marked as reviewed.`);
+  }
+  const s = c.sessions[pend.sid];
+  await i.deferUpdate?.().catch(() => {});
+  const out = await Sessions().sendInvites(i.client, gid, c, s, plan.go.map((a) => a.uid), i.user.id);
+  if (out.error) return appsScreen(i, c, `⚠️ ${out.error}`);
+  refreshStaffPanel(i.client, gid);
+  return appsScreen(i, c, Sessions().inviteResultText(out, s));
 }
 
 // ── One applicant (private, managers only) ───────────────────
@@ -609,6 +683,13 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
   if (a.changed) lines.push(`✏️ **Updated since you looked at it** (${d(a.changed.at, 'R')}): ${a.changed.fields.join(', ')}. Mark it reviewed again when you've checked.`);
   const as = S.applicantStage(c, a);
   lines.push(`-# The applicant sees: ${as.dot} ${as.label}`);
+  const In = require('./insights');
+  if (a.shortlist) lines.push(`📌 **Shortlisted** by <@${a.shortlist.by}> ${d(a.shortlist.at, 'R')} (a marker for the managers, nothing else)`);
+  const ret = In.returningText(In.returningOf(i.guildId, c.game, uid));
+  if (ret) lines.push(ret);
+  const curInv = S.currentInvite(c, uid);
+  const clash = curInv ? In.conflictsOf(i.guildId, c, uid, curInv.session) : [];
+  if (clash.length) lines.push(`⚠️ **Clash:** Session #${curInv.session.no} overlaps with ${In.conflictText(clash)} in another game's tryouts.`);
   lines.push(`${S.userLabel(a)} · @${a.username ?? a.name} · applied ${d(a.submittedAt)}${a.updatedAt && a.updatedAt !== a.submittedAt ? ` · edited ${d(a.updatedAt)}` : ''}`);
   const links = g.links(a.account).map((l) => `[${l.label}](${l.url})`);
   let inhouse = null;
@@ -630,10 +711,10 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
     { name: 'Availability', value: `${(a.days ?? []).map((x) => S.DAYS.find((y) => y[0] === x)?.[1].slice(0, 3)).join(', ') || '—'}\n${S.COMMITMENT.find((x) => x.id === a.commitment)?.label ?? '—'}${a.sessionAvail?.length ? `\nCan attend: ${a.sessionAvail.map((sid) => c.sessions[sid] ? `#${c.sessions[sid].no}` : null).filter(Boolean).join(', ')}` : ''}`, inline: true },
   ];
   if (a.experience || a.extra) fields.push({ name: 'From the applicant', value: [a.experience ? `**Experience:** ${a.experience}` : null, a.extra ? `**Other:** ${a.extra}` : null].filter(Boolean).join('\n') });
-  if (invs.length) fields.push({ name: 'Invitations', value: invs.slice(0, 5).map(({ session: s, invite: v }) => `${Sessions().INVITE_LABEL[v.status] ?? v.status} · #${s.no} ${d(s.start)}${v.dm === 'failed' ? ' · ⚠️ DM failed (sees it in My Application)' : ''}${s.checkedIn?.[uid] ? ' · checked in' : ''}`).join('\n') });
+  if (invs.length) fields.push({ name: `Invitations${invs.length > 5 ? ` (${invs.length}, newest 5)` : ''}`, value: invs.slice(-5).map(({ session: s, invite: v }) => `${Sessions().INVITE_LABEL[v.status] ?? v.status} · #${s.no} ${d(s.start)}${v.dm === 'failed' ? ' · ⚠️ DM failed (sees it in My Application)' : ''}${s.checkedIn?.[uid] ? ' · checked in' : ''}`).join('\n') });
   if (trials.length) fields.push({ name: `Trial Games (${trials.filter((t) => t.done).length} played)`, value: trials.slice(-8).map((t) => `${t.done ? '✓' : '○'} #${t.session.no}·G${t.game.no} ${GAMES[c.game].sides[t.side]} ${slotLabel(c, t.slot)}`).join('\n') });
   const notes = a.notes ?? [];
-  if (notes.length) fields.push({ name: `Observations (${notes.length})`, value: notes.slice(-3).reverse().map((x) => `${d(x.at)} <@${x.by}>${x.where ? ` · ${x.where}` : ''}: ${U.fit(x.text, 200)}`).join('\n') });
+  if (notes.length) fields.push({ name: `Observations (${notes.length})`, value: U.fit(`${notes.slice(-3).reverse().map((x) => `${x.kind === 'eval' ? '📋 ' : ''}${d(x.at)} <@${x.by}>${x.where ? ` · ${x.where}` : ''}: ${U.fit(x.text, 200)}`).join('\n')}${notes.length > 3 ? `\n-# … and ${notes.length - 3} earlier (History shows them all)` : ''}`, 1024) });
   if (team) fields.push({ name: 'Team Formation (private)', value: `${team.name} · ${S.TRACKS[team.track]?.short}${c.announcement?.publishedAt ? ' · announced' : ' · draft'}` });
   const e = U.card({ title: `👤 ${a.name}`, lines, fields, note: 'Private to Tryout Managers. The applicant never sees observations, recommendations or drafts.' });
   const final = L.finalised(c) || a.status === 'withdrawn';
@@ -661,6 +742,8 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
     U.buttons([...(reviewRow ? [] : [back ?? [`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary]]), [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
       ...(pendingAfter ? [[`to:apend:${c.id}:${uid}`, 'Send Final Result: Not Placed', '📮', ButtonStyle.Primary]] : !final ? [[`to:adec:${c.id}:${uid}`, a.decision === 'pending' ? 'Decision Not Pending' : 'Mark Decision Pending', '⏳', ButtonStyle.Secondary]] : []),
       ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
+    U.buttons([[`to:slt:${c.id}:${uid}`, a.shortlist ? 'Remove From Shortlist' : 'Shortlist', '📌', ButtonStyle.Secondary, a.status === 'withdrawn' && !a.shortlist],
+      [`to:evl:${c.id}:${uid}`, 'Add Evaluation', '📋', ButtonStyle.Secondary], [`to:cmp:${c.id}`, 'Compare', '⚖️', ButtonStyle.Secondary]]),
   ]);
 }
 const slotLabel = (c, slot) => GAMES[c.game].slots.find((s) => s.id === slot)?.label ?? slot;
@@ -912,37 +995,19 @@ async function onButton(i, parts) {
     if (!nextUid) return U.show(i, appsScreen(i, c, `${note ? `${note} ` : ''}🎉 That was the last one in your list.`));
     return U.show(i, applicantScreen(i, c, nextUid, note));
   }
-  if (action === 'abulk') { bulkPending.delete(bulkKey(i, c)); return U.show(i, bulkScreen(i, c)); }
+  if (action === 'abulk') { const old = bulkLatest.get(bulkKey(i, c)); if (old) bulkPending.delete(old); bulkLatest.delete(bulkKey(i, c)); return U.show(i, bulkScreen(i, c)); }
   if (action === 'abulkprep' || action === 'abulkinv') {
+    if (action === 'abulkinv' && U.turnPage(i)) return U.show(i, bulkScreen(i, c));
     const st = viewOf(i, c);
     const list = applyFilters(c, st.filters, st.sort, st.q);
-    const sid = action === 'abulkinv' ? i.values?.[0] : null;
-    if (sid && !c.sessions[sid]) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
-    bulkPending.set(bulkKey(i, c), { kind: sid ? 'invite' : 'review', sid, uids: list.map((x) => x.uid), at: Date.now() });
+    const sid = action === 'abulkinv' ? U.picked(i)[0] : null;
+    if (action === 'abulkinv' && (!sid || !c.sessions[sid])) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
+    const old = bulkLatest.get(bulkKey(i, c));
+    if (old) bulkPending.delete(old); // a new preview makes the previous confirmation button useless
+    newBulk(i, c, sid ? 'invite' : 'review', sid, list.map((x) => x.uid));
     return U.show(i, bulkScreen(i, c));
   }
-  if (action === 'abulkgo') {
-    const pend = bulkPending.get(bulkKey(i, c));
-    bulkPending.delete(bulkKey(i, c)); // one press acts once
-    if (!pend || Date.now() - pend.at > 15 * 60_000) return U.show(i, bulkScreen(i, c, '⌛ That preview expired. Pick the action again: nothing was changed.'));
-    if (L.finalised(c)) return U.show(i, bulkScreen(i, c, '⚠️ Recruitment is finished.'));
-    // re-check everyone NOW (another manager may have acted in the meantime): only the previewed people, only if still valid
-    const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
-    if (pend.kind === 'review') {
-      for (const a of plan.go) a.status = 'reviewed';
-      S.history(c, i.user.id, `marked ${plan.go.length} applications reviewed (bulk)`);
-      store.save();
-      refreshStaffPanel(i.client, gid);
-      return U.show(i, appsScreen(i, c, `✅ ${plan.go.length} marked as reviewed.`));
-    }
-    const s = c.sessions[pend.sid];
-    if (!s) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
-    await i.deferUpdate?.().catch(() => {});
-    const out = await Sessions().sendInvites(i.client, gid, c, s, plan.go.map((a) => a.uid), i.user.id);
-    if (out.error) return U.show(i, appsScreen(i, c, `⚠️ ${out.error}`));
-    refreshStaffPanel(i.client, gid);
-    return U.show(i, appsScreen(i, c, `📨 ${plan.go.length - (out.already ?? 0)} invited to Session #${s.no}: ${out.sent} by DM${out.failed ? ` · ⚠️ ${out.failed} DMs failed (they see it in My Application)` : ''}${out.test ? ` · ${out.test} test applicants` : ''}${out.replaced ? ` · ${out.replaced} earlier invitation${out.replaced > 1 ? 's' : ''} replaced` : ''}.`));
-  }
+  if (action === 'abulkgo') return U.show(i, await runBulk(i, c, a2));
   if (action === 'export' || action === 'exportgo') return require('./export').onButton(i, c, action, a2);
   if (action === 'apage') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], sort: 'newest' }; st.page = Math.max(0, Number(a2) || 0); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
   if (action === 'asort') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], page: 0 }; const keys = Object.keys(SORTS); st.sort = keys[(keys.indexOf(st.sort ?? 'newest') + 1) % keys.length]; browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
@@ -1127,4 +1192,4 @@ function tick(client) {
 /** For exports: this manager's current list. */
 const _view = (i, c) => { const st = viewOf(i, c); return { ...st, list: applyFilters(c, st.filters, st.sort, st.q) }; };
 
-module.exports = { guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+module.exports = { guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, bulkFingerprint, _bulk: { bulkPending, bulkLatest }, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };

@@ -90,7 +90,29 @@ function homeMessage(i) {
   };
 }
 
-function healthMessage() {
+/** 2.1: loose ends other parts of the bot left for a person, each with what to do. */
+function looseEnds(gid) {
+  const out = [];
+  if (!gid) return out;
+  const g = store.guild(gid);
+  const dups = require('../util/brand').duplicates();
+  if (dups.length) out.push(`🧩 ${dups.length} screen(s) had two buttons with the same id since the start (the copy was left out; a bug to report): ${dups.slice(0, 3).map((x) => `\`${x.id.split(':').slice(0, 2).join(':')}\` ×${x.count}`).join(', ')}`);
+  const stale = g.staleMessages ?? [];
+  if (stale.length) out.push(`🧹 ${stale.length} old panel cop${stale.length === 1 ? 'y' : 'ies'} couldn't be removed: Board Panel → Panel Directory → Remove Old Copies.`);
+  const journal = Object.keys(g.panelJournal ?? {}).length;
+  if (journal) out.push(`📌 ${journal} panel post(s) were interrupted by a restart: checked and cleaned up automatically within a minute.`);
+  const closing = Object.values(g.tickets?.closing ?? {});
+  if (closing.length) out.push(`🎫 ${closing.length} closed ticket channel(s) not deleted yet (transcripts are saved)${closing.some((x) => x.problem) ? `: ${[...new Set(closing.map((x) => x.problem).filter(Boolean))].join(', ')}` : ''}. Press **Retry Ticket Deletion**.`);
+  const posts = (g.board?.scheduledPosts ?? []).filter((x) => ['failed', 'unknown'].includes(x.status));
+  if (posts.length) out.push(`📢 ${posts.length} scheduled announcement(s) failed or are unclear: Board Panel → Post an Announcement → Scheduled.`);
+  let dm = 0;
+  for (const c of Object.values(g.recruitment?.campaigns ?? {})) for (const s2 of Object.values(c.sessions ?? {})) for (const v of Object.values(s2.invites ?? {})) if (['unknown'].includes(v.dm) && ['pending', 'confirmed'].includes(v.status)) dm++;
+  if (dm) out.push(`📨 ${dm} tryout invitation DM(s) were interrupted by a restart (unclear if delivered). They see it in My Application; Invitation Status shows who.`);
+  const ms = g.membership?.lastResult;
+  if (ms && ms.complete === false) out.push(`✅ The last membership check was incomplete (${ms.checked}/${ms.total ?? '?'} checked): /membership status for details.`);
+  return out;
+}
+function healthMessage(gid = null) {
   const services = Object.entries(http.health());
   const ticks = safe.tickState().sort((a, b) => a.name.localeCompare(b.name));
   const errs = safe.recentErrors(10);
@@ -115,10 +137,11 @@ function healthMessage() {
           return `${ui.dot(state)} ${j.name}${t.ms != null ? ` · ${t.ms} ms` : ''}${j.lastOk ? ` · ok ${ui.ts(j.lastOk, 'R')}` : ''}${j.stuck ? ` · ⏳ stuck since ${ui.ts(j.since, 'R')}` : ''}${j.failures ? ` · ${j.failures} failed in a row${j.nextTry ? `, retry ${ui.ts(j.nextTry, 'R')}` : ''}: ${ui.fit(j.lastError?.message ?? '', 50)}` : ''}${j.abandoned ? ` · ${j.abandoned} stuck run(s) restarted` : ''}`;
         }).join('\n') || ticks.map((t) => `${ui.dot(t.failed ? 'warn' : 'ok')} ${t.name}`).join('\n') || 'Not started yet.', 1024) },
         { name: '🧯 Latest errors', value: errs.map((x) => `${ui.ts(x.t, 'R')} **${ui.fit(x.label, 40)}** — ${ui.fit(x.msg, 120)}`).join('\n') || 'None since the start. 🎉' },
+        { name: '🛠️ Needs a hand', value: ui.fit(looseEnds(gid).join('\n') || 'Nothing. 🎉', 1024) },
       ],
       note: 'Full details are in SparkedHost → Console.',
     })],
-    components: [ui.buttons([back(), ['cc:health', 'Refresh', '🔄']])],
+    components: [ui.buttons([back(), ['cc:health', 'Refresh', '🔄'], ['cc:savenow', 'Save Now', '💾', ButtonStyle.Secondary], ['cc:tickdel', 'Retry Ticket Deletion', '🎫', ButtonStyle.Secondary, !Object.keys((gid && store.guild(gid).tickets?.closing) || {}).length]])],
     allowedMentions: { parse: [] },
   };
 }
@@ -366,7 +389,21 @@ async function onButton(i) {
   const d = Core().ih(gid);
   if (action === 'open') return i.reply({ ...homeMessage(i), flags: MessageFlags.Ephemeral }); // from the board panel: a new private view
   if (action === 'home') return show(i, homeMessage(i));
-  if (action === 'health') return show(i, healthMessage());
+  if (action === 'health') return show(i, healthMessage(gid));
+  if (action === 'savenow') { // 💾 write the data file right now (after fixing a full disk, for example)
+    const ok = store.flush();
+    const p = healthMessage(gid);
+    p.embeds[0].data.description = `${ok ? '💾 **Saved.** The data file on disk is up to date.' : `🔴 **Saving failed:** ${ui.fit(store.status().lastSaveError?.message ?? 'unknown', 120)}. Free up disk space in SparkedHost, then press Save Now again.`}\n\n${p.embeds[0].data.description ?? ''}`;
+    return show(i, p);
+  }
+  if (action === 'tickdel') {
+    const T = require('./tickets');
+    let done = 0; let left = 0;
+    for (const cid of Object.keys(store.guild(gid).tickets?.closing ?? {})) { if (await T.finishDelete(i.client, gid, cid)) done++; else left++; }
+    const p = healthMessage(gid);
+    p.embeds[0].data.description = `🎫 ${done} closed ticket channel(s) deleted${left ? ` · ⚠️ ${left} still couldn't be deleted (give me Manage Channels, or delete by hand)` : ''}.\n\n${p.embeds[0].data.description ?? ''}`;
+    return show(i, p);
+  }
   if (action === 'live') return show(i, matchList(gid, 'live'));
   if (action === 'recent') return show(i, matchList(gid, 'recent'));
   if (action === 'audit') return show(i, auditMessage(gid, Number(a) || 0));

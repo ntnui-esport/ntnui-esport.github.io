@@ -32,7 +32,9 @@ One page per group. Everything starts from a panel; you never need to remember c
 5. **Teams**: build privately. Warnings show missing roles, captains, players on two teams and teams with no shared free
    day. **Preview Announcement** and **Preview Player Messages** show exactly what will be posted and sent. Nothing is
    chosen automatically, and notes are never shown to applicants.
-6. Only Recruitment Admins publish, and the internal-notes export is admins-only. Never post exports in public channels.
+6. **Helpers** (optional): ⚖️ Compare up to 4 applicants, 📌 Shortlist, 📋 Evaluation (free text), 🗒️ Handover notes
+   for the other managers, 📊 Attendance, ✅ Before Announcing checklist. They only show information; you decide.
+7. Only Recruitment Admins publish, and the internal-notes export is admins-only. Never post exports in public channels.
 
 ## Inhouse Staff
 

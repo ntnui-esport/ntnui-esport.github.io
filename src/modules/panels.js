@@ -92,6 +92,58 @@ function hubMessage(gid, kind) {
     components: p.rows().map((r) => new ActionRowBuilder().addComponents(r)) };
 }
 
+// ── Where each posted panel's message is remembered (2.1) ──
+// placeMessage records the new message id INSIDE the lock (and saves it to disk) as soon as Discord confirms it, so a
+// second click, a refresh, a restart or a crash right after posting can never lose track of it and post a second one.
+const REFS = {
+  board: { get: (gid) => { const b = store.guild(gid).board ?? {}; return b.panelChannelId ? { channelId: b.panelChannelId, messageId: b.panelMessageId } : null; },
+    set: (gid, r) => Object.assign((store.guild(gid).board ??= { warnings: {} }), { panelChannelId: r.channelId, panelMessageId: r.messageId, panelUpdatedAt: Date.now(), panelBroken: null }) },
+  recruit: { get: (gid) => store.guild(gid).recruitment?.panel ?? null, set: (gid, r) => { (store.guild(gid).recruitment ??= {}).panel = { ...r, updatedAt: Date.now() }; } },
+  registration: { get: (gid) => store.guild(gid).inhouse?.registrationPanel ?? null, set: (gid, r) => { store.guild(gid).inhouse.registrationPanel = { ...r, updatedAt: Date.now() }; } },
+  tickets: { get: (gid) => store.guild(gid).tickets?.panel ?? null, set: (gid, r) => { store.guild(gid).tickets.panel = { ...r, updatedAt: Date.now() }; } },
+  feedback: { get: (gid) => store.guild(gid).feedback?.panel ?? null, set: (gid, r) => { (store.guild(gid).feedback ??= {}).panel = { ...r, updatedAt: Date.now() }; } },
+};
+for (const kind of ['inhouse', 'aktiv', 'tryouts']) REFS[kind] = { get: (gid) => rec(gid)[kind] ?? null, set: (gid, r) => { rec(gid)[kind] = { ...r, updatedAt: Date.now() }; } };
+const refOf = (lockKey) => { const m = /^panel:([^:]+):([^:]+)$/.exec(lockKey ?? ''); return m && REFS[m[2]] ? { gid: m[1], name: m[2], ...REFS[m[2]] } : null; };
+
+/** The custom ids in a payload: used to recognise copies of the same panel in a channel. */
+function signature(payload) {
+  const ids = new Set();
+  const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === 'object') { const j = typeof o.toJSON === 'function' ? o.toJSON() : o; if (j !== o) return walk(j); if (typeof o.custom_id === 'string') ids.add(o.custom_id); for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v); } };
+  walk(payload?.components ?? []);
+  return [...ids].slice(0, 6);
+}
+const sameSignature = (msg, sig) => {
+  if (!sig?.length) return false;
+  const have = new Set(signature({ components: msg?.components ?? [] }));
+  return sig.slice(0, 3).every((id) => have.has(id));
+};
+
+// Old panel messages that couldn't be removed (missing permission, Discord down): kept here, retried by the tick,
+// listed in the Panel Directory with a "Remove Old Copies" button. Never forgotten silently.
+const staleList = (gid) => (store.guild(gid).staleMessages ??= []);
+function addStale(gid, entry) {
+  const list = staleList(gid);
+  if (!list.some((x) => x.messageId === entry.messageId)) list.push({ tries: 0, at: Date.now(), ...entry });
+  if (list.length > 50) list.splice(0, list.length - 50);
+}
+/** Try to remove every old copy now. → { removed, left } */
+async function removeStale(client, gid) {
+  const list = staleList(gid);
+  let removed = 0;
+  for (const x of [...list]) {
+    const oc = await Dc.fetchChannel(client, x.channelId);
+    let gone = oc.error === 'gone';
+    if (oc.channel) { try { await oc.channel.messages.delete(x.messageId); gone = true; } catch (err) { gone = Dc.isGone(err); x.problem = Dc.isDenied(err) ? 'missing Manage Messages' : 'Discord didn\'t answer'; } }
+    else if (!gone) x.problem = oc.error === 'denied' ? 'no access to the channel' : 'Discord didn\'t answer';
+    x.tries = (x.tries ?? 0) + 1;
+    x.lastTry = Date.now();
+    if (gone) { list.splice(list.indexOf(x), 1); removed++; }
+  }
+  store.save();
+  return { removed, left: list.length };
+}
+
 /**
  * Put a panel message in `channel`, never leaving two behind (2.0: locked and honest about what happened):
  *   same channel as before → edit it in place ("refreshed"); if that message was deleted → post a new one ("reposted");
@@ -100,11 +152,18 @@ function hubMessage(gid, kind) {
  * A temporary Discord failure while editing never posts a duplicate: it returns { failed: true, reason: 'temporary' }.
  * The result says whether pinning and removing the old message really worked (pinned / oldRemoved).
  * lockKey: one lock per panel (e.g. 'panel:<guild>:board'); defaults to the channel.
+ *
+ * 2.1: for the known panels (lockKey 'panel:<guild>:<name>', see REFS) the new message id is recorded and saved inside
+ * the lock. Before posting, a journal entry is saved to disk; if the bot dies while Discord is posting, the next
+ * start finds the journal and removes the extra copy (recoverJournal). Old messages that can't be removed are kept in
+ * the stale list and retried.
  */
 async function placeMessage(client, old, channel, payload, { lockKey } = {}) {
   const gid = channel?.guildId ?? channel?.guild?.id ?? '';
-  return withLock(lockKey ?? `place:${gid}:${channel?.id}`, async () => {
-    const prev = typeof old === 'function' ? old() : old;
+  const key = lockKey ?? `place:${gid}:${channel?.id}`;
+  return withLock(key, async () => {
+    const ref = refOf(key);
+    const prev = typeof old === 'function' ? old() : (old ?? ref?.get(gid) ?? null);
     if (!channel?.send) return { failed: true, reason: 'gone' };
     let how = 'posted';
     if (prev?.messageId && prev.channelId === channel.id) {
@@ -117,27 +176,77 @@ async function placeMessage(client, old, channel, payload, { lockKey } = {}) {
         how = k === 'gone' ? 'reposted' : 'replaced'; // deleted by someone → post a fresh one; can't be edited (old layout) → replace it
       }
     }
+    // write-ahead: if we die while Discord is posting, the next start knows to look for (and remove) the extra copy
+    const journal = (store.guild(gid).panelJournal ??= {});
+    journal[key] = { channelId: channel.id, startedAt: Date.now(), sig: signature(payload), keepId: prev?.channelId === channel.id ? prev.messageId ?? null : null };
+    try { store.persist('the panel journal'); } catch (err) { delete journal[key]; return { failed: true, reason: 'save', error: err.message }; }
     let msg;
-    try { msg = await channel.send(payload); } catch (err) { return { failed: true, reason: Dc.kind(err), error: Dc.code(err) || String(err?.message ?? err).slice(0, 120) }; }
+    try { msg = await channel.send(payload); } catch (err) {
+      const k = Dc.kind(err);
+      if (k !== 'temporary') { delete journal[key]; store.save(); } // definitely not posted; a timeout may have posted it: recovery checks
+      return { failed: true, reason: k, error: Dc.code(err) || String(err?.message ?? err).slice(0, 120) };
+    }
     if (!msg) return { failed: true, reason: 'temporary' };
+    if (ref) { ref.set(gid, { channelId: channel.id, messageId: msg.id }); }
+    delete journal[key];
+    store.save(); // (best effort: if this save fails, the journal on disk lets the next start clean up)
     const pinned = msg.pin ? await msg.pin().then(() => true).catch(() => false) : false;
     let oldRemoved = null;
-    if (how === 'replaced') { try { await channel.messages.delete(prev.messageId); oldRemoved = true; } catch (err) { oldRemoved = Dc.isGone(err); } }
+    if (how === 'replaced') {
+      try { await channel.messages.delete(prev.messageId); oldRemoved = true; } catch (err) { oldRemoved = Dc.isGone(err); }
+      if (!oldRemoved) addStale(gid, { channelId: channel.id, messageId: prev.messageId, name: ref?.name ?? key });
+    }
     if (prev?.messageId && prev.channelId !== channel.id) {
       how = 'moved';
       const oc = await Dc.fetchChannel(client, prev.channelId);
       if (oc.channel) {
         try { await oc.channel.messages.delete(prev.messageId); oldRemoved = true; } catch (err) { oldRemoved = Dc.isGone(err); }
       } else oldRemoved = oc.error === 'gone'; // the old channel is gone, so the old panel is gone too
+      if (!oldRemoved) addStale(gid, { channelId: prev.channelId, messageId: prev.messageId, name: ref?.name ?? key });
     }
+    if (oldRemoved === false) store.save();
     return { message: msg, how, pinned, oldRemoved };
   });
+}
+/**
+ * After a restart: a journal entry means the bot stopped while posting a panel. Copies of that panel posted by the
+ * bot after that moment, other than the one it remembers, are removed (or listed as stale when that fails).
+ * When the remembered one is gone, the newest copy is adopted instead of posting yet another.
+ */
+async function recoverJournal(client, gid) {
+  const journal = store.guild(gid).panelJournal ?? {};
+  const out = { checked: 0, removed: 0, adopted: 0, stale: 0 };
+  for (const [key, j] of Object.entries(journal)) {
+    if (require('../util/lock').busy(key)) continue; // still posting right now
+    out.checked++;
+    const oc = await Dc.fetchChannel(client, j.channelId);
+    if (oc.error === 'temporary' || oc.error === 'denied') continue; // try again later
+    if (!oc.channel) { delete journal[key]; continue; }
+    const recent = await oc.channel.messages.fetch({ limit: 50 }).catch(() => null);
+    if (!recent) continue;
+    const me = client.user?.id;
+    const ref = refOf(key);
+    const keep = ref?.get(gid);
+    const copies = [...recent.values()].filter((m) => (!me || m.author?.id === me) && (m.createdTimestamp ?? 0) >= j.startedAt - 5000 && sameSignature(m, j.sig))
+      .sort((a, b) => (b.createdTimestamp ?? 0) - (a.createdTimestamp ?? 0));
+    let keepId = keep?.channelId === j.channelId ? keep.messageId : null;
+    const keptExists = keepId && (recent.has?.(keepId) || (await Dc.fetchMessage(oc.channel, keepId)).message);
+    if (!keptExists && copies.length && ref) { keepId = copies[0].id; ref.set(gid, { channelId: j.channelId, messageId: keepId }); out.adopted++; }
+    for (const m of copies) {
+      if (m.id === keepId) continue;
+      try { await oc.channel.messages.delete(m.id); out.removed++; } catch (err) { if (!Dc.isGone(err)) { addStale(gid, { channelId: j.channelId, messageId: m.id, name: ref?.name ?? key }); out.stale++; } }
+    }
+    delete journal[key];
+  }
+  if (out.checked) store.save();
+  return out;
 }
 /** A short, honest sentence about what placeMessage did. */
 function placeText(res, ch) {
   if (!res || res.failed) {
     return res?.reason === 'denied' ? `I'm not allowed to post in ${ch}. Give me **View Channel**, **Send Messages**, **Embed Links** and **Attach Files** there.`
       : res?.reason === 'temporary' ? `Discord didn't answer just now, so I changed nothing (no second panel was posted). Try again in a minute.`
+        : res?.reason === 'save' ? `I can't save to disk right now (${res.error}), so I didn't post anything. Check the disk space in SparkedHost.`
         : `I couldn't post in ${ch}.`;
   }
   const pin = res.pinned === false ? ' I couldn\'t pin it (I need **Pin Messages**); it works fine unpinned.' : '';
@@ -151,7 +260,8 @@ function placeText(res, ch) {
 async function post(client, gid, kind, channel) {
   const res = await placeMessage(client, () => rec(gid)[kind], channel, entryMessage(gid, kind), { lockKey: `panel:${gid}:${kind}` });
   if (res.failed) return res;
-  rec(gid)[kind] = { channelId: channel.id, messageId: res.message.id, updatedAt: Date.now() };
+  rec(gid)[kind] = { ...(rec(gid)[kind] ?? {}), channelId: channel.id, messageId: res.message.id, updatedAt: Date.now() };
+  delete rec(gid)[kind].broken;
   store.save();
   return res;
 }
@@ -224,10 +334,17 @@ async function onButton(i) {
 }
 
 let lastRefresh = 0;
+let lastStale = 0;
 async function tick(client) {
+  // restart recovery first (cheap when there's nothing in the journal)
+  for (const gid of store.guildIds()) if (Object.keys(store.guild(gid).panelJournal ?? {}).length) await recoverJournal(client, gid).catch(() => {});
+  if (Date.now() - lastStale > 60 * 60_000) { // old copies that couldn't be removed: retry hourly
+    lastStale = Date.now();
+    for (const gid of store.guildIds()) if (store.guild(gid).staleMessages?.length) await removeStale(client, gid).catch(() => {});
+  }
   if (Date.now() - lastRefresh < 5 * 60_000) return;
   lastRefresh = Date.now();
   for (const gid of store.guildIds()) if (Object.keys(store.guild(gid).panels ?? {}).length) await refresh(client, gid).catch(() => {});
 }
 
-module.exports = { name: 'panels', prefix: 'pn', commands: [], commandNames: [], onButton, tick, entryMessage, hubMessage, placeMessage, placeText, post, refresh, PANELS };
+module.exports = { name: 'panels', prefix: 'pn', commands: [], commandNames: [], onButton, tick, entryMessage, hubMessage, placeMessage, placeText, post, refresh, recoverJournal, removeStale, staleList, signature, REFS, PANELS };

@@ -143,12 +143,14 @@ async function directoryScreen(client, gid, top, who = null) {
     const r = res[k];
     lines.push(`${ICON[r.state]} **${r.url ? `[${e.name}](${r.url})` : e.name}** · ${e.what}\n-# ${r.text}`);
   });
+  const stale = store.guild(gid).staleMessages ?? [];
+  if (stale.length) lines.push('', `🧹 **${stale.length} old panel cop${stale.length === 1 ? 'y' : 'ies'} couldn't be removed** when a panel was moved or replaced (${[...new Set(stale.map((x) => x.problem).filter(Boolean))].join(', ') || 'I\'ll keep trying every hour'}). Press **Remove Old Copies**, or delete ${stale.length === 1 ? 'it' : 'them'} by hand: ${stale.slice(0, 5).map((x) => `[here](https://discord.com/channels/${gid}/${x.channelId}/${x.messageId})`).join(' · ')}${stale.length > 5 ? ` … and ${stale.length - 5} more` : ''}`);
   const opts = list.map((e, k) => ({ label: e.name.replace(/^\S+\s/, ''), value: e.id, emoji: ICON[res[k].state], description: ui.fit(res[k].text.replace(/<#\d+>/g, 'its channel').replace(/[*]/g, ''), 100) }));
   return { flags: 64, allowedMentions: { parse: [] },
     embeds: [ui.card({ title: '🧭 Panel Directory', kind: bad ? 'bad' : warn ? 'warn' : 'good', lines, note: 'Checked just now. Checking never changes anything. Pick a panel for Refresh / Repair.' })],
     components: [
       require('./tryouts/ui').pagedMenu(who, 'pd:open', 'Open a panel: refresh, repair or jump to it', opts),
-      ui.buttons([['pd:list', 'Check Again', '🔄', ButtonStyle.Primary], ['pd:setup', 'Setup Checklist', '✅', ButtonStyle.Secondary], ['bd:open:health', 'Back', null, ButtonStyle.Secondary]]),
+      ui.buttons([['pd:list', 'Check Again', '🔄', ButtonStyle.Primary], ['pd:setup', 'Setup Checklist', '✅', ButtonStyle.Secondary], stale.length ? ['pd:stale', `Remove Old Copies (${stale.length})`, '🧹', ButtonStyle.Danger] : null, ['bd:open:health', 'Back', null, ButtonStyle.Secondary]].filter(Boolean)),
     ].filter(Boolean) };
 }
 
@@ -249,6 +251,10 @@ async function onButton(i) {
   // checking every panel talks to Discord, which can take a few seconds
   if (canUpdate) await i.deferUpdate?.().catch(() => {}); else await i.deferReply?.({ flags: 64 }).catch(() => {});
   if (action === 'list') return send(await directoryScreen(i.client, gid, null, i));
+  if (action === 'stale') {
+    const r = await Panels().removeStale(i.client, gid);
+    return send(await directoryScreen(i.client, gid, r.left ? `🧹 Removed ${r.removed}. ⚠️ ${r.left} still couldn't be removed: delete ${r.left === 1 ? 'it' : 'them'} by hand (links below), or give me **Manage Messages** there.` : `🧹 Removed ${r.removed} old cop${r.removed === 1 ? 'y' : 'ies'}.`, i));
+  }
   if (action === 'open') {
     const TU = require('./tryouts/ui');
     if (TU.turnPage(i)) return send(await directoryScreen(i.client, gid, null, i));

@@ -201,6 +201,20 @@ let installed = false;
  * A later duplicate button is dropped (an emptied row goes too) and reported, so the screen still opens.
  * Tests set brand.onDuplicate to turn this into a failure, so the screens themselves get fixed.
  */
+// Duplicate custom ids are a rendering BUG (Discord refuses the whole message: "Invalid Form Body"). They must be fixed
+// where the screen is built (the test crawlers fail on any duplicate). This is only the last-resort safety net, so a
+// panel still opens for the person who clicked: the second copy is LEFT OUT (never renamed: a made-up id would be a
+// button nobody handles), and the problem is recorded for Bot Health (duplicates()).
+const dupLog = new Map(); // id → { count, lastAt }
+function noteDuplicate(id) {
+  const x = dupLog.get(id) ?? { count: 0, lastAt: 0 };
+  x.count++; x.lastAt = Date.now();
+  dupLog.set(id, x);
+  if (dupLog.size > 200) dupLog.delete(dupLog.keys().next().value);
+  try { module.exports.onDuplicate(id); } catch { /* */ }
+}
+/** For Bot Health: duplicate ids the safety net had to remove since the bot started (should always be empty). */
+const duplicates = () => [...dupLog.entries()].map(([id, x]) => ({ id, ...x })).sort((a, b) => b.lastAt - a.lastAt);
 function dedupeIds(components) {
   const seen = new Set();
   const walk = (list) => {
@@ -209,14 +223,22 @@ function dedupeIds(components) {
       if (!c || typeof c !== 'object') { out.push(c); continue; }
       const id = c.custom_id;
       if (id && c.type !== 4) {
-        if (seen.has(id)) { try { module.exports.onDuplicate(id); } catch { /* */ } continue; }
+        if (seen.has(id)) { noteDuplicate(id); continue; }
         seen.add(id);
       }
       if (Array.isArray(c.components)) {
         c.components = walk(c.components);
         if (c.type === 1 && !c.components.length) continue; // an action row with nothing left
       }
-      if (c.accessory?.custom_id) { if (seen.has(c.accessory.custom_id)) { try { module.exports.onDuplicate(c.accessory.custom_id); } catch { /* */ } c.accessory.custom_id += ':dup'; } seen.add(c.accessory.custom_id); }
+      if (c.accessory?.custom_id) {
+        if (seen.has(c.accessory.custom_id)) {
+          // a section can't exist without its accessory: keep its text, drop the duplicate button
+          noteDuplicate(c.accessory.custom_id);
+          out.push(...(c.components ?? []));
+          continue;
+        }
+        seen.add(c.accessory.custom_id);
+      }
       out.push(c);
     }
     return out;
@@ -313,7 +335,7 @@ function bannerFor(kind) {
 const bannerStatus = () => BANNER_KINDS.map((kind) => ({ kind, custom: ['png', 'jpg'].some((e) => available[`banner-${kind}.${e}`]) }));
 
 module.exports = {
-  onDuplicate: (id) => console.warn(`[ui] two buttons with the id ${id}: the second one was left out`), dedupeIds,
+  onDuplicate: (id) => console.error(`[ui] BUG: two buttons with the id ${id}: the second one was left out (fix the screen that builds it)`), dedupeIds, duplicates,
   titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset, bannerFor, bannerStatus, BANNER_KINDS,
   // the Team Recruitment panel's own banner (falls back to the club banner if the picture is missing)
   RECRUIT_BANNER: available['recruitment-banner.jpg'] ? 'attachment://recruitment-banner.jpg' : BANNER };
