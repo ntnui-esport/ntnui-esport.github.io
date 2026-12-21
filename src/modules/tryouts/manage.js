@@ -231,6 +231,8 @@ function dashboard(i, c, top) {
   const todo = attention(i.guildId, c, n, stage);
   lines.push('', todo.length ? '**Needs your attention**' : '✅ **Nothing needs your attention right now.**', ...todo.slice(0, 6).map((x) => x.text));
   if (todo.length > 6) lines.push(`-# …and ${todo.length - 6} more in 🧰 All Tools.`);
+  const lastHo = c.handover?.[c.handover.length - 1];
+  if (lastHo) lines.push('', `🗒️ **Latest handover note** (<@${lastHo.by}>, ${d(lastHo.at, 'R')}): ${U.fit(lastHo.text, 200)}`);
   const e = U.card({ title: `${g.emoji} ${g.name} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, note: 'Private to you. The green button is the usual next step; 🧰 All Tools has everything else.' });
   const others = visibleCampaigns(i).filter((x) => x.id !== c.id);
   // a shortcut that is already one of the buttons above or below is left out (Discord refuses two buttons with one id)
@@ -239,7 +241,7 @@ function dashboard(i, c, top) {
   return U.screen(e, [
     U.buttons([act.main, ...act.more].slice(0, 5)),
     shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
-    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
+    U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), [`to:ho:${c.id}`, `Handover${c.handover?.length ? ` (${c.handover.length})` : ''}`, '🗒️', ButtonStyle.Secondary], ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
     others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
   ]);
 }
@@ -265,6 +267,7 @@ function toolsScreen(i, c, top) {
   return U.screen(e, [
     U.buttons([[`to:apps:${c.id}`, 'Applications', '🗂️', ButtonStyle.Primary], [`to:sess:${c.id}`, 'Sessions', '📅', ButtonStyle.Primary], [`to:rs:${c.id}`, `Can't Make It${n.reschedule ? ` (${n.reschedule})` : ''}`, '🔁', n.reschedule ? ButtonStyle.Primary : ButtonStyle.Secondary], [`to:rot:${c.id}`, 'Player Rotation', '🔄', ButtonStyle.Secondary], [`to:tf:${c.id}`, 'Team Formation', '🧩', ButtonStyle.Success]]),
     U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Secondary], [`to:cset:${c.id}`, 'Round Settings', '⚙️', ButtonStyle.Secondary], [`to:preview:${c.id}`, 'Preview Public Panel', '👁️', ButtonStyle.Secondary], [`to:tann:${c.id}`, 'Announcement', '📣', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Back to Dashboard', null, ButtonStyle.Secondary]]),
+    U.buttons([[`to:cmp:${c.id}`, 'Compare Applicants', '⚖️', ButtonStyle.Secondary], [`to:ho:${c.id}`, `Handover Notes${c.handover?.length ? ` (${c.handover.length})` : ''}`, '🗒️', ButtonStyle.Secondary], [`to:rep:${c.id}`, 'Attendance Report', '📊', ButtonStyle.Secondary], [`to:cl:${c.id}`, 'Before Announcing', '✅', ButtonStyle.Secondary]]),
   ]);
 }
 
@@ -446,6 +449,7 @@ function filterOptions(c, group = null) {
       { label: 'Awaiting review', value: 'st:review' }, { label: 'Reviewed', value: 'st:reviewed' }, { label: 'Invited, not answered yet', value: 'st:invited' },
       { label: 'Confirmed for a tryout', value: 'st:confirmed' }, { label: 'Can\'t make the tryout', value: 'st:reschedule' }, { label: 'Direct Community candidate', value: 'st:direct' },
       { label: 'Updated since review', value: 'st:changed' }, { label: 'DM failed (closed DMs)', value: 'st:dmfail' }, { label: 'Decision pending', value: 'st:pending' },
+      { label: 'Shortlisted 📌', value: 'st:short' }, { label: 'Has an evaluation 📋', value: 'st:evald' }, { label: 'Returning player (last check-in)', value: 'st:returning' },
       { label: 'Withdrawn', value: 'st:withdrawn' }],
     track: ['competitive', 'community', 'both'].filter((t) => (t === 'both' ? c.tracks.length > 1 : c.tracks.includes(t))).map((t) => ({ label: S.TRACKS[t].label, value: `track:${t}`, emoji: S.TRACKS[t].emoji })),
     roles: [...g.roles.map((r) => ({ label: `${r.label} (main role)`, value: `role:${r.id}` })), ...g.roles.map((r) => ({ label: `${r.label} (second role)`, value: `sec:${r.id}` }))],
@@ -469,6 +473,7 @@ function matchesSearch(c, a, q) {
   try { ign = String(GAMES[c.game].ign(a.account ?? {}) ?? ''); } catch { /* */ }
   return [a.name, a.username, ign, a.uid, a.account?.riotId, a.account?.battletag].some((x) => x && String(x).toLowerCase().includes(n));
 }
+const gidOf = (c) => store.guildIds().find((g) => store.guild(g).recruitment?.campaigns?.[c.id] === c) ?? null;
 function applyFilters(c, filters, sort, q = null) {
   const groups = {};
   for (const f of filters) { const [k, v] = f.split(':'); (groups[k] ??= []).push(v); }
@@ -478,7 +483,7 @@ function applyFilters(c, filters, sort, q = null) {
   const avg = played.length ? played.reduce((x, y) => x + y, 0) / played.length : 0;
   const test = {
     track: (a, v) => a.track === v,
-    st: (a, v) => (v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : v === 'changed' ? Boolean(a.changed)
+    st: (a, v) => (v === 'short' ? Boolean(a.shortlist) : v === 'evald' ? (a.notes ?? []).some((n) => n.kind === 'eval') : v === 'returning' ? Boolean(require('./insights').returningOf(gidOf(c), c.game, a.uid)) : v === 'direct' ? a.direct : v === 'withdrawn' ? a.status === 'withdrawn' : v === 'changed' ? Boolean(a.changed)
       : v === 'dmfail' ? S.invitesOf(c, a.uid).some((x) => x.invite.dm === 'failed' && ['pending', 'confirmed'].includes(x.invite.status))
         : v === 'pending' ? (a.outcome === 'pending' || a.decision === 'pending' || a.rec === 'further') : S.stage(c, a).id === v || (v === 'reviewed' && a.status === 'reviewed')),
     role: (a, v) => a.primary === v,
@@ -550,7 +555,7 @@ function appsScreen(i, c, top) {
       [`to:asort:${c.id}`, `Sort: ${SORTS[st.sort] ?? SORTS.newest}`, '↕️', ButtonStyle.Secondary], [`to:asearch:${c.id}`, st.q ? 'Change Search' : 'Search', '🔎', ButtonStyle.Secondary],
       [`to:aclear:${c.id}`, 'Clear All', null, ButtonStyle.Secondary, !st.filters.length && !st.q && !st.group]]),
     U.buttons([[`to:aquick:${c.id}`, `Quick Review${list.length ? ` (${list.length})` : ''}`, '⚡', ButtonStyle.Success, !list.length], [`to:abulk:${c.id}`, 'Bulk Actions', '📦', ButtonStyle.Secondary, !list.length],
-      [`to:export:${c.id}`, 'Export Spreadsheet', '📄', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary]]),
+      [`to:export:${c.id}`, 'Export Spreadsheet', '📄', ButtonStyle.Secondary], [`to:cmp:${c.id}`, 'Compare', '⚖️', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary]]),
   ]);
 }
 
@@ -677,6 +682,13 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
   if (a.changed) lines.push(`✏️ **Updated since you looked at it** (${d(a.changed.at, 'R')}): ${a.changed.fields.join(', ')}. Mark it reviewed again when you've checked.`);
   const as = S.applicantStage(c, a);
   lines.push(`-# The applicant sees: ${as.dot} ${as.label}`);
+  const In = require('./insights');
+  if (a.shortlist) lines.push(`📌 **Shortlisted** by <@${a.shortlist.by}> ${d(a.shortlist.at, 'R')} (a marker for the managers, nothing else)`);
+  const ret = In.returningText(In.returningOf(i.guildId, c.game, uid));
+  if (ret) lines.push(ret);
+  const curInv = S.currentInvite(c, uid);
+  const clash = curInv ? In.conflictsOf(i.guildId, c, uid, curInv.session) : [];
+  if (clash.length) lines.push(`⚠️ **Clash:** Session #${curInv.session.no} overlaps with ${In.conflictText(clash)} in another game's tryouts.`);
   lines.push(`${S.userLabel(a)} · @${a.username ?? a.name} · applied ${d(a.submittedAt)}${a.updatedAt && a.updatedAt !== a.submittedAt ? ` · edited ${d(a.updatedAt)}` : ''}`);
   const links = g.links(a.account).map((l) => `[${l.label}](${l.url})`);
   let inhouse = null;
@@ -698,10 +710,10 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
     { name: 'Availability', value: `${(a.days ?? []).map((x) => S.DAYS.find((y) => y[0] === x)?.[1].slice(0, 3)).join(', ') || '—'}\n${S.COMMITMENT.find((x) => x.id === a.commitment)?.label ?? '—'}${a.sessionAvail?.length ? `\nCan attend: ${a.sessionAvail.map((sid) => c.sessions[sid] ? `#${c.sessions[sid].no}` : null).filter(Boolean).join(', ')}` : ''}`, inline: true },
   ];
   if (a.experience || a.extra) fields.push({ name: 'From the applicant', value: [a.experience ? `**Experience:** ${a.experience}` : null, a.extra ? `**Other:** ${a.extra}` : null].filter(Boolean).join('\n') });
-  if (invs.length) fields.push({ name: 'Invitations', value: invs.slice(0, 5).map(({ session: s, invite: v }) => `${Sessions().INVITE_LABEL[v.status] ?? v.status} · #${s.no} ${d(s.start)}${v.dm === 'failed' ? ' · ⚠️ DM failed (sees it in My Application)' : ''}${s.checkedIn?.[uid] ? ' · checked in' : ''}`).join('\n') });
+  if (invs.length) fields.push({ name: `Invitations${invs.length > 5 ? ` (${invs.length}, newest 5)` : ''}`, value: invs.slice(-5).map(({ session: s, invite: v }) => `${Sessions().INVITE_LABEL[v.status] ?? v.status} · #${s.no} ${d(s.start)}${v.dm === 'failed' ? ' · ⚠️ DM failed (sees it in My Application)' : ''}${s.checkedIn?.[uid] ? ' · checked in' : ''}`).join('\n') });
   if (trials.length) fields.push({ name: `Trial Games (${trials.filter((t) => t.done).length} played)`, value: trials.slice(-8).map((t) => `${t.done ? '✓' : '○'} #${t.session.no}·G${t.game.no} ${GAMES[c.game].sides[t.side]} ${slotLabel(c, t.slot)}`).join('\n') });
   const notes = a.notes ?? [];
-  if (notes.length) fields.push({ name: `Observations (${notes.length})`, value: notes.slice(-3).reverse().map((x) => `${d(x.at)} <@${x.by}>${x.where ? ` · ${x.where}` : ''}: ${U.fit(x.text, 200)}`).join('\n') });
+  if (notes.length) fields.push({ name: `Observations (${notes.length})`, value: U.fit(`${notes.slice(-3).reverse().map((x) => `${x.kind === 'eval' ? '📋 ' : ''}${d(x.at)} <@${x.by}>${x.where ? ` · ${x.where}` : ''}: ${U.fit(x.text, 200)}`).join('\n')}${notes.length > 3 ? `\n-# … and ${notes.length - 3} earlier (History shows them all)` : ''}`, 1024) });
   if (team) fields.push({ name: 'Team Formation (private)', value: `${team.name} · ${S.TRACKS[team.track]?.short}${c.announcement?.publishedAt ? ' · announced' : ' · draft'}` });
   const e = U.card({ title: `👤 ${a.name}`, lines, fields, note: 'Private to Tryout Managers. The applicant never sees observations, recommendations or drafts.' });
   const final = L.finalised(c) || a.status === 'withdrawn';
@@ -729,6 +741,8 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
     U.buttons([...(reviewRow ? [] : [back ?? [`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary]]), [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
       ...(pendingAfter ? [[`to:apend:${c.id}:${uid}`, 'Send Final Result: Not Placed', '📮', ButtonStyle.Primary]] : !final ? [[`to:adec:${c.id}:${uid}`, a.decision === 'pending' ? 'Decision Not Pending' : 'Mark Decision Pending', '⏳', ButtonStyle.Secondary]] : []),
       ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
+    U.buttons([[`to:slt:${c.id}:${uid}`, a.shortlist ? 'Remove From Shortlist' : 'Shortlist', '📌', ButtonStyle.Secondary, a.status === 'withdrawn' && !a.shortlist],
+      [`to:evl:${c.id}:${uid}`, 'Add Evaluation', '📋', ButtonStyle.Secondary], [`to:cmp:${c.id}`, 'Compare', '⚖️', ButtonStyle.Secondary]]),
   ]);
 }
 const slotLabel = (c, slot) => GAMES[c.game].slots.find((s) => s.id === slot)?.label ?? slot;

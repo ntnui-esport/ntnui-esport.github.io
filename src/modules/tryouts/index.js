@@ -15,6 +15,7 @@
 //   privacy.js   personal data: Delete Personal Data, forget one applicant, retention rules, redacted Discord backups
 //   lifecycle.js ONE place that decides whether an action is still allowed (old buttons, DMs and web pages included)
 //   service.js   what applicants can do, shared by Discord and the website (checks, saving, notifications)
+//   insights.js  shortlist, compare, evaluation template, handover notes, attendance, returning players, completion check
 //   web/         the website side: recruitment API, Discord sign-in, and the Tryouts page script (see docs/WEBSITE.md)
 //
 // Every button and form id starts with "to:". DM buttons start with "to:dm" (and carry the server id).
@@ -27,6 +28,7 @@ const Teams = require('./teams');
 const Publish = require('./publish');
 const Privacy = require('./privacy');
 const Test = require('./testmode');
+const Insights = require('./insights');
 const U = require('./ui');
 const { report } = require('../../util/safe');
 
@@ -38,6 +40,7 @@ const ROUTES = {
   lobby: ['rot', 'rotpick', 'rotpage', 'gnew', 'gopen', 'g', 'gmore', 'gslot', 'gfil', 'gpl', 'gclr', 'gclrt', 'gcopy', 'gtime', 'gprev', 'gnote', 'gcancel', 'gpub', 'gdisc', 'gmove', 'gret', 'gdone'],
   teams: ['tf', 'tun', 'tnew', 'topen', 'tann', 'tprev', 'tdmprev', 'ttext', 'tpubask', 'tpubyes', 'tretry', 't', 'tedit', 'tmem', 'tdel', 'tdelyes', 'tadd', 'trole', 'tcap', 'tsub', 'tagree', 'trem', 'tmove', 'tra', 'traall', 'traone', 'traretry', 'tradis', 'tpubstop', 'tlink', 'tlinkset', 'tunlink'],
   test: ['test', 'treal', 'tadd10', 'tqs', 'tcin', 'tclean', 'tcleanyes'],
+  insights: Insights.ROUTES,
 };
 const MODAL_ROUTES = {
   apply: ['step', 'avail', 'contact', 'reply', 'rs'],
@@ -45,8 +48,9 @@ const MODAL_ROUTES = {
   sessions: ['snew', 'sedit'],
   lobby: ['gtime'],
   teams: ['tnew', 'tedit', 'ttext'],
+  insights: Insights.MODAL_ROUTES,
 };
-const FILES = { apply: Apply, manage: Manage, sessions: Sessions, lobby: Lobby, teams: Teams, test: Test };
+const FILES = { apply: Apply, manage: Manage, sessions: Sessions, lobby: Lobby, teams: Teams, test: Test, insights: Insights };
 const owner = (table, action) => Object.keys(table).find((k) => table[k].includes(action));
 
 async function onButton(i) {

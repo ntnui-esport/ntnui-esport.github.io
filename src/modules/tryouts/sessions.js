@@ -191,11 +191,13 @@ function inviteList(c, s) {
     return score(b) - score(a) || (b.current?.score ?? -1) - (a.current?.score ?? -1);
   });
 }
-function inviteOptions(c, s, list, picked) {
+function inviteOptions(c, s, list, picked, gid = null) {
+  const In = require('./insights');
   return list.map((a) => {
     const other = S.currentInvite(c, a.uid);
-    return { label: a.name, value: a.uid, default: picked.includes(a.uid), emoji: a.sessionAvail?.includes(s.id) ? '🟢' : '⚪',
-      description: `${S.TRACKS[a.track].short} · ${S.shortRank(a.current)} · ${GAMES[c.game].roles.find((r) => r.id === a.primary)?.label ?? ''}${other && other.session.id !== s.id ? ` · invited to #${other.session.no}` : ''}${a.status === 'submitted' ? ' · not reviewed' : ''}` };
+    const clash = gid ? In.conflictsOf(gid, c, a.uid, s) : [];
+    return { label: `${a.shortlist ? '📌 ' : ''}${a.name}`, value: a.uid, default: picked.includes(a.uid), emoji: clash.length ? '⚠️' : a.sessionAvail?.includes(s.id) ? '🟢' : '⚪',
+      description: `${clash.length ? `clash: ${In.conflictText(clash)} · ` : ''}${S.TRACKS[a.track].short} · ${S.shortRank(a.current)} · ${GAMES[c.game].roles.find((r) => r.id === a.primary)?.label ?? ''}${other && other.session.id !== s.id ? ` · invited to #${other.session.no}` : ''}${a.status === 'submitted' ? ' · not reviewed' : ''}` };
   });
 }
 function inviteScreen(i, c, s, top) {
@@ -205,9 +207,11 @@ function inviteScreen(i, c, s, top) {
   if (top) lines.push(top, '');
   lines.push(`Pick who to invite to **Session #${s.no}** (${d(s.start, 'f')}). The list starts with reviewed competitive applicants who said they can attend this date.`);
   lines.push('-# Already invited somewhere else? Inviting them here replaces that invitation.');
-  if (picked.length) lines.push('', `**Selected (${picked.length}):** ${picked.map((u) => c.apps[u]?.name ?? u).join(', ')}`);
+  if (picked.length) lines.push('', `**Selected (${picked.length}):** ${U.nameList(picked.map((u) => c.apps[u]?.name ?? u), 1200)}`);
+  const clashes = picked.filter((u) => require('./insights').conflictsOf(i.guildId, c, u, s).length);
+  if (clashes.length) lines.push(`⚠️ **${clashes.length} selected ${clashes.length === 1 ? 'is' : 'are'} also invited to an overlapping session in another game's tryouts:** ${U.nameList(clashes.map((u) => c.apps[u]?.name ?? u), 400)}. You can still invite them; talk to the other game's managers.`);
   if (!list.length) lines.push('', 'Everyone has already been invited to this session.');
-  const opts = inviteOptions(c, s, list, picked);
+  const opts = inviteOptions(c, s, list, picked, i.guildId);
   if (list.length > 25) lines.push(`-# ${list.length} people: use ▶ More… at the bottom of the list for the next page. Picks on other pages are kept.`);
   return U.screen(U.note(`📨 Invite to Session #${s.no}`, lines), [
     list.length ? U.pagedMenu(i, `to:sinvpick:${c.id}:${s.id}`, '🟢 = can attend this date', opts, { min: 0, max: 25 }) : null,
@@ -634,7 +638,7 @@ async function onButton(i, parts) {
     const key = picksKey(i, c, s);
     const list = inviteList(c, s);
     const before = pendingPicks.get(key) ?? [];
-    pendingPicks.set(key, U.mergePicks(i, i.customId, inviteOptions(c, s, list, before), before)); // other pages keep their picks
+    pendingPicks.set(key, U.mergePicks(i, i.customId, inviteOptions(c, s, list, before, gid), before)); // other pages keep their picks
     U.turnPage(i);
     return U.show(i, inviteScreen(i, c, s));
   }

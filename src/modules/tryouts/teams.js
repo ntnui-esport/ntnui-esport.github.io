@@ -330,7 +330,8 @@ function announceScreen(i, c, top) {
       done ? [`to:tretry:${c.id}`, 'Check & Fix Team Channels', '🔧', ButtonStyle.Secondary, !admin || busy]
         : stuck ? [`to:tpubyes:${c.id}`, 'Resume Publishing', '▶️', ButtonStyle.Success, !admin]
           : [`to:tpubask:${c.id}`, 'Publish Teams', '📣', ButtonStyle.Success, !admin || busy || blocks.length > 0 || noChannel],
-      [`to:tf:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+      done ? null : [`to:cl:${c.id}`, 'Before Announcing', '✅', ButtonStyle.Secondary],
+      [`to:tf:${c.id}`, 'Back', null, ButtonStyle.Secondary]].filter(Boolean)),
     done || canStop ? U.buttons([
       ...(done ? [[`to:tra:${c.id}`, `Role Assignments${unresolved.length ? ` (${unresolved.length})` : ''}`, '🧾', unresolved.length ? ButtonStyle.Primary : ButtonStyle.Secondary]] : []),
       ...(canStop ? [[`to:tpubstop:${c.id}`, 'Stop & Unlock Rosters', '✋', ButtonStyle.Danger]] : [])]) : null,
@@ -440,8 +441,9 @@ async function onButton(i, parts) {
     const blocks = allIssues(c).filter((x) => x.level === 'block');
     if (blocks.length) return U.show(i, announceScreen(i, c, '⛔ Fix the problems first.'));
     const n = Object.values(c.teams).reduce((k, t) => k + t.members.length, 0);
-    return U.say(i, '📣 Publish the Final Teams?', [`I'll check everything first and prepare **${Object.keys(c.teams).length} teams** in secret. Only when every team is ready do I post the joint announcement${c.test ? ' (test: in the managers\' channel)' : ''}, give **${n} players** their role, open the team channels and message **${unassigned(c).length}** applicants who weren't placed.`, '', 'Rosters are locked while this runs. Once the announcement is out it can\'t be undone from here.'], 'warn',
-      [U.buttons([[`to:tpubyes:${c.id}`, 'Yes, Publish', '📣', ButtonStyle.Success], [`to:tann:${c.id}`, 'Not Yet', null, ButtonStyle.Secondary]])]);
+    const open = require('./insights').checklist(gid, c).filter((x) => !x.ok);
+    return U.say(i, '📣 Publish the Final Teams?', [...(open.length ? [`⬜ **${open.length} reminder${open.length === 1 ? '' : 's'} from the Before Announcing checklist:** ${open.map((x) => x.text).join(' · ')}`, ''] : ['✅ Before Announcing checklist: everything looks ready.', '']), `I'll check everything first and prepare **${Object.keys(c.teams).length} teams** in secret. Only when every team is ready do I post the joint announcement${c.test ? ' (test: in the managers\' channel)' : ''}, give **${n} players** their role, open the team channels and message **${unassigned(c).length}** applicants who weren't placed.`, '', 'Rosters are locked while this runs. Once the announcement is out it can\'t be undone from here.'], 'warn',
+      [U.buttons([[`to:tpubyes:${c.id}`, 'Yes, Publish', '📣', ButtonStyle.Success], [`to:cl:${c.id}`, 'Open the Checklist', '✅', ButtonStyle.Secondary], [`to:tann:${c.id}`, 'Not Yet', null, ButtonStyle.Secondary]])]);
   }
   if (action === 'tpubyes' || action === 'tretry') {
     if (action === 'tpubyes' && !done && !Pub().interrupted(c) && allIssues(c).some((x) => x.level === 'block')) return U.show(i, announceScreen(i, c, '⛔ Fix the problems first.'));
