@@ -672,8 +672,21 @@ async function onButton(i) {
   // 📥 Board inbox
   if (action === 'inbox') {
     if (!isBoard(i)) return fail(i, DENIED.board);
-    const payload = inboxMessage(i.client, gid);
+    const payload = require('./inbox').inboxMessage(i.client, gid, null, i);
     return i.message?.flags?.has?.(MessageFlags.Ephemeral) && i.message?.embeds?.[0]?.title?.startsWith?.('📥') ? i.update(payload) : i.reply({ flags: MessageFlags.Ephemeral, ...payload });
+  }
+  if (action === 'inboxpick' || action === 'inboxdo') { // 2.1: take / release / snooze an inbox item
+    if (!isBoard(i)) return fail(i, DENIED.board);
+    const IB = require('./inbox');
+    const TU = require('./tryouts/ui');
+    const upd = (p) => (i.message?.flags?.has?.(MessageFlags.Ephemeral) ? i.update(p) : i.reply({ flags: MessageFlags.Ephemeral, ...p }));
+    if (action === 'inboxpick') {
+      if (TU.turnPage(i)) return upd(IB.inboxMessage(i.client, gid, null, i));
+      return upd(IB.itemMessage(i.client, gid, TU.picked(i)[0]));
+    }
+    const [, , key, op] = i.customId.split(':');
+    const msg = IB.act(gid, key, op, i.user.id);
+    return op === 'snooze' ? upd(IB.inboxMessage(i.client, gid, msg, i)) : upd(IB.itemMessage(i.client, gid, key, msg));
   }
   if (action === 'tickets') { // 🎫 the staff ticket inbox, with filters
     if (!isBoard(i)) return fail(i, DENIED.board);

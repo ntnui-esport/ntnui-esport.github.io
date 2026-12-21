@@ -55,8 +55,12 @@ async function onButton(i) {
       if (q.filter((e) => e.role === role).length >= r.perTeam * 2) return fail(i, `${r.label} is full — pick another role${def.fill ? ` or ${def.fill.label}` : ''}.`);
     }
     if (q.length >= Core.QUEUE_SIZE) return fail(i, 'The queue is full.');
-    const switched = Core.queueOf(gid, game).some((e) => e.userId === i.user.id);
-    q.push({ userId: i.user.id, role, joinedAt: Date.now() });
+    const full = Core.queueOf(gid, game);
+    const at = full.findIndex((e) => e.userId === i.user.id);
+    const switched = at >= 0;
+    // 2.1: switching role keeps your place in the queue (and when you joined); only a new join goes to the back
+    if (switched) q.splice(at, 0, { ...full[at], role, switchedAt: Date.now() });
+    else q.push({ userId: i.user.id, role, joinedAt: Date.now() });
     Core.log(i.client, gid, `${switched ? '🔁' : '➕'} <@${i.user.id}> ${switched ? 'switched role in' : 'joined'} the ${Core.gTag(game)} queue${Core.roleTxt(game, role)} — **${q.length}/${Core.QUEUE_SIZE}**`);
     data.queues[game] = q;
     // 📣 Hype horn (bought in the Studiepoeng market): one loud entrance, gone after a minute

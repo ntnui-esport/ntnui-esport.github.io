@@ -66,6 +66,24 @@ Tryouts Panel → **Dashboard** opens the round's dashboard. It follows the stag
 
 The 🎮 **Games** button on the Tryouts Panel shows all running rounds side by side, and each game in depth.
 
+## Manager tools (2.1, all optional)
+
+None of these decide anything: nothing is ranked, scored, rejected or placed automatically.
+
+- **⚖️ Compare** (applicant screen, Applications, All Tools): choose a role, pick up to 4 applicants, see them side
+  by side (rank, roles, days, commitment, sessions, trial games, notes, shortlist, returning, clashes).
+- **📌 Shortlist**: a marker on the applicant screen. Filter: Shortlisted.
+- **📋 Evaluation**: a form with five free-text boxes (mechanical skill, game knowledge, communication, teamwork,
+  adaptability & attitude). Fill in only what you want; it's saved as a note. Filter: Has evaluation.
+- **Rotation**: the trial game builder shows "sat out N" / ⏳ for players who have waited several games.
+- **⚠️ Clash**: shown when a player is invited to overlapping sessions in two games' rounds.
+- **🗒️ Handover**: notes for the other managers; the latest is on the dashboard.
+- **📊 Attendance**: per session and per player; the spreadsheet export has the same numbers.
+- **↩️ Returning**: players who said in the latest Team Check-In that they're staying. Filter: Returning.
+- **✅ Before Announcing**: a checklist shown before publishing teams (reminders, not a block).
+- **Bulk actions**: every preview has its own button that works once. If something changed since the preview,
+  you get an updated preview instead.
+
 ## The flow
 
 1. **Recruitment Rounds → New Recruitment Round**: name, game, deadline, announcement date, requirements.

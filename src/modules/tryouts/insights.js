@@ -55,7 +55,7 @@ function returningTeams(gid, game) {
 // ── ⚠️ Conflicts: overlapping sessions in other rounds (another game) ──
 const span = (s) => [s.start, s.openEnd ? s.start + 3 * 3_600_000 : (s.end ?? s.start + 3 * 3_600_000)];
 function conflictsOf(gid, c, uid, s) {
-  if (!s) return [];
+  if (!s || !['planned', 'live'].includes(s.status)) return [];
   const [a0, a1] = span(s);
   const out = [];
   for (const o of Object.values(S.rec(gid).campaigns ?? {})) {

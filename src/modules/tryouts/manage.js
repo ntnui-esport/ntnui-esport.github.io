@@ -176,7 +176,7 @@ function stageActions(i, c, n, stage) {
     return {
       hint: n.review ? 'Review new applications, then invite competitive applicants to the tryout.' : n.toInvite ? 'Invite the reviewed applicants to the tryout.' : 'Keep an eye on new applications and confirmations.',
       main,
-      more: [next ? [`to:sinv:${id}:${next.id}`, 'Invite Applicants', '📨', ButtonStyle.Secondary] : [`to:snew:${id}`, 'Create Session', '➕', ButtonStyle.Secondary],
+      more: [main[0].startsWith('to:sinv:') ? [`to:apps:${id}`, 'Applications', '🗂️', ButtonStyle.Secondary] : next ? [`to:sinv:${id}:${next.id}`, 'Invite Applicants', '📨', ButtonStyle.Secondary] : [`to:snew:${id}`, 'Create Session', '➕', ButtonStyle.Secondary],
         filterBtn(c, 'st:invited', `Confirmations${n.pending ? ` (${n.pending} waiting)` : ''}`, '⏳'),
         [`to:sess:${id}`, 'Sessions', '📅', ButtonStyle.Secondary]],
     };
@@ -236,10 +236,11 @@ function dashboard(i, c, top) {
   const e = U.card({ title: `${g.emoji} ${g.name} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, note: 'Private to you. The green button is the usual next step; 🧰 All Tools has everything else.' });
   const others = visibleCampaigns(i).filter((x) => x.id !== c.id);
   // a shortcut that is already one of the buttons above or below is left out (Discord refuses two buttons with one id)
-  const taken = new Set([act.main, ...act.more].slice(0, 5).map((b) => b?.[0]).concat([`to:tools:${c.id}`, `to:test:${c.id}`, 'to:rounds', 'to:guide:0']));
+  const top5 = [act.main, ...act.more].filter((b, j, all) => b && all.findIndex((x) => x?.[0] === b[0]) === j).slice(0, 5);
+  const taken = new Set(top5.map((b) => b[0]).concat([`to:tools:${c.id}`, `to:test:${c.id}`, 'to:rounds', 'to:guide:0']));
   const shortcuts = todo.filter((x) => x.go && !taken.has(x.go[0]) && (taken.add(x.go[0]), true)).slice(0, 5);
   return U.screen(e, [
-    U.buttons([act.main, ...act.more].slice(0, 5)),
+    U.buttons(top5),
     shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
     U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), [`to:ho:${c.id}`, `Handover${c.handover?.length ? ` (${c.handover.length})` : ''}`, '🗒️', ButtonStyle.Secondary], ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
     others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
