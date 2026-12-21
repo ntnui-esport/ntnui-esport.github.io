@@ -34,6 +34,7 @@ const picks = (i, id) => { try { return i.fields.getStringSelectValues(id) ?? []
 
 /** A dropdown row. options: [{ label, value, description?, emoji?, default? }] */
 function menu(id, placeholder, options, { min = 1, max = 1, disabled = false } = {}) {
+  if (options.length > 25) { try { module.exports.onOverflow(id, options.length); } catch { /* */ } } // a bug: use pagedMenu
   const opts = options.slice(0, 25);
   if (!opts.length) return null;
   return new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(id).setPlaceholder(fit(placeholder, 150))
@@ -87,6 +88,26 @@ function mergePicks(i, id, options, before) {
   const now = new Set(picked(i).map(String));
   return [...new Set([...before.map(String).filter((v) => !shown.has(v)), ...[...now].filter((v) => shown.has(v))])];
 }
+/**
+ * Names joined with commas, never silently cut: when they don't fit in `max` characters the end says exactly how many
+ * more there are ("… and 37 more"). (2.1: replaces fit(names.join(), n), which cut lists mid-name without saying so.)
+ */
+function nameList(names, max = 1500, { more = (n) => `… and **${n} more**` } = {}) {
+  const out = [];
+  let len = 0;
+  for (let k = 0; k < names.length; k++) {
+    const piece = String(names[k] ?? '');
+    const tail = more(names.length - k).length + 2;
+    if (len + piece.length + 2 + (k < names.length - 1 ? tail : 0) > max) return `${out.join(', ')}${out.length ? ' ' : ''}${more(names.length - k)}`;
+    out.push(piece);
+    len += piece.length + 2;
+  }
+  return out.join(', ');
+}
+/** Lines for a list, with an explicit "+ N more" line when not all fit (never silently cut). */
+function capLines(lines, maxLines, moreText = (n) => `-# … and ${n} more not shown here.`) {
+  return lines.length <= maxLines ? lines : [...lines.slice(0, maxLines), moreText(lines.length - maxLines)];
+}
 const linkButton = (url, label, emoji) => { const b = new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel(fit(label, 80)); if (emoji) b.setEmoji(emoji); return b; };
 
 /** A private screen: one embed + rows (nulls dropped, max 5). */
@@ -103,4 +124,4 @@ const note = (title, lines, kind = 'info', n) => card({ title, kind, lines: Arra
 const say = (i, title, lines, kind = 'info', rows = [], opts) => show(i, screen(note(title, lines, kind), rows), opts);
 const sayNew = (i, title, lines, kind = 'info', rows = []) => show(i, screen(note(title, lines, kind), rows), { fresh: true });
 
-module.exports = { E, PAGE_NAV, PER_PAGE, pagedMenu, turnPage, picked, onPage, mergePicks, textField, selectField, modal, text, picks, menu, linkButton, screen, show, say, sayNew, note, card, buttons, fit, ts, ButtonStyle, ActionRowBuilder, ButtonBuilder };
+module.exports = { onOverflow: (id, n) => console.error(`[ui] BUG: dropdown ${id.split(':').slice(0, 2).join(':')} got ${n} options, only 25 are shown (use pagedMenu)`), nameList, capLines, E, PAGE_NAV, PER_PAGE, pagedMenu, turnPage, picked, onPage, mergePicks, textField, selectField, modal, text, picks, menu, linkButton, screen, show, say, sayNew, note, card, buttons, fit, ts, ButtonStyle, ActionRowBuilder, ButtonBuilder };

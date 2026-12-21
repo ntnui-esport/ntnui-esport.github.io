@@ -318,7 +318,7 @@ function announceScreen(i, c, top) {
   } else {
     lines.push(`**${Object.keys(c.teams).length} teams** · ${Object.values(c.teams).reduce((n, t) => n + t.members.length, 0)} players · ${unassigned(c).length} applicants not placed`);
     lines.push('', blocks.length ? '⛔ **Fix these before publishing:**' : '✅ **Ready to publish.**');
-    lines.push(...issues.slice(0, 15).map((x) => `${x.level === 'block' ? '⛔' : '⚠️'} ${x.text}`));
+    lines.push(...U.capLines(issues.map((x) => `${x.level === 'block' ? '⛔' : '⚠️'} ${x.text}`), 15, (n) => `-# … and **${n} more** to check (fix the ones above first; the list updates).`));
     if (p?.status === 'failed' && p.errors?.length) lines.push('', '**Last try stopped before anything was revealed:**', ...p.errors.slice(0, 8).map((x) => `⚠️ ${x}`), '-# Fix it and press Publish again: prepared roles and channels are reused, never duplicated.');
     lines.push('', `**Publishing will:** 1) check my permissions, the channels and every player, 2) prepare each team's own private category with a team chat, voice channel and role (or reuse the ones linked with 🔗 Link Existing), hidden until the announcement, 3) check every team is ready, and only then 4) post the announcement ${c.test ? 'in the managers\' channel (test round: never in public)' : S.settings(i.guildId).announceChannelId ? `in <#${S.settings(i.guildId).announceChannelId}>` : '(⛔ set the announcement channel in 🧰 Setup first)'}, open the team channels, give players their role, welcome each team and message everyone else privately.`);
   }
@@ -351,7 +351,7 @@ function playerMessagesPreview(c) {
     `**⏳ Still being decided (${groups.pending.length})**`, '-# Applicants marked "decision pending" or "needs another look".', `> ${Pub().resultText(c, { outcome: 'pending' }, null)}`, '',
     `**💜 Not placed this round (${groups.notplaced.length})**`, `> ${Pub().resultText(c, { outcome: 'notplaced' }, null)}`,
   ];
-  if (groups.pending.length) lines.push('', `Still being decided: ${groups.pending.map((a) => a.name).slice(0, 15).join(', ')}${groups.pending.length > 15 ? '…' : ''}`);
+  if (groups.pending.length) lines.push('', `Still being decided (${groups.pending.length}): ${U.nameList(groups.pending.map((a) => a.name), 900)}`);
   return U.screen(U.note(`✉️ Player Messages · ${GAMES[c.game].short}`, lines, 'info', 'PREVIEW · only you can see this. Sent privately once, when the teams are published. Notes and observations are never included.'));
 }
 

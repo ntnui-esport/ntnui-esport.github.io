@@ -156,6 +156,21 @@ test('a message with two buttons sharing an id is repaired instead of refused by
   assert.deepEqual(comps.flatMap((r) => r.components.map((c) => c.custom_id)), ['a', 'b', 'c']);
 });
 
+test('2.1: a duplicate section accessory is dropped (never renamed to an id nobody handles) and recorded for Bot Health', () => {
+  const keep = brand.onDuplicate; brand.onDuplicate = () => {};
+  const comps = [{ type: 17, components: [
+    { type: 9, components: [{ type: 10, content: 'one' }], accessory: { type: 2, custom_id: 'x:open' } },
+    { type: 9, components: [{ type: 10, content: 'two' }], accessory: { type: 2, custom_id: 'x:open' } },
+  ] }];
+  brand.dedupeIds(comps);
+  brand.onDuplicate = keep;
+  const ids = JSON.stringify(comps).match(/"custom_id":"[^"]+"/g);
+  assert.deepEqual(ids, ['"custom_id":"x:open"']);
+  assert.ok(JSON.stringify(comps).includes('"two"'), 'the text of the second section is kept');
+  assert.ok(!JSON.stringify(comps).includes(':dup'));
+  assert.ok(brand.duplicates().some((d) => d.id === 'x:open'));
+});
+
 test('Board Inbox never repeats a navigation button as a shortcut', () => {
   const store = require(path.join(SRC, 'store'));
   const Inbox = require(path.join(SRC, 'modules', 'inbox'));

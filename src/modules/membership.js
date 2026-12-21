@@ -224,28 +224,45 @@ async function sync(client, gid, { fresh = true, force = false } = {}) {
     throw new Error(`${losing} of ${linked.length} people would lose the member role at once — skipped this time, just in case. If memberships really ran out (new semester), use "Check Everyone Again" in the board panel`);
   }
 
-  const guild = await client.guilds.fetch(gid);
+  // 2.1: successful checks, failed member look-ups, a missing role and failed role changes are reported SEPARATELY.
+  // A person whose Discord member couldn't be looked up is NOT counted as checked, and their saved state is left as it
+  // was (so the mass-removal safety net still counts them next time).
+  let guild;
+  try { guild = await client.guilds.fetch(gid); } catch (err) {
+    d.lastError = { at: Date.now(), kind: 'discord', text: `Discord didn't give me the server (${String(err?.message ?? err).slice(0, 60)}). Nothing was changed.` };
+    store.save();
+    throw new Error('Discord didn\'t answer, so nothing was checked or changed');
+  }
   const role = memberRole(guild);
-  const res = { checked: plan.length, added: 0, removed: 0, left: 0, failed: [] };
+  const res = { checked: 0, total: plan.length, added: 0, removed: 0, left: 0, failed: [], lookupFailed: [], missingRole: !role, unchanged: 0 };
   for (const { uid, l, m } of plan) {
     const active = isActive(m);
     const member = await guild.members.fetch(uid).catch((err) => (err?.code === 10007 ? 'gone' : null));
     if (member === 'gone') { delete d.links[uid]; res.left++; continue; }
+    if (!member) { res.lookupFailed.push(uid); continue; } // not reconciled: keep their state, retry next time
     l.checkedAt = Date.now();
     l.expiry = m?.ntnui_contract_expiry_date ?? l.expiry ?? null;
-    if (!member || !role) { l.valid = active; continue; }
-    const has = member.roles.cache.has(role.id);
-    // 2.0: a failed role change is reported (and retried next time), never silently ignored
-    if (active && !has) { await member.roles.add(role, 'NTNUI membership active again').then(() => res.added++).catch((err) => res.failed.push({ uid, what: 'add', why: err?.code === 50013 ? 'missing permission' : String(err?.message ?? err).slice(0, 60) })); }
-    if (!active && has && d.autoRemove) { await member.roles.remove(role, 'NTNUI membership no longer active').then(() => res.removed++).catch((err) => res.failed.push({ uid, what: 'remove', why: err?.code === 50013 ? 'missing permission' : String(err?.message ?? err).slice(0, 60) })); }
-    l.valid = active;
     l.state = active ? 'active' : m ? 'expired' : 'not-found'; // expired = on NTNUI's list but not active; not-found = not on the list
+    if (!role) continue; // the role can't be given or taken: their NTNUI state is noted, "valid" stays as it was
+    const has = member.roles.cache.has(role.id);
+    let ok = true;
+    // a failed role change is reported (and retried next time), never silently ignored
+    if (active && !has) await member.roles.add(role, 'NTNUI membership active again').then(() => res.added++).catch((err) => { ok = false; res.failed.push({ uid, what: 'add', why: err?.code === 50013 ? 'missing permission' : String(err?.message ?? err).slice(0, 60) }); });
+    if (!active && has && d.autoRemove) await member.roles.remove(role, 'NTNUI membership no longer active').then(() => res.removed++).catch((err) => { ok = false; res.failed.push({ uid, what: 'remove', why: err?.code === 50013 ? 'missing permission' : String(err?.message ?? err).slice(0, 60) }); });
+    if (!ok) continue; // retried next time; "valid" not moved yet
+    l.valid = active;
+    res.checked++;
   }
-  d.lastOk = Date.now();
-  d.lastError = res.failed.length ? { at: Date.now(), kind: 'roles', text: `${res.failed.length} role change${res.failed.length > 1 ? 's' : ''} failed (${res.failed[0].why}). They are retried at the next check.` } : null;
-  d.lastResult = { at: Date.now(), checked: res.checked, added: res.added, removed: res.removed, left: res.left, failed: res.failed.length };
+  const complete = !res.lookupFailed.length && !res.failed.length && !res.missingRole;
+  if (complete) d.lastOk = Date.now();
+  const problems = [];
+  if (res.missingRole) problems.push('the member role isn\'t set or no longer exists (Ticket Settings → member role), so no roles were changed');
+  if (res.lookupFailed.length) problems.push(`${res.lookupFailed.length} member${res.lookupFailed.length > 1 ? 's' : ''} couldn't be looked up in Discord (not checked, retried next time)`);
+  if (res.failed.length) problems.push(`${res.failed.length} role change${res.failed.length > 1 ? 's' : ''} failed (${res.failed[0].why}), retried next time`);
+  d.lastError = problems.length ? { at: Date.now(), kind: res.missingRole ? 'config' : res.failed.length ? 'roles' : 'lookup', text: `Incomplete check: ${problems.join('; ')}.` } : null;
+  d.lastResult = { at: Date.now(), checked: res.checked, total: res.total, added: res.added, removed: res.removed, left: res.left, failed: res.failed.length, lookupFailed: res.lookupFailed.length, missingRole: res.missingRole, complete };
   store.save();
-  if (res.failed.length) await log(client, gid, `⚠️ Membership check: ${res.failed.length} role change${res.failed.length > 1 ? 's' : ''} failed: ${res.failed.slice(0, 5).map((f) => `<@${f.uid}> (${f.what}: ${f.why})`).join(', ')}${res.failed.length > 5 ? '…' : ''}. Check that my role is above ${role} in Server Settings → Roles.`, colors.warning);
+  if (problems.length) await log(client, gid, `⚠️ Membership check was **incomplete** (${res.checked}/${res.total} fully checked): ${problems.join('; ')}.${res.failed.length ? ` Failed: ${res.failed.slice(0, 5).map((f) => `<@${f.uid}> (${f.what}: ${f.why})`).join(', ')}${res.failed.length > 5 ? ` … and ${res.failed.length - 5} more` : ''}. Check that my role is above ${role ?? 'the member role'} in Server Settings → Roles.` : ''}`, colors.warning);
   if (res.added || res.removed) await log(client, gid, `🔄 Membership check: ${res.added ? `${res.added} got ${role} back` : ''}${res.added && res.removed ? ' · ' : ''}${res.removed ? `${res.removed} lost ${role} (membership ran out)` : ''}.`, colors.primary);
   return res;
 }
@@ -295,8 +312,8 @@ async function onCommand(i) {
       `**Verified by the bot:** ${links.length} (${links.filter((l) => l.valid).length} active)\n` +
       `**Remove role when membership runs out:** ${d.autoRemove ? 'on' : 'off'}\n` +
       `**Last attempt:** ${when(d.lastAttempt ?? d.lastSync)} · **last successful check:** ${when(d.lastOk)} · every 6 hours\n` +
-      `${d.lastError ? `**Last problem:** ${d.lastError.kind === 'service' ? '🌐 NTNUI service unavailable' : d.lastError.kind === 'safety' ? '🛟 safety net stopped it' : '⚠️ role changes failed'} ${when(d.lastError.at)}: ${d.lastError.text}\n` : '**Last problem:** none\n'}` +
-      `${d.lastResult ? `**Last result:** ${d.lastResult.checked} checked · ${d.lastResult.added} got the role · ${d.lastResult.removed} lost it · ${d.lastResult.left} left the server${d.lastResult.failed ? ` · ⚠️ ${d.lastResult.failed} role changes failed` : ''}` : ''}`,
+      `${d.lastError ? `**Last problem:** ${{ service: '🌐 NTNUI service unavailable', safety: '🛟 safety net stopped it', config: '⚙️ member role missing', lookup: '👤 members couldn\'t be looked up', discord: '🌐 Discord didn\'t answer' }[d.lastError.kind] ?? '⚠️ role changes failed'} ${when(d.lastError.at)}: ${d.lastError.text}\n` : '**Last problem:** none\n'}` +
+      `${d.lastResult ? `**Last result:** ${d.lastResult.complete === false ? '⚠️ incomplete · ' : ''}${d.lastResult.checked}${d.lastResult.total ? `/${d.lastResult.total}` : ''} checked · ${d.lastResult.added} got the role · ${d.lastResult.removed} lost it · ${d.lastResult.left} left the server${d.lastResult.failed ? ` · ⚠️ ${d.lastResult.failed} role changes failed` : ''}${d.lastResult.lookupFailed ? ` · ⚠️ ${d.lastResult.lookupFailed} couldn't be looked up` : ''}${d.lastResult.missingRole ? ' · ⚠️ member role missing' : ''}` : ''}`,
       { title: '✅ Automatic membership checks' });
   }
   if (sub === 'check') {
@@ -323,7 +340,8 @@ async function onCommand(i) {
     if (!i.deferred && !i.replied) await i.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const r = await sync(i.client, i.guildId, { force: true });
-      return ok(i, `Checked ${r.checked} · ${r.added} got the role back · ${r.removed} lost it · ${r.left} had left the server.${r.failed?.length ? `\n⚠️ ${r.failed.length} role change${r.failed.length > 1 ? 's' : ''} failed (${r.failed[0].why}): they are retried next time. Check my role's position in Server Settings → Roles.` : ''}`, '🔄 Everyone checked');
+      const incomplete = r.failed?.length || r.lookupFailed?.length || r.missingRole;
+      return (incomplete ? fail : ok)(i, `${incomplete ? '⚠️ **Incomplete.** ' : ''}Fully checked ${r.checked} of ${r.total} · ${r.added} got the role back · ${r.removed} lost it · ${r.left} had left the server.${r.missingRole ? '\n⚠️ The member role isn\'t set (Ticket Settings → member role), so no roles were changed.' : ''}${r.lookupFailed?.length ? `\n⚠️ ${r.lookupFailed.length} couldn't be looked up in Discord: not checked, retried next time.` : ''}${r.failed?.length ? `\n⚠️ ${r.failed.length} role change${r.failed.length > 1 ? 's' : ''} failed (${r.failed[0].why}): retried next time. Check my role's position in Server Settings → Roles.` : ''}`, ...(incomplete ? [] : ['🔄 Everyone checked']));
     } catch (err) { return fail(i, `The check didn't finish: ${err.message}.`); }
   }
 }

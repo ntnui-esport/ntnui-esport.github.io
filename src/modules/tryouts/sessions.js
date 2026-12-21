@@ -92,7 +92,7 @@ function listScreen(i, c, top) {
   if (!list.length) lines.push('No tryout sessions yet. Create one: pick the date and the time span, invite applicants, and organise the games on the day.');
   for (const s of list) lines.push(`${{ planned: '📅', live: '🔴', ended: '✅', cancelled: '✖️' }[s.status]} **Session #${s.no}** · ${d(s.start, 'f')}${until(s, hhmm)} · ${inviteSummary(s)}${Object.keys(s.games).length ? ` · ${Object.values(s.games).filter((g) => g.status === 'done').length}/${Object.values(s.games).filter((g) => g.status !== 'cancelled').length} games done` : ''}`);
   return U.screen(U.note(`📅 Tryout Sessions · ${GAMES[c.game].short} · ${c.name}`, lines), [
-    list.length ? U.menu(`to:sopen:${c.id}`, 'Open a session', list.slice(-25).map((s) => ({ label: `Session #${s.no} · ${fmtDate(s.start)}`, value: s.id, description: `${s.status} · ${inviteSummary(s)}` }))) : null,
+    list.length ? U.pagedMenu(i, `to:sopen:${c.id}`, 'Open a session', [...list].reverse().map((s) => ({ label: `Session #${s.no} · ${fmtDate(s.start)}`, value: s.id, description: `${s.status} · ${inviteSummary(s)}` }))) : null,
     U.buttons([[`to:snew:${c.id}`, 'Create Session', '➕', ButtonStyle.Success], [`to:rs:${c.id}`, 'Another Time Requests', '🔁', ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
   ]);
 }
@@ -141,7 +141,7 @@ function sessionScreen(i, c, s, top) {
     rows.push(U.buttons([[`to:sstart:${c.id}:${s.id}`, 'Start Session', '🔴', ButtonStyle.Success], [`to:scancel:${c.id}:${s.id}`, 'Cancel Session', null, ButtonStyle.Danger], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
   } else if (live) {
     rows.push(U.buttons([[`to:sci:${c.id}:${s.id}`, 'Check In', '☑️', ButtonStyle.Primary], [`to:gnew:${c.id}:${s.id}`, 'New Game', '➕', ButtonStyle.Success], [`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sinv:${c.id}:${s.id}`, 'Invite More', '📨', ButtonStyle.Secondary], [`to:send:${c.id}:${s.id}`, 'End Session', '🏁', ButtonStyle.Danger]]));
-    if (games.length) rows.push(U.menu(`to:gopen:${c.id}:${s.id}`, 'Open a trial game', games.slice(-25).map((g) => ({ label: `Game ${pad(g.no)} · ${hhmm(g.at)}`, value: String(g.no), description: `${g.status} · ${Lobby().filled(c, g)} players`, emoji: Lobby().GAME_STATUS[g.status] }))));
+    if (games.length) rows.push(U.pagedMenu(i, `to:gopen:${c.id}:${s.id}`, 'Open a trial game', [...games].reverse().map((g) => ({ label: `Game ${pad(g.no)} · ${hhmm(g.at)}`, value: String(g.no), description: `${g.status} · ${Lobby().filled(c, g)} players`, emoji: Lobby().GAME_STATUS[g.status] }))));
     if (checked.length) rows.push(U.pagedMenu(i, `to:sply:${c.id}:${s.id}`, 'Open a player: profile, observations, invite', checked.map((u) => ({ label: name(u), value: u, description: `${S.trialsOf(c, u).filter((t) => t.done).length} trial games · ${S.shortRank(c.apps[u]?.current)} · ${busy.has(u) ? `playing G${busy.get(u)}` : 'free'}`, emoji: busy.has(u) ? '🎮' : '🟢' }))));
     rows.push(U.buttons([[`to:sinvs:${c.id}:${s.id}`, 'Invitation Status', '📋', ButtonStyle.Secondary], [`to:sopenvc:${c.id}:${s.id}`, 'Fix Session Channels', '🔧', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
   } else {
@@ -227,41 +227,138 @@ function inviteEmbed(gid, c, s) {
 // everyone gets new ones, so nobody confirms a time that no longer exists.
 const inviteButtons = (gid, c, s) => [U.buttons([[`to:dmconf:${gid}:${c.id}:${s.id}:${s.ver ?? 0}`, 'Confirm Attendance', '✅', ButtonStyle.Success], [`to:dmresched:${gid}:${c.id}:${s.id}:${s.ver ?? 0}`, 'Can\'t Make It', '🔁', ButtonStyle.Secondary]])];
 
-/** Invite applicants to a session (one at a time, so a slow DM never blocks the rest for long). Returns counts. */
+/**
+ * Invite applicants to a session. 2.1: safe against everything that can happen while the DMs are going out.
+ *
+ *  1. Everything is checked and written FIRST, in one go (no waiting in between, so two managers can't both invite the
+ *     same person), and saved to disk with store.persist(). If that save fails, every change is rolled back and nobody
+ *     gets a DM.
+ *  2. Then the DMs go out one by one. Before EACH DM the current state is checked again: the session may have been
+ *     cancelled or moved, recruitment published, the applicant may have withdrawn, or another manager may have
+ *     cancelled or replaced this invitation in the meantime. Then that person is skipped (and told nothing twice).
+ *  3. A restart in the middle leaves invitations marked dm: 'queued': they show in My Application and are reported as
+ *     "DM not sent" (recoverQueued(), run by the tick), never sent twice.
+ *
+ * Returns { delivered, failed, test, skipped, replaced, already, stopped, reasons } (+ sent = delivered, for old callers).
+ */
+const inviteRuns = new Map(); // `${gid}:${cid}:${sid}` → invitation runs going on right now (for restart recovery)
 async function sendInvites(client, gid, c, s, uids, by, opts = {}) {
-  const out = { sent: 0, failed: 0, test: 0, replaced: 0 };
+  const runKey = `${gid}:${c.id}:${s.id}`;
+  inviteRuns.set(runKey, (inviteRuns.get(runKey) ?? 0) + 1);
+  try { return await sendInvitesNow(client, gid, c, s, uids, by, opts); } finally {
+    const n = (inviteRuns.get(runKey) ?? 1) - 1;
+    if (n > 0) inviteRuns.set(runKey, n); else inviteRuns.delete(runKey);
+  }
+}
+async function sendInvitesNow(client, gid, c, s, uids, by, opts) {
+  const out = { delivered: 0, failed: 0, test: 0, skipped: 0, replaced: 0, already: 0, stopped: null, reasons: {} };
+  const skip = (why, n = 1) => { out.skipped += n; out.reasons[why] = (out.reasons[why] ?? 0) + n; };
   const blocked = L.canInvite(c, s);
-  if (blocked) return { ...out, error: blocked.reason };
+  if (blocked) return { ...out, sent: 0, error: blocked.reason };
+  const ver = s.ver ?? 0;
+  // ── 1. check + write everything, then save (rollback on failure) ──
+  const undo = [];
+  const mine = new Map(); // uid → the invite object this run wrote
   const moved = []; // [session, uid]: invitations this replaced, whose channel access may have to go
-  for (const uid of uids) {
+  for (const uid of [...new Set(uids)]) {
     const a = c.apps[uid];
-    if (!a || a.status === 'withdrawn') continue;
-    if (['pending', 'confirmed'].includes(s.invites[uid]?.status) && !opts.again) { out.already = (out.already ?? 0) + 1; continue; } // another manager just invited them
+    if (!a) { skip('no application any more'); continue; }
+    if (a.status === 'withdrawn') { skip('withdrew'); continue; }
+    if (['pending', 'confirmed'].includes(s.invites[uid]?.status) && !opts.again) { out.already++; continue; } // another manager just invited them
     for (const { session: o, invite: v } of S.invitesOf(c, uid)) {
-      if (o.id !== s.id && ['pending', 'confirmed', 'reschedule'].includes(v.status)) { v.status = 'replaced'; v.replacedBy = s.id; out.replaced++; moved.push([o, uid]); }
+      if (o.id !== s.id && ['pending', 'confirmed', 'reschedule'].includes(v.status)) {
+        undo.push(() => { v.status = v._was; delete v._was; delete v.replacedBy; });
+        v._was = v.status; v.status = 'replaced'; v.replacedBy = s.id; out.replaced++; moved.push([o, uid]);
+      }
     }
-    s.invites[uid] = { status: 'pending', sentAt: Date.now(), by, dm: 'sending', reminded: {}, ver: s.ver ?? 0 };
+    const prevInvite = s.invites[uid];
+    const prevStatus = a.status;
+    const prevUpdates = a.updates ? a.updates.length : null;
+    undo.push(() => { if (prevInvite) s.invites[uid] = prevInvite; else delete s.invites[uid]; a.status = prevStatus; if (prevUpdates !== null) a.updates.length = prevUpdates; else delete a.updates; });
+    const inv = { status: 'pending', sentAt: Date.now(), by, dm: 'queued', reminded: {}, ver };
+    s.invites[uid] = inv;
+    mine.set(uid, inv);
     if (a.status === 'submitted') a.status = 'reviewed';
     S.addUpdate(a, `You're invited to tryout Session #${s.no} (${fmtDate(s.start)}). Please confirm, or tell us if you can\'t make it.`);
-    store.save();
-    const dm = await Apply().dmUser(client, uid, { embeds: [inviteEmbed(gid, c, s)], components: inviteButtons(gid, c, s) }, c);
-    s.invites[uid].dm = dm;
-    out[dm] = (out[dm] ?? 0) + 1;
-    if (dm === 'test') require('./testmode').autoAnswer(c, s, uid);
   }
-  S.history(c, by, `invited ${uids.length - (out.already ?? 0)} to Session #${s.no}`);
+  for (const v of Object.values(c.sessions).flatMap((o) => Object.values(o.invites ?? {}))) delete v._was;
+  if (mine.size) {
+    S.history(c, by, `invited ${mine.size} to Session #${s.no}`);
+    try { store.persist('the invitations'); } catch (err) {
+      for (const f of undo.reverse()) { try { f(); } catch { /* */ } }
+      if (c.history?.length) c.history.pop();
+      store.save();
+      return { ...out, sent: 0, replaced: 0, error: `Nothing was sent: ${err.message}. Check the disk space in SparkedHost and try again.` };
+    }
+  }
+  // ── 2. deliver, re-checking the CURRENT state before every DM ──
+  let k = 0;
+  for (const [uid, inv] of mine) {
+    k++;
+    const now = L.canInvite(c, s);
+    const why = now ? (s.status === 'cancelled' ? 'session cancelled meanwhile' : L.finalised(c) ? 'recruitment published meanwhile' : `session ${s.status} meanwhile`)
+      : (s.ver ?? 0) !== ver ? 'session moved meanwhile (they got the new time instead)'
+        : s.invites[uid] !== inv ? 'changed by another manager meanwhile'
+          : inv.status !== 'pending' ? `invitation ${inv.status} meanwhile`
+            : c.apps[uid]?.status === 'withdrawn' || !c.apps[uid] ? 'withdrew meanwhile' : null;
+    if (why) {
+      if (inv.dm === 'queued') inv.dm = 'skipped';
+      if (now || (s.ver ?? 0) !== ver) { // the whole session changed: the rest can't be sent either
+        out.stopped = why;
+        for (const [, rest] of [...mine].slice(k)) if (rest.dm === 'queued') rest.dm = 'skipped';
+        skip(why, mine.size - k + 1);
+        break;
+      }
+      skip(why);
+      continue;
+    }
+    inv.dm = 'sending';
+    const dm = await Apply().dmUser(client, uid, { embeds: [inviteEmbed(gid, c, s)], components: inviteButtons(gid, c, s) }, c).catch(() => 'failed');
+    if (s.invites[uid] === inv) inv.dm = dm; // (a cancelled/replaced invite keeps its own record)
+    if (dm === 'sent') out.delivered++; else if (dm === 'test') out.test++; else out.failed++;
+    if (dm === 'test' && s.invites[uid] === inv) require('./testmode').autoAnswer(c, s, uid);
+  }
   store.save();
   for (const [o, uid] of moved) if (o.status === 'live') await revokeSessionAccess(client, gid, c, o, [uid]).catch(() => {}); // moved to another session
+  out.sent = out.delivered;
   return out;
+}
+/** One honest sentence about a sendInvites() result. */
+function inviteResultText(out, s) {
+  const n = out.delivered + out.failed + out.test;
+  const parts = [`📨 **${n}** invitation${n === 1 ? '' : 's'} to Session #${s.no}: ${out.delivered} delivered by DM`];
+  if (out.failed) parts.push(`⚠️ ${out.failed} DM${out.failed === 1 ? '' : 's'} failed (they see it in My Application)`);
+  if (out.test) parts.push(`${out.test} test applicant${out.test === 1 ? '' : 's'} (no DM)`);
+  if (out.already) parts.push(`${out.already} already invited to this session (maybe by another manager)`);
+  if (out.replaced) parts.push(`${out.replaced} earlier invitation${out.replaced === 1 ? '' : 's'} replaced`);
+  if (out.skipped) parts.push(`${out.skipped} skipped (${Object.entries(out.reasons).map(([w, x]) => `${x} ${w}`).join(', ')})`);
+  return `${parts.join(' · ')}.${out.stopped ? `\n⚠️ Stopped part-way: ${out.stopped}. Nobody after that point was invited.` : ''}`;
+}
+/** After a restart: invitations whose DM never went out are shown as "DM not sent" (never sent twice). */
+function recoverQueued(gid, c) {
+  let n = 0;
+  for (const s of Object.values(c.sessions ?? {})) {
+    if (inviteRuns.has(`${gid}:${c.id}:${s.id}`)) continue; // still being sent right now
+    for (const v of Object.values(s.invites ?? {})) {
+      if (v.dm === 'queued' || v.dm === 'sending') { v.dm = v.dm === 'sending' ? 'unknown' : 'failed'; v.dmInterrupted = Date.now(); n++; }
+    }
+  }
+  return n;
 }
 function statusScreen(i, c, s, top) {
   const rows = Object.entries(s.invites).sort((a, b) => (a[1].status > b[1].status ? 1 : -1));
   const lines = [];
   if (top) lines.push(top, '');
   if (!rows.length) lines.push('Nobody is invited yet.');
-  for (const [u, v] of rows.slice(0, 40)) {
-    lines.push(`${INVITE_LABEL[v.status]?.split(' ')[0] ?? '•'} **${c.apps[u]?.name ?? u}** · ${v.status}${v.dm === 'failed' ? ' · ⚠️ DM failed' : v.dm === 'test' ? ' · test' : ''}${v.respondedAt ? ` · answered ${d(v.respondedAt, 'R')}` : ` · sent ${d(v.sentAt, 'R')}`}${v.note ? ` · "${U.fit(v.note, 60)}"` : ''}`);
+  else { // a count per status first, so nothing is hidden even when the list below is long
+    const by = {};
+    for (const [, v] of rows) by[v.status] = (by[v.status] ?? 0) + 1;
+    lines.push(`**${rows.length} invited:** ${Object.entries(by).map(([st, n]) => `${INVITE_LABEL[st]?.split(' ')[0] ?? '•'} ${n} ${st}`).join(' · ')}`, '');
   }
+  const STATUS_ORDER = ['pending', 'reschedule', 'confirmed', 'cancelled', 'replaced', 'withdrawn'];
+  rows.sort((a, b) => STATUS_ORDER.indexOf(a[1].status) - STATUS_ORDER.indexOf(b[1].status) || (c.apps[a[0]]?.name ?? '').localeCompare(c.apps[b[0]]?.name ?? ''));
+  lines.push(...U.capLines(rows.map(([u, v]) => `${INVITE_LABEL[v.status]?.split(' ')[0] ?? '•'} **${c.apps[u]?.name ?? u}** · ${v.status}${v.dm === 'failed' ? ' · ⚠️ DM failed' : v.dm === 'unknown' ? ' · ❔ DM unclear (restart)' : v.dm === 'skipped' ? ' · DM not sent' : v.dm === 'test' ? ' · test' : ''}${v.respondedAt ? ` · answered ${d(v.respondedAt, 'R')}` : ` · sent ${d(v.sentAt, 'R')}`}${v.note ? ` · "${U.fit(v.note, 60)}"` : ''}`), 35,
+    (n) => `-# … and **${n} more** not shown here (the counts above include everyone). The full list is in **Export Spreadsheet** on the Applications screen.`));
   const open = rows.filter(([, v]) => ['pending', 'confirmed'].includes(v.status));
   return U.screen(U.note(`📋 Session #${s.no} · Invitations`, lines, 'info', 'Applicants whose DM failed still see the invitation in My Application.'), [
     open.length ? U.pagedMenu(i, `to:sinvx:${c.id}:${s.id}`, 'Cancel someone\'s invitation', open.map(([u, v]) => ({ label: c.apps[u]?.name ?? u, value: u, description: v.status }))) : null,
@@ -276,11 +373,12 @@ function rescheduleScreen(i, c, top) {
   const lines = [];
   if (top) lines.push(top, '');
   if (!list.length) lines.push('✅ Nobody is waiting for another time.');
-  for (const { s, u, v } of list.slice(0, 20)) {
+  if (list.length) lines.push(`**${list.length} waiting for another time.**`, '');
+  lines.push(...U.capLines(list.map(({ s, u, v }) => {
     const a = c.apps[u];
     const can = (v.canAttend ?? a?.sessionAvail ?? []).map((x) => c.sessions[x]).filter((x) => x && x.id !== s.id && x.status === 'planned');
-    lines.push(`🔁 **${a?.name ?? u}** (was #${s.no})${v.note ? ` · "${U.fit(v.note, 80)}"` : ''}${can.length ? ` · can do ${can.map((x) => `#${x.no}`).join(', ')}` : ''}`);
-  }
+    return `🔁 **${a?.name ?? u}** (was #${s.no})${v.note ? ` · "${U.fit(v.note, 80)}"` : ''}${can.length ? ` · can do ${can.map((x) => `#${x.no}`).join(', ')}` : ''}`;
+  }), 25, (n) => `-# … and **${n} more**: everyone is in the list below (it has pages).`));
   return U.screen(U.note(`🔁 Another Time Requests · ${GAMES[c.game].short}`, lines, 'info', 'Pick someone to send them a replacement invitation.'), [
     list.length ? U.pagedMenu(i, `to:rspick:${c.id}`, 'Send a replacement invitation to…', list.map(({ s, u }) => ({ label: c.apps[u]?.name ?? u, value: u, description: `asked to move from Session #${s.no}` }))) : null,
     U.buttons([[`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
@@ -292,7 +390,7 @@ function inviteOneScreen(i, c, uid) {
   if (!a || !list.length) return U.show(i, Manage().applicantScreen(i, c, uid, '⚠️ There is no planned session to invite to. Create one first.'));
   const cur = S.currentInvite(c, uid);
   return U.say(i, `📨 Invite ${a.name}`, [cur ? `Currently: ${INVITE_LABEL[cur.invite.status]} for Session #${cur.session.no}. A new invitation replaces it.` : 'Pick the session.', a.sessionAvail?.length ? `Said they can attend: ${a.sessionAvail.map((x) => c.sessions[x] ? `#${c.sessions[x].no}` : null).filter(Boolean).join(', ')}` : null].filter(Boolean), 'info', [
-    U.menu(`to:ainvgo:${c.id}:${uid}`, 'Pick a session', list.map((s) => ({ label: `Session #${s.no} · ${fmtDate(s.start)}`, value: s.id, emoji: a.sessionAvail?.includes(s.id) ? '🟢' : '⚪', description: inviteSummary(s) }))),
+    U.pagedMenu(i, `to:ainvgo:${c.id}:${uid}`, 'Pick a session', list.map((s) => ({ label: `Session #${s.no} · ${fmtDate(s.start)}`, value: s.id, emoji: a.sessionAvail?.includes(s.id) ? '🟢' : '⚪', description: inviteSummary(s) }))),
     U.buttons([[`to:a:${c.id}:${uid}`, 'Back', null, ButtonStyle.Secondary]]),
   ]);
 }
@@ -456,9 +554,10 @@ async function tick(client, ctx) {
     const r = store.guild(gid).recruitment;
     if (!r?.campaigns) continue;
     const offsets = r.settings?.reminders ?? [86_400_000, 3_600_000];
-    if (!offsets.length) continue;
     for (const c of Object.values(r.campaigns)) {
       if (['completed', 'archived'].includes(c.status)) continue;
+      if (recoverQueued(gid, c)) store.save();
+      if (!offsets.length) continue;
       for (const s of Object.values(c.sessions ?? {})) {
         if (!['planned', 'live'].includes(s.status) || s.start <= Date.now()) continue;
         for (const [uid, v] of Object.entries(s.invites ?? {})) {
@@ -468,7 +567,7 @@ async function tick(client, ctx) {
           const due = offsets.filter((off) => Date.now() >= s.start - off && !v.reminded[off]);
           if (!due.length) continue;
           for (const off of due) v.reminded[off] = Date.now();
-          store.save();
+          try { store.persist('the reminder mark'); } catch { for (const off of due) delete v.reminded[off]; return; } // can't save: no DM (it could be sent twice); next tick
           await Apply().dmUser(client, uid, { embeds: [U.card({ title: `⏰ Tryouts ${d(s.start, 'R')} · ${GAMES[c.game].name}`, lines: [`**Session #${s.no}** starts ${d(s.start, 'F')}.`, s.channels?.waitingId ? `Join the waiting room: <#${s.channels.waitingId}>` : 'The session channels open shortly before it starts.', s.notes ? `\n${U.fit(s.notes, 400)}` : null], note: 'Can\'t make it after all? Press Can\'t Make It in My Application.' })] }, c);
         }
       }
@@ -493,14 +592,16 @@ async function onButton(i, parts) {
   }
   if (action === 'ainvgo') { // invite one applicant (sid = applicant id here, the session is the picked value)
     const uid = sid;
-    const s = c.sessions[i.values?.[0]];
+    if (U.turnPage(i)) return inviteOneScreen(i, c, uid);
+    const s = c.sessions[U.picked(i)[0]];
     if (!s) return U.say(i, '⚠️ Hold up', 'That session no longer exists.', 'bad');
     const out = await sendInvites(i.client, gid, c, s, [uid], i.user.id);
     if (out.error) return U.show(i, Manage().applicantScreen(i, c, uid, `⚠️ ${out.error}`));
     Manage().refreshStaffPanel(i.client, gid);
+    if (out.skipped || out.already) return U.show(i, Manage().applicantScreen(i, c, uid, inviteResultText(out, s)));
     return U.show(i, Manage().applicantScreen(i, c, uid, `📨 Invited to Session #${s.no}. ${out.failed ? '⚠️ Their DMs are closed: they see it in My Application.' : out.test ? '(test applicant: no DM, answers by itself)' : 'They got a DM.'}`));
   }
-  if (action === 'sopen') return U.show(i, sessionScreen(i, c, c.sessions[i.values?.[0]] ?? Object.values(c.sessions)[0]));
+  if (action === 'sopen') { if (U.turnPage(i)) return U.show(i, listScreen(i, c)); const pick = c.sessions[U.picked(i)[0]]; return pick ? U.show(i, sessionScreen(i, c, pick)) : U.show(i, listScreen(i, c, '⚠️ That session no longer exists.')); }
   const s = c.sessions[sid];
   if (!s) return U.show(i, listScreen(i, c, '⚠️ That session no longer exists.'));
   if (action === 's') return U.show(i, sessionScreen(i, c, s));
@@ -545,9 +646,8 @@ async function onButton(i, parts) {
     const out = await sendInvites(i.client, gid, c, s, picked, i.user.id);
     if (s.status === 'live') await grantSessionAccess(i.client, gid, c, s, picked.filter((u) => s.invites[u]?.status === 'confirmed')).catch(() => {});
     Manage().refreshStaffPanel(i.client, gid);
-    const n = picked.length - (out.already ?? 0);
-    const msg = `📨 **${n}** invitation${n === 1 ? '' : 's'} sent: ${out.sent} by DM${out.already ? ` · ${out.already} skipped (already invited to this session, maybe by another manager)` : ''}${out.failed ? ` · ⚠️ ${out.failed} DMs failed (they see it in My Application)` : ''}${out.test ? ` · ${out.test} test applicants (no DM)` : ''}${out.replaced ? ` · ${out.replaced} earlier invitation${out.replaced > 1 ? 's' : ''} replaced` : ''}.`;
-    return U.show(i, sessionScreen(i, c, s, msg));
+    if (out.error) return U.show(i, sessionScreen(i, c, s, `⚠️ ${out.error}`));
+    return U.show(i, sessionScreen(i, c, s, inviteResultText(out, s)));
   }
   if (action === 'sinvs') return U.show(i, statusScreen(i, c, s));
   if (action === 'sinvx') {
@@ -581,18 +681,32 @@ async function onButton(i, parts) {
     const blocked = L.canMoveSession(s, 'cancelled');
     if (blocked) return U.show(i, sessionScreen(i, c, s, `⚠️ ${blocked.reason}`));
     await i.deferUpdate?.().catch(() => {});
+    // 2.1: decide + save first (rollback if the save fails), then tell people. Someone whose invitation DM never went
+    // out (still queued by an invitation run) is not sent a "cancelled" DM about an invitation they never got.
+    const before = { status: s.status, invites: Object.fromEntries(Object.entries(s.invites).map(([u, v]) => [u, v.status])) };
+    const tell = [];
     s.status = 'cancelled';
     for (const [uid, v] of Object.entries(s.invites)) {
       if (!['pending', 'confirmed'].includes(v.status)) continue;
       v.status = 'cancelled';
       if (c.apps[uid]) S.addUpdate(c.apps[uid], `Tryout Session #${s.no} was cancelled. You'll get a new invitation.`);
-      if (c.apps[uid]?.status !== 'withdrawn') await Apply().dmUser(i.client, uid, { embeds: [U.note(`✖️ Tryout Session #${s.no} Cancelled`, `The ${GAMES[c.game].name} tryout session on ${d(s.start, 'F')} is cancelled. Sorry! You'll get an invitation for another time.`, 'warn')] }, c);
+      if (c.apps[uid]?.status !== 'withdrawn' && !['queued', 'skipped'].includes(v.dm)) tell.push(uid);
     }
     S.history(c, i.user.id, `cancelled Session #${s.no}`);
-    store.save();
+    try { store.persist('the cancellation'); } catch (err) {
+      s.status = before.status;
+      for (const [u, st] of Object.entries(before.invites)) if (s.invites[u]) s.invites[u].status = st;
+      store.save();
+      return U.show(i, sessionScreen(i, c, s, `⚠️ The session was NOT cancelled and nobody was told: ${err.message}.`));
+    }
+    let failed = 0;
+    for (const uid of tell) {
+      const dm = await Apply().dmUser(i.client, uid, { embeds: [U.note(`✖️ Tryout Session #${s.no} Cancelled`, `The ${GAMES[c.game].name} tryout session on ${d(s.start, 'F')} is cancelled. Sorry! You'll get an invitation for another time.`, 'warn')] }, c).catch(() => 'failed');
+      if (dm === 'failed') failed++;
+    }
     require('./events').syncCampaign(i.client, gid, c).catch(() => {});
     Apply().refreshPanel(i.client, gid);
-    return U.show(i, listScreen(i, c, `✖️ Session #${s.no} cancelled.`));
+    return U.show(i, listScreen(i, c, `✖️ Session #${s.no} cancelled. ${tell.length - failed} told by DM${failed ? ` · ⚠️ ${failed} DMs failed (they see it in My Application)` : ''}.`));
   }
   if (action === 'sstart' || action === 'sopenvc') {
     // a cancelled or ended session is never started again (an old Start button can't bring it back)
@@ -750,6 +864,6 @@ function afterNote(i, c, sid, gno, saved) {
 
 module.exports = {
   INVITE_LABEL, fmtDate, fmtInput, hhmm, pad, timeOnDay, parseDay, newSession, invitees, inviteSummary, busyPlayers, whereText,
-  listScreen, sessionScreen, inviteScreen, statusScreen, rescheduleScreen, inviteOneScreen, sendInvites, applicantAnswer, onRescheduleModal,
+  listScreen, sessionScreen, inviteScreen, statusScreen, rescheduleScreen, inviteOneScreen, sendInvites, inviteResultText, recoverQueued, applicantAnswer, onRescheduleModal,
   ensureSessionChannels, grantSessionAccess, revokeSessionAccess, sessionPeople, hasAccessReason, managerOverwrites, endSession, fetchCh, tick, onButton, onModal, afterNote, ALLOW_VOICE, MANAGE,
 };

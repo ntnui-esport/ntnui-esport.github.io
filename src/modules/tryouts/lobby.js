@@ -346,7 +346,8 @@ async function onButton(i, parts) {
     store.save();
     return U.show(i, builderScreen(i, c, s, g, `➕ Game ${pad(g.no)} created as a draft. Fill the slots, then **Publish Game**.`));
   }
-  const g = s.games[action === 'gopen' ? i.values?.[0] : gno];
+  if (action === 'gopen' && U.turnPage(i)) return U.show(i, Sessions().sessionScreen(i, c, s));
+  const g = s.games[action === 'gopen' ? U.picked(i)[0] : gno];
   if (!g) return U.show(i, Sessions().sessionScreen(i, c, s, '⚠️ That game no longer exists.'));
   const key = `${gid}:${c.id}:${s.id}:${g.no}`;
   return withLock(key, async () => {

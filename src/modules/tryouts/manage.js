@@ -119,7 +119,7 @@ function roundsScreen(i, top) {
   const lines = [];
   if (top) lines.push(top, '');
   if (!list.length) lines.push('There are no recruitment rounds yet. Start one with **New Recruitment Round**. Want to try everything first? **New Test Round** fills a private round with fake applicants.');
-  for (const c of list.slice(0, 15)) lines.push(`${S.CAMPAIGN_STATUS[c.status].dot} **${GAMES[c.game].short} · ${c.name}**${c.test ? ' `TEST`' : ''} · ${S.CAMPAIGN_STATUS[c.status].label} · ${S.activeApps(c).length} applicants`);
+  lines.push(...U.capLines(list.map((c) => `${S.CAMPAIGN_STATUS[c.status].dot} **${GAMES[c.game].short} · ${c.name}**${c.test ? ' `TEST`' : ''} · ${S.CAMPAIGN_STATUS[c.status].label} · ${S.activeApps(c).length} applicants`), 15, (n) => `-# … and ${n} more rounds: all of them are in the list below (it has pages).`));
   return U.screen(U.note('🏆 Recruitment Rounds', lines, 'info', 'One round = one game, one semester. Archived rounds keep their rosters and records.'), [
     list.length ? U.pagedMenu(i, 'to:dashpick', 'Open a round', list.map(campaignOption)) : null,
     U.buttons([['to:new', 'New Recruitment Round', '➕', ButtonStyle.Success], ['to:newtest', 'New Test Round', '🧪', ButtonStyle.Secondary], ['to:setup', 'Setup', '🧰', ButtonStyle.Secondary]]),
@@ -555,8 +555,15 @@ function appsScreen(i, c, top) {
 }
 
 // ── 📦 Bulk actions (always with a preview of exactly who is affected) ──
+// 2.1: every preview gets its OWN single-use action id (in the green button). An old confirmation button can never run
+// a newer preview, a second press does nothing, and before anything happens the previewed people, their applications,
+// their invitations and the session are compared with the moment of the preview: if anything that matters changed,
+// nothing happens and an updated preview is shown instead.
 const bulkKey = (i, c) => `${bkey(i)}:${c.id}`;
-const bulkPending = new Map(); // bulkKey → { kind, sid, uids, at }
+const bulkPending = new Map(); // action id → { key, by, cid, kind, sid, uids, fp, at }
+const bulkLatest = new Map(); // bulkKey → the newest action id (the screen shows that one)
+const BULK_TTL = 15 * 60_000;
+const newActionId = () => require('crypto').randomBytes(6).toString('hex');
 function bulkPlan(c, kind, list, sid) {
   const s = sid ? c.sessions[sid] : null;
   if (kind === 'review') {
@@ -570,31 +577,92 @@ function bulkPlan(c, kind, list, sid) {
   }
   return { go: [], skip: list.length, why: '' };
 }
+/** Everything a bulk action depends on, as one string: if it differs from the preview's, the preview is out of date. */
+function bulkFingerprint(c, kind, uids, sid) {
+  const s = sid ? c.sessions[sid] : null;
+  const people = uids.map((u) => {
+    const a = c.apps[u];
+    if (!a) return [u, 'gone'];
+    const cur = S.currentInvite(c, u);
+    return [u, a.status, a.updatedAt ?? a.submittedAt ?? 0, a.changed ? 1 : 0, s ? (s.invites[u]?.status ?? '-') : '', cur ? `${cur.session.id}:${cur.invite.status}` : '-'];
+  });
+  const round = [c.status, L.finalised(c) ? 1 : 0, c.publication?.status ?? '-'];
+  const sess = s ? [s.id, s.status, s.ver ?? 0, s.start] : [];
+  return require('crypto').createHash('sha1').update(JSON.stringify([kind, people, round, sess])).digest('hex').slice(0, 16);
+}
+function newBulk(i, c, kind, sid, uids) {
+  const id = newActionId();
+  for (const [k, v] of bulkPending) if (Date.now() - v.at > BULK_TTL) bulkPending.delete(k);
+  bulkPending.set(id, { key: bulkKey(i, c), by: i.user.id, cid: c.id, kind, sid, uids: [...uids], fp: bulkFingerprint(c, kind, uids, sid), at: Date.now() });
+  bulkLatest.set(bulkKey(i, c), id);
+  return id;
+}
 function bulkScreen(i, c, top) {
   const st = viewOf(i, c);
   const list = applyFilters(c, st.filters, st.sort, st.q);
-  const pend = bulkPending.get(bulkKey(i, c));
+  const id = bulkLatest.get(bulkKey(i, c));
+  const pend = id ? bulkPending.get(id) : null;
   const lines = [];
   if (top) lines.push(top, '');
   const parts = filterSummary(c, st);
-  lines.push(`Bulk actions work on the **${list.length}** applicant${list.length === 1 ? '' : 's'} in your current list${parts.length ? ` (${parts.join(' · ')})` : ' (everyone)'}.`, 'Pick an action: you\'ll see exactly who it affects before anything happens.');
   const rows = [];
   if (pend) {
-    const plan = bulkPlan(c, pend.kind, list.filter((a) => pend.uids.includes(a.uid)), pend.sid);
+    // the preview shows exactly the people captured when it was made (not whatever the list holds now)
+    const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
     const s = pend.sid ? c.sessions[pend.sid] : null;
-    lines.push('', pend.kind === 'review' ? `**Mark as reviewed: ${plan.go.length}**` : `**Invite to Session #${s?.no} (${d(s?.start, 'f')}): ${plan.go.length}**`);
-    lines.push(plan.go.length ? U.fit(plan.go.map((a) => a.name).join(', '), 1500) : 'Nobody: everyone in the list is already done.');
+    lines.push(pend.kind === 'review' ? `**Mark as reviewed: ${plan.go.length}**` : `**Invite to Session #${s?.no} (${d(s?.start, 'f')}): ${plan.go.length}**`);
+    lines.push(plan.go.length ? U.nameList(plan.go.map((a) => a.name), 1500) : 'Nobody: everyone in the list is already done.');
     if (plan.skip) lines.push(`-# ${plan.skip} skipped (${plan.why}).`);
-    if (plan.moving?.length) lines.push(`⚠️ ${plan.moving.length} already have an invitation to another session; it will be replaced: ${U.fit(plan.moving.map((a) => a.name).join(', '), 400)}`);
+    if (plan.moving?.length) lines.push(`⚠️ ${plan.moving.length} already have an invitation to another session; it will be replaced: ${U.nameList(plan.moving.map((a) => a.name), 400)}`);
     if (pend.kind === 'invite') lines.push('-# Each person gets the invitation by DM (or in My Application if their DMs are closed).');
-    rows.push(U.buttons([[`to:abulkgo:${c.id}`, pend.kind === 'review' ? `Mark ${plan.go.length} Reviewed` : `Send ${plan.go.length} Invitation${plan.go.length === 1 ? '' : 's'}`, '✅', ButtonStyle.Success, !plan.go.length], [`to:abulk:${c.id}`, 'Cancel', null, ButtonStyle.Secondary]]));
+    lines.push(`-# Preview made ${d(pend.at, 'R')}. This button works once; if anything changes before you press it, you'll see an updated preview first.`);
+    rows.push(U.buttons([[`to:abulkgo:${c.id}:${id}`, pend.kind === 'review' ? `Mark ${plan.go.length} Reviewed` : `Send ${plan.go.length} Invitation${plan.go.length === 1 ? '' : 's'}`, '✅', ButtonStyle.Success, !plan.go.length], [`to:abulk:${c.id}`, 'Cancel', null, ButtonStyle.Secondary]]));
   } else {
+    lines.push(`Bulk actions work on the **${list.length}** applicant${list.length === 1 ? '' : 's'} in your current list${parts.length ? ` (${parts.join(' · ')})` : ' (everyone)'}.`, 'Pick an action: you\'ll see exactly who it affects before anything happens.');
     const sessions = S.sessionsSorted(c).filter((x) => ['planned', 'live'].includes(x.status));
     rows.push(U.buttons([[`to:abulkprep:${c.id}:review`, 'Mark Reviewed…', '✅', ButtonStyle.Primary, L.finalised(c)]]));
-    if (sessions.length && !L.finalised(c)) rows.push(U.menu(`to:abulkinv:${c.id}`, 'Invite everyone in the list to…', sessions.slice(0, 25).map((x) => ({ label: `Session #${x.no} · ${Sessions().fmtDate(x.start)}`, value: x.id, description: Sessions().inviteSummary(x) }))));
+    if (sessions.length && !L.finalised(c)) rows.push(U.pagedMenu(i, `to:abulkinv:${c.id}`, 'Invite everyone in the list to…', sessions.map((x) => ({ label: `Session #${x.no} · ${Sessions().fmtDate(x.start)}`, value: x.id, description: Sessions().inviteSummary(x) }))));
   }
   rows.push(U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary]]));
   return U.screen(U.note('📦 Bulk Actions', lines, pend ? 'warn' : 'info', 'Nothing happens until you press the green button. Rosters and placements are never changed in bulk.'), rows);
+}
+/** Run a confirmed bulk action. Returns a screen. */
+async function runBulk(i, c, id) {
+  const gid = i.guildId;
+  const pend = id ? bulkPending.get(id) : null;
+  if (pend) bulkPending.delete(id); // single use: a second press (or a double click) finds nothing
+  if (bulkLatest.get(bulkKey(i, c)) === id) bulkLatest.delete(bulkKey(i, c));
+  if (!pend || pend.by !== i.user.id || pend.cid !== c.id || Date.now() - pend.at > BULK_TTL) {
+    return bulkScreen(i, c, '⌛ That confirmation button is no longer valid (it was already used, replaced by a newer preview, or expired). Nothing was changed: pick the action again.');
+  }
+  if (L.finalised(c)) return bulkScreen(i, c, '⚠️ Recruitment is finished. Nothing was changed.');
+  if (pend.sid && !c.sessions[pend.sid]) return bulkScreen(i, c, '⚠️ That session no longer exists. Nothing was changed.');
+  if (pend.kind === 'invite') { const b = L.canInvite(c, c.sessions[pend.sid]); if (b) return bulkScreen(i, c, `⚠️ ${b.reason} Nothing was changed.`); }
+  // anything material changed since the preview (another manager, an applicant, the session)? → updated preview
+  if (bulkFingerprint(c, pend.kind, pend.uids, pend.sid) !== pend.fp) {
+    newBulk(i, c, pend.kind, pend.sid, pend.uids);
+    return bulkScreen(i, c, '🔄 **Something changed since that preview** (another manager or an applicant acted, or the session changed). Nothing was done yet: check the updated list below and press the button again.');
+  }
+  const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
+  if (pend.kind === 'review') {
+    const was = plan.go.map((a) => [a, a.status]);
+    for (const a of plan.go) a.status = 'reviewed';
+    S.history(c, i.user.id, `marked ${plan.go.length} applications reviewed (bulk)`);
+    try { store.persist('the reviewed marks'); } catch (err) {
+      for (const [a, st] of was) a.status = st;
+      c.history?.pop();
+      store.save();
+      return bulkScreen(i, c, `⚠️ Nothing was changed: ${err.message}.`);
+    }
+    refreshStaffPanel(i.client, gid);
+    return appsScreen(i, c, `✅ ${plan.go.length} marked as reviewed.`);
+  }
+  const s = c.sessions[pend.sid];
+  await i.deferUpdate?.().catch(() => {});
+  const out = await Sessions().sendInvites(i.client, gid, c, s, plan.go.map((a) => a.uid), i.user.id);
+  if (out.error) return appsScreen(i, c, `⚠️ ${out.error}`);
+  refreshStaffPanel(i.client, gid);
+  return appsScreen(i, c, Sessions().inviteResultText(out, s));
 }
 
 // ── One applicant (private, managers only) ───────────────────
@@ -912,37 +980,19 @@ async function onButton(i, parts) {
     if (!nextUid) return U.show(i, appsScreen(i, c, `${note ? `${note} ` : ''}🎉 That was the last one in your list.`));
     return U.show(i, applicantScreen(i, c, nextUid, note));
   }
-  if (action === 'abulk') { bulkPending.delete(bulkKey(i, c)); return U.show(i, bulkScreen(i, c)); }
+  if (action === 'abulk') { const old = bulkLatest.get(bulkKey(i, c)); if (old) bulkPending.delete(old); bulkLatest.delete(bulkKey(i, c)); return U.show(i, bulkScreen(i, c)); }
   if (action === 'abulkprep' || action === 'abulkinv') {
+    if (action === 'abulkinv' && U.turnPage(i)) return U.show(i, bulkScreen(i, c));
     const st = viewOf(i, c);
     const list = applyFilters(c, st.filters, st.sort, st.q);
-    const sid = action === 'abulkinv' ? i.values?.[0] : null;
-    if (sid && !c.sessions[sid]) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
-    bulkPending.set(bulkKey(i, c), { kind: sid ? 'invite' : 'review', sid, uids: list.map((x) => x.uid), at: Date.now() });
+    const sid = action === 'abulkinv' ? U.picked(i)[0] : null;
+    if (action === 'abulkinv' && (!sid || !c.sessions[sid])) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
+    const old = bulkLatest.get(bulkKey(i, c));
+    if (old) bulkPending.delete(old); // a new preview makes the previous confirmation button useless
+    newBulk(i, c, sid ? 'invite' : 'review', sid, list.map((x) => x.uid));
     return U.show(i, bulkScreen(i, c));
   }
-  if (action === 'abulkgo') {
-    const pend = bulkPending.get(bulkKey(i, c));
-    bulkPending.delete(bulkKey(i, c)); // one press acts once
-    if (!pend || Date.now() - pend.at > 15 * 60_000) return U.show(i, bulkScreen(i, c, '⌛ That preview expired. Pick the action again: nothing was changed.'));
-    if (L.finalised(c)) return U.show(i, bulkScreen(i, c, '⚠️ Recruitment is finished.'));
-    // re-check everyone NOW (another manager may have acted in the meantime): only the previewed people, only if still valid
-    const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
-    if (pend.kind === 'review') {
-      for (const a of plan.go) a.status = 'reviewed';
-      S.history(c, i.user.id, `marked ${plan.go.length} applications reviewed (bulk)`);
-      store.save();
-      refreshStaffPanel(i.client, gid);
-      return U.show(i, appsScreen(i, c, `✅ ${plan.go.length} marked as reviewed.`));
-    }
-    const s = c.sessions[pend.sid];
-    if (!s) return U.show(i, bulkScreen(i, c, '⚠️ That session no longer exists.'));
-    await i.deferUpdate?.().catch(() => {});
-    const out = await Sessions().sendInvites(i.client, gid, c, s, plan.go.map((a) => a.uid), i.user.id);
-    if (out.error) return U.show(i, appsScreen(i, c, `⚠️ ${out.error}`));
-    refreshStaffPanel(i.client, gid);
-    return U.show(i, appsScreen(i, c, `📨 ${plan.go.length - (out.already ?? 0)} invited to Session #${s.no}: ${out.sent} by DM${out.failed ? ` · ⚠️ ${out.failed} DMs failed (they see it in My Application)` : ''}${out.test ? ` · ${out.test} test applicants` : ''}${out.replaced ? ` · ${out.replaced} earlier invitation${out.replaced > 1 ? 's' : ''} replaced` : ''}.`));
-  }
+  if (action === 'abulkgo') return U.show(i, await runBulk(i, c, a2));
   if (action === 'export' || action === 'exportgo') return require('./export').onButton(i, c, action, a2);
   if (action === 'apage') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], sort: 'newest' }; st.page = Math.max(0, Number(a2) || 0); browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
   if (action === 'asort') { const st = browse.get(bkey(i)) ?? { cid: c.id, filters: [], page: 0 }; const keys = Object.keys(SORTS); st.sort = keys[(keys.indexOf(st.sort ?? 'newest') + 1) % keys.length]; browse.set(bkey(i), st); return U.show(i, appsScreen(i, c)); }
@@ -1127,4 +1177,4 @@ function tick(client) {
 /** For exports: this manager's current list. */
 const _view = (i, c) => { const st = viewOf(i, c); return { ...st, list: applyFilters(c, st.filters, st.sort, st.q) }; };
 
-module.exports = { guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+module.exports = { guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, bulkFingerprint, _bulk: { bulkPending, bulkLatest }, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };

@@ -482,6 +482,7 @@ async function sendReminder(client, game, messageId, manual = false) {
 }
 
 // Runs every 30 seconds from index.js
+const vbInFlight = new Set();
 async function tick(client) {
   const now = Date.now();
   let changed = false;
@@ -490,11 +491,22 @@ async function tick(client) {
     for (const [messageId, game] of Object.entries(games)) {
       // ⏰ Waiting to be posted
       if (game.scheduled) {
-        if (now < game.postAt) continue;
-        const { scheduled, postAt, ...fresh } = game;
+        if (now < game.postAt || game.postStuck) continue;
+        // 2.1: never post twice. The "posting" mark is on disk before posting; one found after a restart means the
+        // post may already be out, so staff are asked to check instead of the bot posting it again.
+        if (game.posting && !vbInFlight.has(messageId)) {
+          game.postStuck = true; changed = true;
+          require('../util/alerts').alert(client, { key: `vb-stuck-${messageId}`, kind: 'warn', title: '🏐 Check a Scheduled EVOLLEY Board', lines: [`The bot restarted while posting the EVOLLEY board for <t:${Math.floor(game.start / 1000)}:f> in <#${game.channelId}>. Check whether it is there; if not, create it again with /volleyball create.`] }).catch(() => {});
+          continue;
+        }
+        game.posting = Date.now();
+        try { store.persist('the EVOLLEY board'); } catch { delete game.posting; continue; } // can't save: try again next tick
+        vbInFlight.add(messageId);
+        const { scheduled, postAt, posting, ...fresh } = game;
         fresh.reminded = fresh.start - cfg.remindMinutesBefore * 60_000 < now;
-        const msg = await postBoard(client, gid, fresh);
-        if (msg) { delete games[messageId]; changed = true; }
+        const msg = await postBoard(client, gid, fresh).finally(() => vbInFlight.delete(messageId));
+        if (msg) delete games[messageId]; else delete game.posting;
+        changed = true;
         continue;
       }
       if (!game.reminded && !game.cancelled && now >= game.start - cfg.remindMinutesBefore * 60_000) {
@@ -522,8 +534,17 @@ async function tick(client) {
           // Set day & time → wait for it (posted right away if that time has already passed)
           if (game.postOffset && next - game.postOffset > now) {
             game.nextId = schedule(gid, nextGame, next - game.postOffset);
+          } else if (game.nextPosting && !vbInFlight.has(`${messageId}:next`)) {
+            game.nextId = 'unknown'; // restarted while posting next week's board: never post a second one
+            require('../util/alerts').alert(client, { key: `vb-next-${messageId}`, kind: 'warn', title: '🏐 Check Next Week\'s EVOLLEY Board', lines: [`The bot restarted while posting next week's EVOLLEY board in <#${game.channelId}>. Check that it is there; if not, create it with /volleyball create.`] }).catch(() => {});
           } else {
-            const msg = await postBoard(client, gid, nextGame);
+            game.nextPosting = Date.now();
+            let saved = true;
+            try { store.persist('next week\'s EVOLLEY board'); } catch { saved = false; }
+            if (!saved) { delete game.nextPosting; game.finished = false; continue; } // try again next tick
+            vbInFlight.add(`${messageId}:next`);
+            const msg = await postBoard(client, gid, nextGame).finally(() => vbInFlight.delete(`${messageId}:next`));
+            delete game.nextPosting;
             if (msg) game.nextId = msg.id;
             else game.finished = false; // try again next tick
           }
