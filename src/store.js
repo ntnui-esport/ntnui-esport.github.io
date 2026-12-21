@@ -410,7 +410,19 @@ let seq = 0; // every write gets a number, so an older background write never re
 let committed = 0;
 let writing = null;
 let again = false;
+// 2.2: anyone can be told that the data changed (the manager dashboard's live updates). Every save() or flush() counts
+// as a change; listeners must be quick (they only wake waiting web requests) and never throw into the caller.
+let changes = 0;
+const listeners = new Set();
+function changed() {
+  changes++;
+  for (const fn of listeners) { try { fn(changes); } catch { /* a listener never breaks a save */ } }
+}
+/** Call fn(changeNumber) after every change. Returns a function that stops it. */
+function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+const changeCount = () => changes;
 function save() {
+  changed();
   if (readOnly() || pending) return;
   pending = setTimeout(() => { pending = null; writeInBackground(); }, 400);
   pending.unref?.();
@@ -457,6 +469,7 @@ function writeInBackground() {
  * Code that is about to do something irreversible must use persist() instead, which throws.
  */
 function flush() {
+  changed();
   if (pending) { clearTimeout(pending); pending = null; }
   if (readOnly()) return false;
   try {
@@ -526,7 +539,7 @@ function status() {
 
 module.exports = {
   FILE, DATA_DIR, BACKUP_DIR, SCHEMA_VERSION,
-  load, save, flush, persist, PersistError, guild, guildIds, readOnly, _failWrites,
+  load, save, flush, persist, PersistError, guild, guildIds, readOnly, _failWrites, onChange, changeCount,
   check, repair, status, listBackups, snapshot, requestRestore, cancelRestore, pendingRestore, verifyBackups,
   _readAny: readAny, _migrations: MIGRATIONS,
 };

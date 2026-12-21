@@ -44,6 +44,12 @@ Cloudflare tunnel (draft.ntnuiesport.com) ──► the bot on SparkedHost: draf
    Add it to the menu (Appearance → Menus, or the Elementor header) as "Tryouts".
    Re-paste 1-home.html, 3-teams.html and 11-membership.html. Publish, then purge LiteSpeed (◇ → Purge All).
 
+## Manager Dashboard (2.2.0)
+The managers' dashboard lives on the bot server itself: `https://draft.ntnuiesport.com/manage/tryouts/`. It uses the
+same Discord sign-in and the same redirect as above, so there is nothing extra to set up in the Developer Portal or
+WordPress. Make sure `RECRUIT_PUBLIC_URL` (or `DRAFT_PUBLIC_URL`) is `https://draft.ntnuiesport.com` so the 🌐 buttons
+in Discord point there. Guide: docs/MANAGER-DASHBOARD.md.
+
 ## Checking it works
 Open `https://draft.ntnuiesport.com/api/recruit/v1/public` — you should see `{"rounds":[…` with your open rounds.
 Then open ntnuiesport.com/tryouts/, sign in, and check My Application. A test round (Tryouts Panel → Test Mode) is

@@ -100,23 +100,24 @@ function toggleShortlist(c, a, by) {
 const CRITERIA = [
   ['mech', 'Mechanical skill'], ['know', 'Game knowledge'], ['comm', 'Communication'], ['team', 'Teamwork'], ['adapt', 'Adaptability & attitude'],
 ];
+const critOf = (c) => { try { const gid = store.guildIds().find((g) => store.guild(g).recruitment?.campaigns?.[c.id] === c); return require('./actions').criteria(gid, c.game).slice(0, 5); } catch { return CRITERIA; } };
 function evalModal(c, a) {
-  return U.modal(`to:m:evl:${c.id}:${a.uid}`, `Evaluation · ${U.fit(a.name, 28)}`, CRITERIA.map(([id, label]) => U.textField(id, label, { long: true, required: false, max: 300, placeholder: 'Optional. A few words, e.g. "strong macro calls, quiet early on"' })));
+  return U.modal(`to:m:evl:${c.id}:${a.uid}`, `Evaluation · ${U.fit(a.name, 28)}`, critOf(c).map(([id, label]) => U.textField(id, label, { long: true, required: false, max: 300, placeholder: 'Optional. A few words, e.g. "strong macro calls, quiet early on"' })));
 }
 function lastTrialLabel(c, uid) {
   const t = S.trialsOf(c, uid).filter((x) => x.done).pop();
   return t ? `Session #${t.session.no} · Game ${String(t.game.no).padStart(2, '0')}` : null;
 }
-function saveEvaluation(c, a, by, values) {
-  const fields = Object.fromEntries(CRITERIA.map(([id]) => [id, (values[id] ?? '').trim()]).filter(([, v]) => v));
+function saveEvaluation(c, a, by, values, crit = CRITERIA) {
+  const fields = Object.fromEntries(crit.map(([id]) => [id, (values[id] ?? '').trim()]).filter(([, v]) => v));
   if (!Object.keys(fields).length) return null;
-  const text = CRITERIA.filter(([id]) => fields[id]).map(([id, label]) => `${label}: ${fields[id]}`).join(' · ');
-  const note = { at: Date.now(), by, kind: 'eval', fields, text: U.fit(text, 1500), where: lastTrialLabel(c, a.uid) };
+  const text = crit.filter(([id]) => fields[id]).map(([id, label]) => `${label}: ${fields[id]}`).join(' · ');
+  const note = { at: Date.now(), by, kind: 'eval', fields, labels: Object.fromEntries(crit.filter(([id]) => fields[id])), text: U.fit(text, 1500), where: lastTrialLabel(c, a.uid) };
   (a.notes ??= []).push(note);
   S.history(c, by, `added an evaluation of ${a.name}`);
   return note;
 }
-const evalLines = (note) => CRITERIA.filter(([id]) => note.fields?.[id]).map(([id, label]) => `**${label}:** ${U.fit(note.fields[id], 200)}`);
+const evalLines = (note) => Object.keys(note.fields ?? {}).filter((id) => note.fields[id]).map((id) => `**${note.labels?.[id] ?? CRITERIA.find(([k]) => k === id)?.[1] ?? id}:** ${U.fit(note.fields[id], 200)}`);
 
 // ── 🗒️ Handover notes ──
 function handoverScreen(i, c, top) {
@@ -310,7 +311,8 @@ async function onModal(i, parts) {
   if (kind === 'evl') {
     const a = c.apps[uid];
     if (!a) return U.show(i, Manage().appsScreen(i, c, '⚠️ That application no longer exists.'));
-    const note = saveEvaluation(c, a, i.user.id, Object.fromEntries(CRITERIA.map(([id]) => [id, U.text(i, id)])));
+    const crit = critOf(c);
+    const note = saveEvaluation(c, a, i.user.id, Object.fromEntries(crit.map(([id]) => [id, U.text(i, id)])), crit);
     if (note) store.save();
     return U.show(i, Manage().applicantScreen(i, c, a.uid, note ? '📋 Evaluation saved (private to managers).' : 'Nothing was filled in, so nothing was saved.'));
   }

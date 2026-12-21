@@ -117,9 +117,10 @@ function begin(ret, cfg = config()) {
  * user, and makes the session. → { ok, location, setCookies[] } or { error, location }
  */
 async function finish(req, query, cfg = config()) {
-  const back = (why) => { const u = new URL(cfg.siteUrl); u.hash = `signin-error=${why}`; return u.toString(); };
   const clear = cookie(STATE_COOKIE, '', { maxAge: 0, cfg });
   const st = states.get(String(query.get('state') ?? ''));
+  // errors go back to the page the sign-in started from (the Tryouts page or the manager dashboard)
+  const back = (why) => { const u = new URL(st?.ret ?? cfg.siteUrl); u.hash = `signin-error=${why}`; return u.toString(); };
   if (st) states.delete(String(query.get('state')));
   if (query.get('error')) return { error: 'cancelled', location: back('cancelled'), setCookies: [clear] };
   if (!st || Date.now() - st.at > STATE_MS || !safeEqual(cookies(req)[STATE_COOKIE], st.bind)) return { error: 'state', location: back('expired'), setCookies: [clear] };
