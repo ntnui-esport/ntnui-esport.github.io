@@ -19,6 +19,8 @@ const Svc = require('./service');
 const Apply = () => require('./apply');
 const Manage = () => require('./manage');
 const Lobby = () => require('./lobby');
+const Act = () => require('./actions');
+const actx = (i) => ({ client: i.client, gid: i.guildId, by: i.user.id, admin: S.isAdmin(i), source: 'discord' });
 
 const INVITE_LABEL = { pending: '📨 Invited, waiting for an answer', reconfirm: '📨 New time: please confirm again', confirmed: '✅ Confirmed', reschedule: '🔁 Asked for another time', replaced: '↪️ Moved to another session', withdrawn: '⚪ Withdrawn', cancelled: '✖️ Invitation cancelled' };
 const d = (ms, f = 'D') => (ms ? `<t:${Math.floor(ms / 1000)}:${f}>` : '—');
@@ -138,14 +140,14 @@ function sessionScreen(i, c, s, top) {
   const rows = [];
   if (s.status === 'planned') {
     rows.push(U.buttons([[`to:sinv:${c.id}:${s.id}`, 'Invite Applicants', '📨', ButtonStyle.Primary], [`to:sinvs:${c.id}:${s.id}`, 'Invitation Status', '📋', ButtonStyle.Secondary], [`to:sedit:${c.id}:${s.id}`, 'Edit Details', '✏️', ButtonStyle.Secondary], [`to:smgr:${c.id}:${s.id}`, 'Responsible Managers', '🧑‍💼', ButtonStyle.Secondary]]));
-    rows.push(U.buttons([[`to:sstart:${c.id}:${s.id}`, 'Start Session', '🔴', ButtonStyle.Success], [`to:scancel:${c.id}:${s.id}`, 'Cancel Session', null, ButtonStyle.Danger], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
+    rows.push(U.buttons([[`to:sstart:${c.id}:${s.id}`, 'Start Session', '🔴', ButtonStyle.Success], [`to:scancel:${c.id}:${s.id}`, 'Cancel Session', null, ButtonStyle.Danger], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary], U.dash(`${c.id}/sessions/${s.id}`)]));
   } else if (live) {
     rows.push(U.buttons([[`to:sci:${c.id}:${s.id}`, 'Check In', '☑️', ButtonStyle.Primary], [`to:gnew:${c.id}:${s.id}`, 'New Game', '➕', ButtonStyle.Success], [`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sinv:${c.id}:${s.id}`, 'Invite More', '📨', ButtonStyle.Secondary], [`to:send:${c.id}:${s.id}`, 'End Session', '🏁', ButtonStyle.Danger]]));
     if (games.length) rows.push(U.pagedMenu(i, `to:gopen:${c.id}:${s.id}`, 'Open a trial game', [...games].reverse().map((g) => ({ label: `Game ${pad(g.no)} · ${hhmm(g.at)}`, value: String(g.no), description: `${g.status} · ${Lobby().filled(c, g)} players`, emoji: Lobby().GAME_STATUS[g.status] }))));
     if (checked.length) rows.push(U.pagedMenu(i, `to:sply:${c.id}:${s.id}`, 'Open a player: profile, observations, invite', checked.map((u) => ({ label: name(u), value: u, description: `${S.trialsOf(c, u).filter((t) => t.done).length} trial games · ${S.shortRank(c.apps[u]?.current)} · ${busy.has(u) ? `playing G${busy.get(u)}` : 'free'}`, emoji: busy.has(u) ? '🎮' : '🟢' }))));
-    rows.push(U.buttons([[`to:sinvs:${c.id}:${s.id}`, 'Invitation Status', '📋', ButtonStyle.Secondary], [`to:sopenvc:${c.id}:${s.id}`, 'Fix Session Channels', '🔧', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
+    rows.push(U.buttons([[`to:sinvs:${c.id}:${s.id}`, 'Invitation Status', '📋', ButtonStyle.Secondary], [`to:sopenvc:${c.id}:${s.id}`, 'Fix Session Channels', '🔧', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary], U.dash(`${c.id}/games?s=${s.id}`, 'Live View (website)')]));
   } else {
-    rows.push(U.buttons([[`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary]]));
+    rows.push(U.buttons([[`to:rot:${c.id}:${s.id}`, 'Rotation', '🔄', ButtonStyle.Secondary], [`to:sess:${c.id}`, 'All Sessions', null, ButtonStyle.Secondary], U.dash(`${c.id}/sessions/${s.id}`)]));
   }
   return U.screen(e, rows);
 }
@@ -659,80 +661,34 @@ async function onButton(i, parts) {
     const uid = U.picked(i)[0];
     const v = s.invites[uid];
     if (!v || !['pending', 'confirmed'].includes(v.status)) return U.show(i, statusScreen(i, c, s, '⚠️ That invitation is no longer open (someone else changed it).'));
-    v.status = 'cancelled';
-    v.cancelledAt = Date.now();
-    if (c.apps[uid]) S.addUpdate(c.apps[uid], `Your invitation to Session #${s.no} was cancelled by the Tryout Managers.`);
-    store.save();
-    const rv = s.status === 'live' ? await revokeSessionAccess(i.client, gid, c, s, [uid]) : null;
-    return U.show(i, statusScreen(i, c, s, `✖️ Invitation for ${c.apps[uid]?.name ?? uid} cancelled (they see it in My Application, no DM).${rv?.failed?.length ? ' ⚠️ I couldn\'t remove their access to the session channels: press Fix Session Channels.' : ''}`));
+    const res = await Act().cancelInvite(actx(i), c, s.id, uid);
+    if (res.error) return U.show(i, statusScreen(i, c, s, `⚠️ ${res.error}`));
+    return U.show(i, statusScreen(i, c, s, `✖️ Invitation for ${c.apps[uid]?.name ?? uid} cancelled (they see it in My Application, no DM).${res.accessFailed ? ' ⚠️ I couldn\'t remove their access to the session channels: press Fix Session Channels.' : ''}`));
   }
   if (action === 'sremind') {
     await i.deferUpdate?.().catch(() => {});
-    let n = 0;
-    for (const [uid, v] of Object.entries(s.invites)) {
-      if (v.status !== 'pending' || c.apps[uid]?.status === 'withdrawn') continue;
-      const res = await Apply().dmUser(i.client, uid, { embeds: [inviteEmbed(gid, c, s).setTitle(`🔔 Reminder: You're Invited · ${GAMES[c.game].name} Tryouts`)], components: inviteButtons(gid, c, s) }, c);
-      if (res === 'sent') n++;
-      v.remindedAt = Date.now();
-    }
-    store.save();
-    return U.show(i, statusScreen(i, c, s, `🔔 Reminded ${n} applicant${n === 1 ? '' : 's'} by DM.`));
+    const res = await Act().remindPending(actx(i), c, s.id);
+    if (res.error) return U.show(i, statusScreen(i, c, s, `⚠️ ${res.error}`));
+    return U.show(i, statusScreen(i, c, s, `🔔 Reminded ${res.sent} applicant${res.sent === 1 ? '' : 's'} by DM.${res.recent ? ` ${res.recent} got a reminder in the last 10 minutes, so they were skipped.` : ''}`));
   }
   if (action === 'scancel') {
     return U.say(i, `✖️ Cancel Session #${s.no}?`, 'Everyone invited sees it in My Application and gets a short DM. Their applications stay, so you can invite them to another session.', 'warn', [U.buttons([[`to:scancelyes:${c.id}:${s.id}`, 'Cancel Session', null, ButtonStyle.Danger], [`to:s:${c.id}:${s.id}`, 'Keep It', null, ButtonStyle.Secondary]])]);
   }
   if (action === 'scancelyes') {
-    const blocked = L.canMoveSession(s, 'cancelled');
-    if (blocked) return U.show(i, sessionScreen(i, c, s, `⚠️ ${blocked.reason}`));
     await i.deferUpdate?.().catch(() => {});
-    // 2.1: decide + save first (rollback if the save fails), then tell people. Someone whose invitation DM never went
-    // out (still queued by an invitation run) is not sent a "cancelled" DM about an invitation they never got.
-    const before = { status: s.status, invites: Object.fromEntries(Object.entries(s.invites).map(([u, v]) => [u, v.status])) };
-    const tell = [];
-    s.status = 'cancelled';
-    for (const [uid, v] of Object.entries(s.invites)) {
-      if (!['pending', 'confirmed'].includes(v.status)) continue;
-      v.status = 'cancelled';
-      if (c.apps[uid]) S.addUpdate(c.apps[uid], `Tryout Session #${s.no} was cancelled. You'll get a new invitation.`);
-      if (c.apps[uid]?.status !== 'withdrawn' && !['queued', 'skipped'].includes(v.dm)) tell.push(uid);
-    }
-    S.history(c, i.user.id, `cancelled Session #${s.no}`);
-    try { store.persist('the cancellation'); } catch (err) {
-      s.status = before.status;
-      for (const [u, st] of Object.entries(before.invites)) if (s.invites[u]) s.invites[u].status = st;
-      store.save();
-      return U.show(i, sessionScreen(i, c, s, `⚠️ The session was NOT cancelled and nobody was told: ${err.message}.`));
-    }
-    let failed = 0;
-    for (const uid of tell) {
-      const dm = await Apply().dmUser(i.client, uid, { embeds: [U.note(`✖️ Tryout Session #${s.no} Cancelled`, `The ${GAMES[c.game].name} tryout session on ${d(s.start, 'F')} is cancelled. Sorry! You'll get an invitation for another time.`, 'warn')] }, c).catch(() => 'failed');
-      if (dm === 'failed') failed++;
-    }
-    require('./events').syncCampaign(i.client, gid, c).catch(() => {});
-    Apply().refreshPanel(i.client, gid);
-    return U.show(i, listScreen(i, c, `✖️ Session #${s.no} cancelled. ${tell.length - failed} told by DM${failed ? ` · ⚠️ ${failed} DMs failed (they see it in My Application)` : ''}.`));
+    // 2.1/2.2: decide + save first (rollback if the save fails), then tell people; shared with the website
+    const res = await Act().cancelSession(actx(i), c, s.id);
+    if (res.error) return U.show(i, sessionScreen(i, c, s, `⚠️ ${res.error}`));
+    return U.show(i, listScreen(i, c, `✖️ Session #${s.no} cancelled. ${res.told} told by DM${res.failed ? ` · ⚠️ ${res.failed} DMs failed (they see it in My Application)` : ''}.`));
   }
   if (action === 'sstart' || action === 'sopenvc') {
-    // a cancelled or ended session is never started again (an old Start button can't bring it back)
-    const blocked = L.canMoveSession(s, 'live') ?? (action === 'sopenvc' && s.status !== 'live' ? { reason: 'Start the session first.' } : null);
-    if (blocked) return U.show(i, sessionScreen(i, c, s, `⚠️ ${blocked.reason}`));
-    if (L.finalised(c) && action === 'sstart') return U.show(i, sessionScreen(i, c, s, '⚠️ Recruitment is finished.'));
+    // a cancelled or ended session is never started again (an old Start button can't bring it back); one start per
+    // session at a time, shared with the website, so two managers never create two session chats
     await i.deferUpdate?.().catch(() => {});
-    const res = await ensureSessionChannels(i.client, gid, c, s);
+    const res = await Act().startSession(actx(i), c, s.id, { repairOnly: action === 'sopenvc' });
     if (res.error) return U.show(i, sessionScreen(i, c, s, `⚠️ ${res.error}`));
-    if (['ended', 'cancelled'].includes(s.status)) return U.show(i, sessionScreen(i, c, s, '⚠️ Someone ended or cancelled this session meanwhile.'));
-    const first = s.status !== 'live';
-    s.status = 'live';
-    s.startedAt ??= Date.now();
-    if (!res.problems.length) delete s.problems;
-    store.save();
-    if (first) {
-      const people = invitees(s, ['confirmed']).filter((u) => S.reachable(c, u));
-      await res.text.send({ content: people.length ? people.map((u) => `<@${u}>`).join(' ') : undefined, allowedMentions: { users: people },
-        embeds: [U.card({ title: `🔴 Tryout Session #${s.no} · ${GAMES[c.game].name}${c.test ? ' (TEST)' : ''}`, lines: [`Welcome! Join the waiting room <#${res.wait.id}> and wait for your game. The Tryout Managers create the games during the evening, and you play several of them.`, s.notes ? `\n${U.fit(s.notes, 600)}` : null], note: 'Game cards with your team and voice channel are posted here.' })] }).catch(() => {});
-    }
     const warn = res.problems.length ? `\n⚠️ ${res.problems.join('\n⚠️ ')}` : '';
-    return U.show(i, sessionScreen(i, c, s, `${first ? `🔴 Session started. Channels: <#${res.text.id}> · <#${res.wait.id}>` : '🔧 Session channels checked: missing ones were made again, and everyone\'s access matches the current invitations (people who withdrew or were moved lost it).'}${warn}`));
+    return U.show(i, sessionScreen(i, c, s, `${res.first ? `🔴 Session started. Channels: <#${res.textId}> · <#${res.waitingId}>` : '🔧 Session channels checked: missing ones were made again, and everyone\'s access matches the current invitations (people who withdrew or were moved lost it).'}${warn}`));
   }
   if (action === 'sply') { // a player picked on the live session screen
     if (U.turnPage(i)) return U.show(i, sessionScreen(i, c, s));
@@ -766,12 +722,8 @@ async function onButton(i, parts) {
     ]);
   }
   if (action === 'scivc') {
-    const wait = await fetchCh(i.client, s.channels?.waitingId);
-    const inVc = [...(wait?.members?.keys?.() ?? [])];
-    let n = 0;
-    for (const u of inVc) if (s.invites[u] && L.OPEN_INVITE.includes(s.invites[u].status) && c.apps[u]?.status !== 'withdrawn' && !s.checkedIn[u]) { s.checkedIn[u] = Date.now(); n++; }
-    store.save();
-    return U.show(i, sessionScreen(i, c, s, wait ? `☑️ Checked in ${n} from the waiting room.` : '⚠️ The waiting room is missing. Press Fix Session Channels.'));
+    const res = await Act().checkInWaiting(actx(i), c, s.id);
+    return U.show(i, sessionScreen(i, c, s, res.error ? `⚠️ ${res.error}` : `☑️ Checked in ${res.added} from the waiting room.`));
   }
   if (action === 'send') {
     const running = Object.values(s.games).filter((g) => g.status === 'published').length;
@@ -779,13 +731,9 @@ async function onButton(i, parts) {
       [U.buttons([[`to:sendyes:${c.id}:${s.id}`, 'End Session', null, ButtonStyle.Danger], [`to:s:${c.id}:${s.id}`, 'Not Yet', null, ButtonStyle.Secondary]])]);
   }
   if (action === 'sendyes') {
-    const blocked = L.canMoveSession(s, 'ended');
-    if (blocked) return U.show(i, sessionScreen(i, c, s, `⚠️ ${blocked.reason}`));
     await i.deferUpdate?.().catch(() => {});
-    await endSession(i.client, gid, c, s);
-    S.history(c, i.user.id, `ended Session #${s.no}`);
-    store.save();
-    Manage().refreshStaffPanel(i.client, gid);
+    const res = await Act().endSession(actx(i), c, s.id);
+    if (res.error) return U.show(i, sessionScreen(i, c, s, `⚠️ ${res.error}`));
     return U.show(i, sessionScreen(i, c, s, '🏁 Session ended and its temporary channels are removed.'));
   }
   return null;
@@ -826,35 +774,11 @@ async function onModal(i, parts) {
       return U.show(i, sessionScreen(i, c, s, `✅ Session #${s.no} created. Next: **Invite Applicants**.`));
     }
     const s = c.sessions[sid];
-    const blocked = L.canMoveSession(s, 'planned');
-    if (blocked) return s ? U.show(i, sessionScreen(i, c, s, `⚠️ ${blocked.reason}`)) : U.show(i, listScreen(i, c, `⚠️ ${blocked.reason}`));
-    if (v.start < Date.now() && !c.test) return U.show(i, sessionScreen(i, c, s, '⚠️ That time is in the past.'));
-    const moved = s.start !== v.start || (!v.openEnd && s.end !== v.end) || Boolean(s.openEnd) !== Boolean(v.openEnd);
-    Object.assign(s, { start: v.start, end: v.end, openEnd: v.openEnd, plan: v.plan, notes: v.notes || null });
-    let asked = 0;
-    if (moved) {
-      // a new time = a new question: everyone confirms again, reminders start over, old DM buttons stop working
-      s.ver = (s.ver ?? 0) + 1;
-      const tell = [];
-      for (const [uid, inv] of Object.entries(s.invites)) {
-        if (!['pending', 'confirmed'].includes(inv.status) || c.apps[uid]?.status === 'withdrawn') continue;
-        inv.reminded = {};
-        if (inv.status === 'confirmed') { inv.status = 'pending'; inv.reconfirm = true; asked++; }
-        if (c.apps[uid]) S.addUpdate(c.apps[uid], `Session #${s.no} moved to ${fmtDate(s.start)}. Please confirm the new time in My Application (or tell us if you can\'t make it).`);
-        tell.push(uid);
-      }
-      S.history(c, i.user.id, `moved Session #${s.no} to ${fmtDate(s.start)}`);
-      store.save();
-      for (const uid of tell) {
-        const dm = await Apply().dmUser(i.client, uid, { embeds: [inviteEmbed(i.guildId, c, s).setTitle(`🕓 New Time · ${GAMES[c.game].name} Tryouts Session #${s.no}`).setDescription(`The session has moved to **${d(s.start, 'F')}**${s.openEnd ? '' : `–${d(s.end, 't')}`}. Please confirm the new time, or tell us if you can\'t make it.`)], components: inviteButtons(i.guildId, c, s) }, c);
-        if (s.invites[uid]) s.invites[uid].dm = dm;
-      }
-    }
-    store.save();
-    require('./events').syncCampaign(i.client, i.guildId, c).catch(() => {});
-    Apply().refreshPanel(i.client, i.guildId);
-    Manage().refreshStaffPanel(i.client, i.guildId);
-    return U.show(i, sessionScreen(i, c, s, `✅ Saved.${moved ? ` The new time was sent to everyone invited${asked ? `; ${asked} who had confirmed are asked to confirm again` : ''}.` : ''}`));
+    if (!s) return U.show(i, listScreen(i, c, '⚠️ That session no longer exists.'));
+    // shared with the website: one change per session at a time, saved before anyone is told the new time
+    const res = await Act().editSession(actx(i), c, sid, { start: v.start, end: v.end, openEnd: v.openEnd, plan: v.plan, notes: v.notes });
+    if (res.error) return U.show(i, sessionScreen(i, c, s, `⚠️ ${res.error}`));
+    return U.show(i, sessionScreen(i, c, s, `✅ Saved.${res.moved ? ` The new time was sent to everyone invited${res.asked ? `; ${res.asked} who had confirmed are asked to confirm again` : ''}.` : ''}`));
   }
   return null;
 }
@@ -870,4 +794,5 @@ module.exports = {
   INVITE_LABEL, fmtDate, fmtInput, hhmm, pad, timeOnDay, parseDay, newSession, invitees, inviteSummary, busyPlayers, whereText,
   listScreen, sessionScreen, inviteScreen, statusScreen, rescheduleScreen, inviteOneScreen, sendInvites, inviteResultText, recoverQueued, applicantAnswer, onRescheduleModal,
   ensureSessionChannels, grantSessionAccess, revokeSessionAccess, sessionPeople, hasAccessReason, managerOverwrites, endSession, fetchCh, tick, onButton, onModal, afterNote, ALLOW_VOICE, MANAGE,
+  inviteEmbed, inviteButtons, OPEN_END_MS,
 };

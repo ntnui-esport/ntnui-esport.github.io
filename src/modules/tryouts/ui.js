@@ -108,6 +108,15 @@ function nameList(names, max = 1500, { more = (n) => `… and **${n} more**` } =
 function capLines(lines, maxLines, moreText = (n) => `-# … and ${n} more not shown here.`) {
   return lines.length <= maxLines ? lines : [...lines.slice(0, maxLines), moreText(lines.length - maxLines)];
 }
+/**
+ * A link to the web Manager Dashboard (2.2) for a button row, e.g. dash('c3/applications/123'): ['https://…', label, '🌐'].
+ * null when the website isn't set up (RECRUIT_PUBLIC_URL), so the button simply isn't shown.
+ */
+function dash(hash, label = 'Open in Dashboard') {
+  let url = null;
+  try { url = require('./web/manage-api').dashboardUrl(hash); } catch { /* web part not loaded */ }
+  return url ? [url, label, '🌐'] : null;
+}
 const linkButton = (url, label, emoji) => { const b = new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel(fit(label, 80)); if (emoji) b.setEmoji(emoji); return b; };
 
 /** A private screen: one embed + rows (nulls dropped, max 5). */
@@ -124,4 +133,4 @@ const note = (title, lines, kind = 'info', n) => card({ title, kind, lines: Arra
 const say = (i, title, lines, kind = 'info', rows = [], opts) => show(i, screen(note(title, lines, kind), rows), opts);
 const sayNew = (i, title, lines, kind = 'info', rows = []) => show(i, screen(note(title, lines, kind), rows), { fresh: true });
 
-module.exports = { onOverflow: (id, n) => console.error(`[ui] BUG: dropdown ${id.split(':').slice(0, 2).join(':')} got ${n} options, only 25 are shown (use pagedMenu)`), nameList, capLines, E, PAGE_NAV, PER_PAGE, pagedMenu, turnPage, picked, onPage, mergePicks, textField, selectField, modal, text, picks, menu, linkButton, screen, show, say, sayNew, note, card, buttons, fit, ts, ButtonStyle, ActionRowBuilder, ButtonBuilder };
+module.exports = { dash, onOverflow: (id, n) => console.error(`[ui] BUG: dropdown ${id.split(':').slice(0, 2).join(':')} got ${n} options, only 25 are shown (use pagedMenu)`), nameList, capLines, E, PAGE_NAV, PER_PAGE, pagedMenu, turnPage, picked, onPage, mergePicks, textField, selectField, modal, text, picks, menu, linkButton, screen, show, say, sayNew, note, card, buttons, fit, ts, ButtonStyle, ActionRowBuilder, ButtonBuilder };

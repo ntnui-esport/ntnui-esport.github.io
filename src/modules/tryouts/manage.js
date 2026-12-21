@@ -243,6 +243,7 @@ function dashboard(i, c, top) {
     U.buttons(top5),
     shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
     U.buttons([[`to:tools:${c.id}`, 'All Tools', '🧰', ButtonStyle.Secondary], ...(c.test ? [[`to:test:${c.id}`, 'Test Tools', '🧪', ButtonStyle.Danger]] : []), [`to:ho:${c.id}`, `Handover${c.handover?.length ? ` (${c.handover.length})` : ''}`, '🗒️', ButtonStyle.Secondary], ['to:rounds', 'All Rounds', '🏆', ButtonStyle.Secondary], ['to:guide:0', 'Guide', '📘', ButtonStyle.Secondary]]),
+    U.dash(`${c.id}/overview`, 'Open the Manager Dashboard (website)') ? U.buttons([U.dash(`${c.id}/overview`, 'Open the Manager Dashboard (website)')]) : null,
     others.length ? U.pagedMenu(i, 'to:dashpick', 'Switch to another round', others.map(campaignOption)) : null,
   ]);
 }
@@ -596,13 +597,15 @@ function bulkFingerprint(c, kind, uids, sid) {
   const sess = s ? [s.id, s.status, s.ver ?? 0, s.start] : [];
   return require('crypto').createHash('sha1').update(JSON.stringify([kind, people, round, sess])).digest('hex').slice(0, 16);
 }
-function newBulk(i, c, kind, sid, uids) {
+/** Make a single-use preview id (shared by the Discord bulk screen and the website). key = whose "latest preview" it is. */
+function bulkCreate({ key, by, c, kind, sid, uids }) {
   const id = newActionId();
   for (const [k, v] of bulkPending) if (Date.now() - v.at > BULK_TTL) bulkPending.delete(k);
-  bulkPending.set(id, { key: bulkKey(i, c), by: i.user.id, cid: c.id, kind, sid, uids: [...uids], fp: bulkFingerprint(c, kind, uids, sid), at: Date.now() });
-  bulkLatest.set(bulkKey(i, c), id);
+  bulkPending.set(id, { key, by, cid: c.id, kind, sid, uids: [...uids], fp: bulkFingerprint(c, kind, uids, sid), at: Date.now() });
+  bulkLatest.set(key, id);
   return id;
 }
+const newBulk = (i, c, kind, sid, uids) => bulkCreate({ key: bulkKey(i, c), by: i.user.id, c, kind, sid, uids });
 function bulkScreen(i, c, top) {
   const st = viewOf(i, c);
   const list = applyFilters(c, st.filters, st.sort, st.q);
@@ -632,43 +635,51 @@ function bulkScreen(i, c, top) {
   rows.push(U.buttons([[`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary]]));
   return U.screen(U.note('📦 Bulk Actions', lines, pend ? 'warn' : 'info', 'Nothing happens until you press the green button. Rosters and placements are never changed in bulk.'), rows);
 }
-/** Run a confirmed bulk action. Returns a screen. */
-async function runBulk(i, c, id) {
-  const gid = i.guildId;
+/**
+ * Run a confirmed bulk preview (Discord and the website). Single use; nothing happens when the preview expired or
+ * anything it depends on changed (then a NEW preview is made and returned). →
+ *   { expired } · { changed, token, plan } · { error, code } · { ok, kind: 'review', count } · { ok, kind: 'invite', result, text }
+ */
+async function bulkExecute({ client, gid, by, c, id, onStart = null }) {
   const pend = id ? bulkPending.get(id) : null;
-  if (pend) bulkPending.delete(id); // single use: a second press (or a double click) finds nothing
-  if (bulkLatest.get(bulkKey(i, c)) === id) bulkLatest.delete(bulkKey(i, c));
-  if (!pend || pend.by !== i.user.id || pend.cid !== c.id || Date.now() - pend.at > BULK_TTL) {
-    return bulkScreen(i, c, '⌛ That confirmation button is no longer valid (it was already used, replaced by a newer preview, or expired). Nothing was changed: pick the action again.');
-  }
-  if (L.finalised(c)) return bulkScreen(i, c, '⚠️ Recruitment is finished. Nothing was changed.');
-  if (pend.sid && !c.sessions[pend.sid]) return bulkScreen(i, c, '⚠️ That session no longer exists. Nothing was changed.');
-  if (pend.kind === 'invite') { const b = L.canInvite(c, c.sessions[pend.sid]); if (b) return bulkScreen(i, c, `⚠️ ${b.reason} Nothing was changed.`); }
-  // anything material changed since the preview (another manager, an applicant, the session)? → updated preview
+  if (pend) { bulkPending.delete(id); if (bulkLatest.get(pend.key) === id) bulkLatest.delete(pend.key); } // single use
+  if (!pend || pend.by !== by || pend.cid !== c.id || Date.now() - pend.at > BULK_TTL) return { expired: true };
+  if (L.finalised(c)) return { error: 'Recruitment is finished. Nothing was changed.', code: 'closed' };
+  if (pend.sid && !c.sessions[pend.sid]) return { error: 'That session no longer exists. Nothing was changed.', code: 'not_found' };
+  if (pend.kind === 'invite') { const b = L.canInvite(c, c.sessions[pend.sid]); if (b) return { error: `${b.reason} Nothing was changed.`, code: b.code }; }
   if (bulkFingerprint(c, pend.kind, pend.uids, pend.sid) !== pend.fp) {
-    newBulk(i, c, pend.kind, pend.sid, pend.uids);
-    return bulkScreen(i, c, '🔄 **Something changed since that preview** (another manager or an applicant acted, or the session changed). Nothing was done yet: check the updated list below and press the button again.');
+    const token = bulkCreate({ key: pend.key, by, c, kind: pend.kind, sid: pend.sid, uids: pend.uids });
+    return { changed: true, token, plan: bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid) };
   }
   const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
   if (pend.kind === 'review') {
     const was = plan.go.map((a) => [a, a.status]);
     for (const a of plan.go) a.status = 'reviewed';
-    S.history(c, i.user.id, `marked ${plan.go.length} applications reviewed (bulk)`);
+    S.history(c, by, `marked ${plan.go.length} applications reviewed (bulk)`);
     try { store.persist('the reviewed marks'); } catch (err) {
       for (const [a, st] of was) a.status = st;
-      c.history?.pop();
+      c.log?.pop();
       store.save();
-      return bulkScreen(i, c, `⚠️ Nothing was changed: ${err.message}.`);
+      return { error: `Nothing was changed: ${err.message}.`, code: 'persist' };
     }
-    refreshStaffPanel(i.client, gid);
-    return appsScreen(i, c, `✅ ${plan.go.length} marked as reviewed.`);
+    if (client) refreshStaffPanel(client, gid);
+    return { ok: true, kind: 'review', count: plan.go.length };
   }
   const s = c.sessions[pend.sid];
-  await i.deferUpdate?.().catch(() => {});
-  const out = await Sessions().sendInvites(i.client, gid, c, s, plan.go.map((a) => a.uid), i.user.id);
-  if (out.error) return appsScreen(i, c, `⚠️ ${out.error}`);
-  refreshStaffPanel(i.client, gid);
-  return appsScreen(i, c, Sessions().inviteResultText(out, s));
+  await onStart?.();
+  const out = await Sessions().sendInvites(client, gid, c, s, plan.go.map((a) => a.uid), by);
+  if (out.error) return { error: out.error, code: 'persist' };
+  if (client) refreshStaffPanel(client, gid);
+  return { ok: true, kind: 'invite', result: out, text: Sessions().inviteResultText(out, s) };
+}
+/** Run a confirmed bulk action from the Discord screen. Returns a screen. */
+async function runBulk(i, c, id) {
+  const out = await bulkExecute({ client: i.client, gid: i.guildId, by: i.user.id, c, id, onStart: () => i.deferUpdate?.().catch(() => {}) });
+  if (out.expired) return bulkScreen(i, c, '⌛ That confirmation button is no longer valid (it was already used, replaced by a newer preview, or expired). Nothing was changed: pick the action again.');
+  if (out.changed) return bulkScreen(i, c, '🔄 **Something changed since that preview** (another manager or an applicant acted, or the session changed). Nothing was done yet: check the updated list below and press the button again.');
+  if (out.error) return out.code === 'persist' && out.kind !== 'invite' && !/sent/.test(out.error) ? bulkScreen(i, c, `⚠️ ${out.error}`) : appsScreen(i, c, `⚠️ ${out.error}`);
+  if (out.kind === 'review') return appsScreen(i, c, `✅ ${out.count} marked as reviewed.`);
+  return appsScreen(i, c, out.text);
 }
 
 // ── One applicant (private, managers only) ───────────────────
@@ -743,7 +754,7 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
       ...(pendingAfter ? [[`to:apend:${c.id}:${uid}`, 'Send Final Result: Not Placed', '📮', ButtonStyle.Primary]] : !final ? [[`to:adec:${c.id}:${uid}`, a.decision === 'pending' ? 'Decision Not Pending' : 'Mark Decision Pending', '⏳', ButtonStyle.Secondary]] : []),
       ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
     U.buttons([[`to:slt:${c.id}:${uid}`, a.shortlist ? 'Remove From Shortlist' : 'Shortlist', '📌', ButtonStyle.Secondary, a.status === 'withdrawn' && !a.shortlist],
-      [`to:evl:${c.id}:${uid}`, 'Add Evaluation', '📋', ButtonStyle.Secondary], [`to:cmp:${c.id}`, 'Compare', '⚖️', ButtonStyle.Secondary]]),
+      [`to:evl:${c.id}:${uid}`, 'Add Evaluation', '📋', ButtonStyle.Secondary], [`to:cmp:${c.id}`, 'Compare', '⚖️', ButtonStyle.Secondary], U.dash(`${c.id}/applications/${uid}`)]),
   ]);
 }
 const slotLabel = (c, slot) => GAMES[c.game].slots.find((s) => s.id === slot)?.label ?? slot;
@@ -1192,4 +1203,4 @@ function tick(client) {
 /** For exports: this manager's current list. */
 const _view = (i, c) => { const st = viewOf(i, c); return { ...st, list: applyFilters(c, st.filters, st.sort, st.q) }; };
 
-module.exports = { guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, bulkFingerprint, _bulk: { bulkPending, bulkLatest }, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };
+module.exports = { bulkCreate, bulkExecute, guideScreen, GUIDE, _view, FILTER_GROUPS, filterOptions, matchesSearch, bulkPlan, bulkFingerprint, _bulk: { bulkPending, bulkLatest }, stageOf, toolsScreen, gamesScreen, gameScreen, statusLine, attention, refreshStaffPanel, roundsScreen, dashboard, roundScreen, setupScreen, appsScreen, applicantScreen, historyScreen, applyFilters, addNote, guard, onButton, onModal, tick, visibleCampaigns, slotLabel, SETUP };

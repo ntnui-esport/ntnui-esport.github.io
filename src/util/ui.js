@@ -45,8 +45,10 @@ function card({ title, kind = 'info', lines = [], fields = [], note, footer } = 
 
 /** A row of buttons from [id, label, emoji?, style?, disabled?] lists (max 5). */
 function buttons(list) {
-  return new ActionRowBuilder().addComponents(list.slice(0, 5).map(([id, label, emoji, style = ButtonStyle.Secondary, disabled = false]) => {
-    const b = new ButtonBuilder().setCustomId(id).setLabel(fit(label, 80)).setStyle(style).setDisabled(!!disabled);
+  return new ActionRowBuilder().addComponents(list.filter(Boolean).slice(0, 5).map(([id, label, emoji, style = ButtonStyle.Secondary, disabled = false]) => {
+    // an address instead of an id makes a link button (opens the website; Discord sends the bot nothing)
+    const b = /^https?:\/\//.test(id) ? new ButtonBuilder().setURL(id).setLabel(fit(label, 80)).setStyle(ButtonStyle.Link)
+      : new ButtonBuilder().setCustomId(id).setLabel(fit(label, 80)).setStyle(style).setDisabled(!!disabled);
     if (emoji) b.setEmoji(emoji);
     return b;
   }));

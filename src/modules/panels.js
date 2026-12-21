@@ -25,6 +25,12 @@ const Dc = require('../util/dc');
 
 const Board = () => require('./board');
 
+/** "Manager Dashboard" link (the web dashboard, 2.2), only when the website is set up (RECRUIT_PUBLIC_URL). */
+function dashLink() {
+  let url = null;
+  try { url = require('./tryouts/web/manage-api').dashboardUrl(); } catch { /* web part not loaded */ }
+  return url ? [new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel('Manager Dashboard').setEmoji('🌐')] : [];
+}
 const btn = (id, label, emoji, style = ButtonStyle.Primary) => new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(style);
 
 const PANELS = {
@@ -57,7 +63,7 @@ const PANELS = {
     status: ['tryouts'],
     rows: () => [
       [btn('to:dash', 'Dashboard', '📊'), btn('to:games', 'Games', '🎮'), btn('to:rounds', 'Recruitment Rounds', '📋'), btn('to:newtest', 'Test Mode', '🧪', ButtonStyle.Secondary)],
-      [btn('to:guide:0', 'Manager Guide', '📘', ButtonStyle.Secondary), btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary)],
+      [btn('to:guide:0', 'Manager Guide', '📘', ButtonStyle.Secondary), btn('to:setup', 'Setup', '🧰', ButtonStyle.Secondary), ...dashLink()],
     ],
     foot: () => '-# Team Recruitment: applications, tryout sessions, trial games, team formation and the joint announcement',
   },

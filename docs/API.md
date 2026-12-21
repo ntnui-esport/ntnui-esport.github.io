@@ -66,3 +66,32 @@ student networks), 40 writes/min per person, 20 sign-ins/min per address.
 ## Files
 `GET /recruit/` the stand-alone Tryouts page (works even when a browser blocks the cookie on ntnuiesport.com) ·
 `GET /recruit/app.js` the page script the website loads (versioned with the bot, cached 5 minutes).
+
+## Manager API (2.2.0, the Tryout Manager Dashboard)
+
+Page: `GET /manage/tryouts/` (+ `app.js`, `app.css`, strict CSP, no inline scripts). Base: `<RECRUIT_PUBLIC_URL>/api/manage/v1`.
+Same sign-in and `ntr_s` cookie as above (`/api/recruit/v1/auth/login?return=<dashboard url>`). Every request checks,
+on the server, that the person is still on the Discord server and has a manager role (cached briefly); a manager only
+gets rounds of the games they manage. Admins (Recruitment Admin role or board role) get all rounds.
+
+| Request | |
+|---|---|
+| `GET /me` | `{ signedIn, manager, user, admin, games[], rounds[], csrf, expiresAt, version, discord }` (403 `forbidden` for non-managers). |
+| `GET /sync?since=<n>` | Long poll (25 s): answers as soon as the bot's data changes, with the new change number. |
+| `GET /rounds/:cid[?have=<rev>]` | Snapshot of the round (applications, sessions, games, teams, activity) with `rev`; `{ same: true }` when `have` is current. |
+| `GET /apps/:uid?c=<cid>` | One applicant: application, invitations, tryout timeline, notes, evaluations. |
+| `GET /sessions/:sid/voice?c=<cid>` | Who is in which voice channel right now. |
+| `GET /announcement?c=<cid>` | Publication workspace (admins). |
+| `GET /managers?c=<cid>` · `GET /resources` | Manager list for a session · existing categories/channels/roles to link (admins). |
+| `GET /export.csv?c=<cid>&t=<csrf>[&internal=1]` | Spreadsheet; `internal=1` (observations) is admin-only and logged. |
+| `POST /rounds/:cid/action?op=<op>` | `{ ...fields, rev? }` → `{ ok, ... , rev }` or `{ error, code }`. |
+
+Ops: `app.set app.note app.eval app.closePending handover bulk.preview bulk.run session.create session.edit
+session.cancel session.start session.repair session.end session.managers session.invite session.uninvite session.remind
+session.checkin session.checkinWaiting session.move game.new game.roster game.discard game.publish game.voice
+game.finish game.cancel game.time team.create team.edit team.delete team.place team.member team.text` and, admins only,
+`team.link pub.preflight pub.publish pub.resume pub.stop pub.dismiss round.edit round.applications settings.criteria`.
+
+Every change needs `X-CSRF-Token`, an allowed `Origin`, JSON, and should send `Idempotency-Key` (a retry with the same
+key gets the first answer, nothing runs twice). Stale `rev` → 409 `conflict` with the current data. Limits: 900
+requests/min per address, 240 changes/min and 400 reads/min per manager. Body over 20 KB → 413.

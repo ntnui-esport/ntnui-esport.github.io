@@ -151,6 +151,12 @@ None of these decide anything: nothing is ranked, scored, rejected or placed aut
 with a message; use **Move to another team** on purpose. Two managers can't publish the same player into two trial
 games, and inviting someone who was just invited to the same session doesn't send a second DM.
 
+## Manager Dashboard (website, 2.2)
+
+Everything on this page can also be done at https://draft.ntnuiesport.com/manage/tryouts/ (sign in with Discord):
+applicant spreadsheet, sessions, live trial-game builder with drag and drop, evaluations, team formation and the
+announcement. Changes show up on Discord straight away and the other way round. Guide: docs/MANAGER-DASHBOARD.md.
+
 ## On the website
 
 Applicants can do everything from My Application on ntnuiesport.com/tryouts/ too: apply (4 steps), continue a draft

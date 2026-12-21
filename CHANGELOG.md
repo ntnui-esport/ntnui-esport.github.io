@@ -3,6 +3,35 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.2.0 · Tryout Manager Dashboard on the website (December 2026)
+
+Full report, screenshots list, tests and deployment steps: docs/RELEASE-2.2.0.md. Guide: docs/MANAGER-DASHBOARD.md.
+No `npm install`, no `npm run deploy`.
+
+New
+- https://draft.ntnuiesport.com/manage/tryouts/ : sign in with Discord. Overview, Applications (spreadsheet with
+  search, multi-sort, filters, saved views, columns, export, bulk actions, compare, applicant panel), Sessions,
+  Trial Games (live view, drag-and-drop builder, undo/redo, voice moves, rotation matrix), Player Evaluations
+  (observations, tags, configurable criteria), Team Formation (drag and drop, coverage, availability, compare),
+  Announcement (admins) and Settings.
+- Live both ways: a change on Discord reaches open dashboards in under a second and the other way round.
+- Safe teamwork: revisions with "this changed" instead of overwriting, one-time keys so double clicks happen once,
+  buttons blocked while offline, previews before every bulk action.
+- Permissions checked on the server: managers only their games; admins/board everything; publishing, internal
+  exports, criteria and linking channels are admin-only.
+- 🌐 buttons on Discord screens (round dashboard, applicant, session, live session, team board, Tryouts Panel) open the
+  same place on the website.
+- Evaluation criteria can be edited per game (Discord's form shows the first five).
+
+Changed / fixed
+- One shared action layer (tryouts/actions.js) for Discord and the website: same rules, locks and save-first.
+- Sign-in errors go back to the page the sign-in started from.
+- Old evaluations keep their own criterion names after criteria change.
+- Oversized requests get a clear "too big" answer instead of a dropped connection.
+
+Tests: new manage-sim (150 applicants, 3 managers + Discord at the same time, conflicts, double clicks, outages,
+disk failures, permissions, exports, publication) in `npm test`; browser test of every page (`npm run test:browser`).
+
 ## 2.1.0 · Stability before January recruitment (December 2026)
 
 Full report, tests and what to check on the live server: docs/RELEASE-2.1.0.md.

@@ -103,7 +103,7 @@ function overviewScreen(i, c, top) {
   const done = Boolean(c.announcement?.publishedAt);
   return U.screen(U.note(`🧩 Team Formation · ${GAMES[c.game].short} · ${c.name}${c.test ? ' (TEST)' : ''}`, lines, 'info', 'Rank matters, but you decide. Nothing here is generated.'), [
     teams.length ? U.pagedMenu(i, `to:topen:${c.id}`, 'Open a team', teams.map((t) => ({ label: t.name, value: t.id, emoji: S.TRACKS[t.track].emoji, description: `${S.TRACKS[t.track].short} · ${t.members.length} players` }))) : null,
-    U.buttons([[`to:tnew:${c.id}`, 'New Team', '➕', ButtonStyle.Success, done], [`to:tun:${c.id}:0`, 'Unassigned Applicants', '🧍', ButtonStyle.Secondary], [`to:tann:${c.id}`, done ? 'Announcement & Channels' : 'Review & Announce', '📣', ButtonStyle.Primary], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary]]),
+    U.buttons([[`to:tnew:${c.id}`, 'New Team', '➕', ButtonStyle.Success, done], [`to:tun:${c.id}:0`, 'Unassigned Applicants', '🧍', ButtonStyle.Secondary], [`to:tann:${c.id}`, done ? 'Announcement & Channels' : 'Review & Announce', '📣', ButtonStyle.Primary], [`to:dash:${c.id}`, 'Back', null, ButtonStyle.Secondary], U.dash(`${c.id}/teams`, 'Board View (website)')]),
   ]);
 }
 
@@ -170,14 +170,15 @@ function linkScreen(i, c, t, top) {
   ]);
 }
 /** Check and save a link. → error text or null */
-async function setLink(i, c, t, kind, id) {
+const setLink = (i, c, t, kind, id) => setLinkCore(i.client, i.guildId, i.user.id, c, t, kind, id);
+/** Link an existing category/channel/role to a team (shared by Discord and the website). → error text or null */
+async function setLinkCore(client, gid, by, c, t, kind, id) {
   const P2 = Pub();
-  const gid = i.guildId;
   if (!P2.LINK_KINDS.includes(kind) || !id) return 'Pick something first.';
   const field = P2.LINK_FIELD[kind];
   for (const x of Object.values(c.teams)) if (x.id !== t.id && x[field] === id) return `That ${P2.LINK_LABEL[kind]} already belongs to ${x.name} in this round.`;
   const st = S.settings(gid);
-  const guild = await i.client.guilds.fetch(gid).catch(() => null);
+  const guild = await client.guilds.fetch(gid).catch(() => null);
   if (kind === 'role') {
     const staff = [st.adminRoleId, st.managerRoleId, ...Object.values(st.gameRoles ?? {}), store.guild(gid).board?.roleId].filter(Boolean);
     if (id === gid) return '@everyone can\'t be a team role.';
@@ -187,7 +188,7 @@ async function setLink(i, c, t, kind, id) {
     if (role.managed) return 'That role belongs to a bot or integration. Pick the team\'s own role.';
     if (role.permissions?.has?.(P.Administrator) || role.permissions?.has?.(P.ManageGuild) || role.permissions?.has?.(P.ManageRoles)) return 'That role has admin permissions. A team role must be an ordinary role.';
   } else {
-    const ch = await Sessions().fetchCh(i.client, id);
+    const ch = await Sessions().fetchCh(client, id);
     if (!ch) return `I can't find that ${P2.LINK_LABEL[kind]} (or I can't see it: give me View Channel there).`;
     if (ch.type !== P2.LINK_TYPE[kind]) return `That isn't a ${P2.LINK_LABEL[kind]}.`;
   }
@@ -195,12 +196,12 @@ async function setLink(i, c, t, kind, id) {
   const old = t[field];
   if (old && old !== id && !t.linked?.[kind] && !t.opened) {
     if (kind === 'role') await guild?.roles?.delete?.(old, 'Team Recruitment: replaced by a linked role').catch(() => {});
-    else { const ch = await Sessions().fetchCh(i.client, old); await ch?.delete?.('Team Recruitment: replaced by a linked channel').catch(() => {}); }
+    else { const ch = await Sessions().fetchCh(client, old); await ch?.delete?.('Team Recruitment: replaced by a linked channel').catch(() => {}); }
   }
   t[field] = id;
   (t.linked ??= {})[kind] = true;
   if (kind === 'text') t.welcomeId = null;
-  S.history(c, i.user.id, `linked an existing ${P2.LINK_LABEL[kind]} to ${t.name}`);
+  S.history(c, by, `linked an existing ${P2.LINK_LABEL[kind]} to ${t.name}`);
   store.save();
   return null;
 }
@@ -588,4 +589,4 @@ async function onModal(i, parts) {
   return null;
 }
 
-module.exports = { newTeam, assign, unassigned, teamIssues, allIssues, overviewScreen, teamScreen, memberScreen, unassignedScreen, announcementMessage, announcementMessages, announceScreen, assignScreen, channelName, onButton, onModal, DEFAULT_INTRO, DEFAULT_OUTRO };
+module.exports = { setLinkCore, newTeam, assign, unassigned, teamIssues, allIssues, overviewScreen, teamScreen, memberScreen, unassignedScreen, announcementMessage, announcementMessages, announceScreen, assignScreen, channelName, onButton, onModal, DEFAULT_INTRO, DEFAULT_OUTRO };

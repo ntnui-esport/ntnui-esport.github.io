@@ -130,6 +130,8 @@ function page(cfg) {
 // ── The handler ──────────────────────────────────────────────
 /** Handles /recruit/… and /api/recruit/…; returns true when it answered. env = { client, ip(req) } */
 async function handle(req, res, url, env = {}) {
+  // 2.2: the Tryout Manager dashboard (/manage/tryouts/ and /api/manage/v1/…) lives next to this API
+  if (await require('./manage-api').handle(req, res, url, env)) return true;
   const p = url.pathname.replace(/\/+$/, '') || '/';
   if (!(p === '/recruit' || p.startsWith('/recruit/') || p === '/api/recruit' || p.startsWith('/api/recruit/'))) return false;
   const cfg = Auth.config();

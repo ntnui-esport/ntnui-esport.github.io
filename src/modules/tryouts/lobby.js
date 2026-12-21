@@ -535,4 +535,4 @@ async function onModal(i, parts) {
   return null;
 }
 
-module.exports = { satOut, GAME_STATUS, filled, playersOf, working, hasEdits, publishGame, newGame, playCounts, warnings, candidates, builderScreen, gameCard, ensureVoice, movePlayers, finishGame, rotationScreen, onButton, onModal };
+module.exports = { withLock, clone, satOut, GAME_STATUS, filled, playersOf, working, hasEdits, publishGame, newGame, playCounts, warnings, candidates, builderScreen, gameCard, ensureVoice, movePlayers, finishGame, rotationScreen, onButton, onModal };
