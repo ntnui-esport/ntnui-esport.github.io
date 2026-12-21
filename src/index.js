@@ -149,7 +149,8 @@ function start(withMembers) {
         if (!m) { // a button from a feature that no longer exists (or an old panel): say so instead of "interaction failed"
           return fail(i, 'This button is from an older version of the bot. Open the panel again (or ask the board to refresh it).').catch(() => {});
         }
-        return await (i.isModalSubmit() ? m.onModal?.(i) : m.onButton?.(i));
+        const stop = autoDefer(i); // a slow click answers "thinking…" instead of failing after 3 s
+        try { return await (i.isModalSubmit() ? m.onModal?.(i) : m.onButton?.(i)); } finally { stop(); }
       }
     } catch (err) {
       // The click took too long or was answered twice (Discord gives 3 s, then 15 min): nothing to tell anyone,
