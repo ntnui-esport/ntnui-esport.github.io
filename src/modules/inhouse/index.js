@@ -132,8 +132,10 @@ async function onModal(i) {
     const m = Core.ih(i.guildId).matches[arg];
     const tickets = require('../tickets');
     const type = require('../../config').tickets.types.find((t) => t.id === 'report');
-    const who = i.fields.getSelectedUsers('who', true);
+    const who = i.fields.getSelectedUsers('who') ?? new Map();
+    if (!who.size) return fail(i, 'Pick at least one player to report.');
     const evidence = i.fields.getTextInputValue('evidence')?.trim();
+    if (!i.fields.getTextInputValue('what')?.trim()) return fail(i, 'Tell us what happened, so the board can help.');
     const answers = [
       { q: 'Reported player(s)', a: [...who.values()].map((u) => `<@${u.id}> (${u.tag})`).join('\n') },
       { q: 'Match', a: m ? `${GAMES[m.game].logo} ${GAMES[m.game].name} — match #${m.id}${m.map ? ` (${MAPS.mapLabel(m.map)})` : ''}` : `#${arg}` },

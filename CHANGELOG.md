@@ -3,6 +3,22 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.0.2 · Fixes after the first live test (December 2026)
+
+- **Board Inbox** failed with "Something went wrong" (Discord: Invalid Form Body) when a shortcut was the same button as
+  one at the bottom (Ticket Inbox, Panel Directory). Fixed, plus the same problem on the tryouts dashboard and the
+  applicant screen (Previous/Next at the ends of the list, Back + List).
+- Safety net: if a screen ever has two buttons with the same id, the second one is left out (and logged) instead of
+  Discord refusing the whole screen.
+- Slow buttons, menus and forms now show "thinking…" after 2 seconds instead of "This interaction failed".
+- Crashes fixed: pressing an old Skip in a board action, sending an empty board message, reporting a match without
+  picking a player or text, creating a round without a game.
+- New test robot: presses every button and menu the simulations show (as a member, another game's manager, a
+  manager and an admin, about 2,200 presses) and sends every form back with nonsense, empty and over-long answers.
+  Nothing may crash and every click must get an answer. Also checks Discord's limits on every screen (duplicate ids,
+  menu options, labels, links).
+- No `npm install`, no `npm run deploy`.
+
 ## 2.0.1 · Feature banners (December 2026)
 
 - Every panel has its own banner in the website's style (assets/banners/, 1600x640, no dates): Board, Inhouses,

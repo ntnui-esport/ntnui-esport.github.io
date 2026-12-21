@@ -233,7 +233,9 @@ function dashboard(i, c, top) {
   if (todo.length > 6) lines.push(`-# …and ${todo.length - 6} more in 🧰 All Tools.`);
   const e = U.card({ title: `${g.emoji} ${g.name} · ${c.name}${c.test ? ' (TEST)' : ''}`, kind: c.test ? 'quiet' : 'info', lines, note: 'Private to you. The green button is the usual next step; 🧰 All Tools has everything else.' });
   const others = visibleCampaigns(i).filter((x) => x.id !== c.id);
-  const shortcuts = todo.filter((x) => x.go).slice(0, 5);
+  // a shortcut that is already one of the buttons above or below is left out (Discord refuses two buttons with one id)
+  const taken = new Set([act.main, ...act.more].slice(0, 5).map((b) => b?.[0]).concat([`to:tools:${c.id}`, `to:test:${c.id}`, 'to:rounds', 'to:guide:0']));
+  const shortcuts = todo.filter((x) => x.go && !taken.has(x.go[0]) && (taken.add(x.go[0]), true)).slice(0, 5);
   return U.screen(e, [
     U.buttons([act.main, ...act.more].slice(0, 5)),
     shortcuts.length ? U.buttons(shortcuts.map((x) => [x.go[0], U.fit(x.go[1], 80), x.go[2], x.level === 'block' ? ButtonStyle.Danger : ButtonStyle.Primary])) : null,
@@ -356,6 +358,8 @@ function readRound(i, c, { create = false } = {}) {
   if (create) c.game = U.picks(i, 'game')[0] ?? c.game;
   c.deadline = dl.v; c.announceAt = an.v; c.opensAt = op.v; c.tryoutAt = tr.v;
   if (create) c.requirements = DEFAULT_REQ;
+  if (create && !GAMES[c.game]) return 'Pick a game for the round.';
+  if (!c.name?.trim()) return 'Give the round a name.';
   if (c.deadline && c.opensAt && c.opensAt >= c.deadline) return 'Applications must open before the deadline.';
   return null;
 }
@@ -641,9 +645,9 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
   const prev = at > 0 ? order[at - 1] : null;
   const next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
   const reviewRow = at >= 0 && !back ? U.buttons([
-    [`to:a:${c.id}:${prev ?? uid}`, 'Previous', '◀️', ButtonStyle.Secondary, !prev],
+    [prev ? `to:a:${c.id}:${prev}` : `to:a:${c.id}:${uid}:noprev`, 'Previous', '◀️', ButtonStyle.Secondary, !prev],
     [`to:arevn:${c.id}:${uid}`, a.status === 'submitted' || a.changed ? (next ? 'Mark Reviewed & Next' : 'Mark Reviewed') : (next ? 'Next' : 'Done'), '✅', ButtonStyle.Success, a.status === 'withdrawn' && !next],
-    [`to:a:${c.id}:${next ?? uid}`, 'Next', '▶️', ButtonStyle.Secondary, !next],
+    [next ? `to:a:${c.id}:${next}` : `to:a:${c.id}:${uid}:nonext`, 'Next', '▶️', ButtonStyle.Secondary, !next],
     [`to:apps:${c.id}`, `List (${at + 1}/${order.length})`, '🗂️', ButtonStyle.Secondary]]) : null;
   return U.screen(e, [
     reviewRow,
@@ -654,7 +658,7 @@ function applicantScreen(i, c, uid, top, { back } = {}) {
       [`to:adir:${c.id}:${uid}`, a.direct ? 'Not a Direct Community Pick' : 'Direct Community Candidate', '🤝', ButtonStyle.Secondary, final || !S.wantsCommunity(a)],
       [`to:anote:${c.id}:${uid}`, 'Add Observation', '📝', ButtonStyle.Secondary],
       [`to:ahist:${c.id}:${uid}`, 'History', '🕓', ButtonStyle.Secondary]]),
-    U.buttons([back ?? [`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary], [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
+    U.buttons([...(reviewRow ? [] : [back ?? [`to:apps:${c.id}`, 'Back to Applications', null, ButtonStyle.Secondary]]), [`to:dash:${c.id}`, 'Dashboard', null, ButtonStyle.Secondary],
       ...(pendingAfter ? [[`to:apend:${c.id}:${uid}`, 'Send Final Result: Not Placed', '📮', ButtonStyle.Primary]] : !final ? [[`to:adec:${c.id}:${uid}`, a.decision === 'pending' ? 'Decision Not Pending' : 'Mark Decision Pending', '⏳', ButtonStyle.Secondary]] : []),
       ...(S.isAdmin(i) && !S.isFake(uid) ? [[`to:aforget:${c.id}:${uid}`, 'Delete This Person\'s Data', '🧹', ButtonStyle.Danger]] : [])]),
   ]);

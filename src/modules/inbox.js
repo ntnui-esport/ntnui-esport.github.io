@@ -138,14 +138,17 @@ function inboxMessage(client, gid) {
   }
   if (items.length > shown) lines.push(`-# …and ${items.length - shown} more. Fix the top ones first.`);
   const gos = [];
-  const seen = new Set();
+  // Discord rejects a message where two buttons share an id ("Invalid Form Body"), so shortcuts never repeat the
+  // navigation buttons at the bottom (Refresh, Ticket Inbox, Panel Directory, Setup Checklist)
+  const NAV = ['bd:inbox', 'bd:tickets:all', 'pd:list', 'pd:setup'];
+  const seen = new Set(NAV);
   for (const x of items) if (x.go && !seen.has(x.go[0]) && gos.length < 10) { seen.add(x.go[0]); gos.push(x.go); }
   const urls = [];
   for (const x of items) if (x.url && urls.length < 5 && !urls.some((u) => u[2] === x.url[2])) urls.push(x.url);
   const rows = [];
   for (let k = 0; k < gos.length; k += 5) rows.push(ui.buttons(gos.slice(k, k + 5).map(([id, label, emoji]) => [id, label, emoji, ButtonStyle.Primary])));
   if (urls.length) rows.push(new ActionRowBuilder().addComponents(urls.map(([label, emoji, url]) => new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel(ui.fit(label, 80)).setEmoji(emoji))));
-  rows.push(ui.buttons([['bd:inbox', 'Refresh', '🔄', ButtonStyle.Secondary], ['bd:tickets:all', 'Ticket Inbox', '🎫', ButtonStyle.Secondary], ['pd:list', 'Panel Directory', '🧭', ButtonStyle.Secondary], ['pd:setup', 'Setup Checklist', '✅', ButtonStyle.Secondary]]));
+  rows.push(ui.buttons([[NAV[0], 'Refresh', '🔄', ButtonStyle.Secondary], [NAV[1], 'Ticket Inbox', '🎫', ButtonStyle.Secondary], [NAV[2], 'Panel Directory', '🧭', ButtonStyle.Secondary], [NAV[3], 'Setup Checklist', '✅', ButtonStyle.Secondary]]));
   const now = items.filter((x) => x.level === 'now').length;
   const embed = ui.card({ title: `📥 Board Inbox${items.length ? ` (${items.length})` : ''}`, kind: now ? 'bad' : items.length ? 'warn' : 'good',
     lines: items.length ? lines : ['✅ **Nothing is waiting on the board right now.** Nice!'], note: 'Live: updates every time you open or refresh it. Opening it never changes anything.' });
