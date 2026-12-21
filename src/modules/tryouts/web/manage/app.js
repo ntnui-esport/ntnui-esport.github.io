@@ -47,24 +47,17 @@ function icon(name) {
   const p = document.createElementNS(svgNS, 'path'); p.setAttribute('d', P[name] ?? P.overview); s.appendChild(p);
   return s;
 }
-/** The club's purple gamer cat (original drawing) for the sign-in and empty screens. */
-function cat() {
-  const s = document.createElementNS(svgNS, 'svg');
-  s.setAttribute('viewBox', '0 0 120 120'); s.setAttribute('class', 'cat'); s.setAttribute('aria-hidden', 'true');
-  const parts = [
-    ['path', { d: 'M28 50 L34 18 L52 38 Z M92 50 L86 18 L68 38 Z', fill: '#8C007E' }],
-    ['ellipse', { cx: 60, cy: 64, rx: 38, ry: 33, fill: '#8C007E' }],
-    ['path', { d: 'M33 24 L38 40 L46 36 Z M87 24 L82 40 L74 36 Z', fill: '#E05AD0' }],
-    ['ellipse', { cx: 46, cy: 62, rx: 6, ry: 7, fill: '#F4F1F7' }], ['ellipse', { cx: 74, cy: 62, rx: 6, ry: 7, fill: '#F4F1F7' }],
-    ['circle', { cx: 47, cy: 63, r: 3.4, fill: '#0D0B10' }], ['circle', { cx: 75, cy: 63, r: 3.4, fill: '#0D0B10' }],
-    ['path', { d: 'M56 74 Q60 78 64 74', stroke: '#F4F1F7', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }],
-    ['path', { d: 'M22 60 Q20 30 60 26 Q100 30 98 60', stroke: '#1A1620', 'stroke-width': 6, fill: 'none' }],
-    ['rect', { x: 14, y: 54, width: 14, height: 22, rx: 6, fill: '#7A6FE0' }], ['rect', { x: 92, y: 54, width: 14, height: 22, rx: 6, fill: '#7A6FE0' }],
-    ['path', { d: 'M28 72 Q36 86 50 86', stroke: '#7A6FE0', 'stroke-width': 3, fill: 'none', 'stroke-linecap': 'round' }],
-    ['ellipse', { cx: 102, cy: 92, rx: 9, ry: 8, fill: '#8C007E' }],
-  ];
-  for (const [tag, attrs] of parts) { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); s.appendChild(e); }
-  return s;
+/**
+ * Empty screens: a small icon, what this page is for, the next step as a button, and (optional) how it works.
+ * steps: short lines shown as a numbered list so a first-time manager knows what to do.
+ */
+function emptyState({ ic, title, text, actions = null, steps = null, extra = null }) {
+  return h('div', { class: 'card empty' },
+    h('div', { class: 'eicon' }, icon(ic)),
+    h('h2', null, title), text ? h('p', null, text) : null,
+    actions ? h('div', { class: 'toolbar center' }, actions) : null,
+    steps ? h('ol', { class: 'esteps' }, steps.map((x) => h('li', null, x))) : null,
+    extra);
 }
 
 // ── time (always shown in Norwegian time, like the bot) ──────
@@ -103,6 +96,12 @@ function msToOslo(ms) {
   return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A round's name without the game in front when the name already starts with it ("League of Legends - Spring 2027" → "Spring 2027"). */
+function shortRound(name, ...games) {
+  let n = String(name ?? '');
+  for (const g of games.filter(Boolean)) { const re = new RegExp(`^${String(g).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-–·:|]?\\s*`, 'i'); if (re.test(n) && n.replace(re, '').trim()) { n = n.replace(re, ''); break; } }
+  return n;
+}
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
@@ -388,7 +387,7 @@ function view() {
   return shell(V(s), { full });
 }
 function gate(text, extra = null) {
-  return h('div', { class: 'gate' }, h('div', { class: 'box' }, cat(), h('h1', null, 'Tryout Manager'), h('p', null, text), extra));
+  return h('div', { class: 'gate' }, h('div', { class: 'box' }, h('img', { src: '/logo.png', alt: '' }), h('h1', null, 'Tryout Manager'), h('p', null, text), extra));
 }
 function shell(content, { full }) {
   const s = st.snap; const me = st.me;
@@ -405,7 +404,7 @@ function shell(content, { full }) {
   for (const r of rounds) (groups[r.gameName] ??= []).push(r);
   const select = h('select', { 'aria-label': 'Game and recruitment round', onchange: (e) => { if (e.target.value) location.hash = href('overview', null, null, e.target.value); } },
     !st.cid ? h('option', { value: '' }, 'Pick a round…') : null,
-    Object.entries(groups).map(([g, list]) => h('optgroup', { label: g }, list.map((r) => h('option', { value: r.id, selected: r.id === st.cid }, `${r.short} · ${r.name}${r.test ? ' (test)' : ''} · ${r.statusLabel}${r.live ? ' · LIVE' : ''}`)))));
+    Object.entries(groups).map(([g, list]) => h('optgroup', { label: g }, list.map((r) => h('option', { value: r.id, selected: r.id === st.cid }, `${r.short} · ${shortRound(r.name, r.gameName, g, r.short)}${r.test ? ' (test)' : ''} · ${r.statusLabel}${r.live ? ' · LIVE' : ''}`)))));
   return h('div', { class: 'app' },
     h('aside', { class: 'side' },
       h('div', { class: 'brand' }, h('img', { src: '/logo.png', alt: '' }), h('div', null, h('div', { class: 't1' }, 'Tryout Manager'), h('div', { class: 't2' }, 'NTNUI E-Sport'))),
@@ -430,7 +429,7 @@ function roundPicker() {
     rounds.length ? h('div', { class: 'tiles', style: 'grid-template-columns:repeat(auto-fill,minmax(260px,1fr))' }, rounds.map((r) => h('a', { class: ['tile', r.live ? 'hot' : null], href: href('overview', null, null, r.id), style: 'text-decoration:none;color:inherit' },
       h('div', { class: 'l' }, `${r.gameName}${r.test ? ' · test' : ''}`), h('div', { class: 'n', style: 'font-size:20px' }, r.name),
       h('div', { class: 'chips', style: 'margin-top:6px' }, h('span', { class: 'pill' }, r.statusLabel), h('span', { class: 'pill quiet' }, plural(r.applicants, 'applicant', 'applicants')), r.live ? h('span', { class: 'pill good' }, 'Tryouts live') : null))))
-      : h('div', { class: 'card empty' }, cat(), h('p', null, 'There are no recruitment rounds for your games yet. Create one on Discord: Board Inbox → Recruitment → New Round.')));
+      : emptyState({ ic: 'overview', title: 'No rounds yet', text: 'There are no recruitment rounds for your games yet.', steps: ['On Discord: Board Inbox → Recruitment → New Round.', 'Set the dates and open applications.', 'Come back here: the round appears straight away.'] }));
 }
 
 // ── modal and popover ───────────────────────────────────────
@@ -951,7 +950,7 @@ function viewSessions(s) {
     h('div', { class: 'head' }, h('h1', null, 'Sessions'), h('span', { class: 'muted small' }, 'Tryout dates are fixed by the club; applicants confirm or tell you they can\'t make it.'), h('div', { class: 'grow' }),
       canCreate ? h('button', { class: 'btn pri', onclick: () => sessionForm(null) }, '+ New session') : null),
     s.sessions.length ? h('div', { class: 'grid' }, s.sessions.map((x) => sessionCard(s, x, open === x.id)))
-      : h('div', { class: 'card empty' }, cat(), h('p', null, 'No sessions yet. Add the tryout day so you can invite applicants.'), canCreate ? h('button', { class: 'btn pri', onclick: () => sessionForm(null) }, '+ New session') : null));
+      : emptyState({ ic: 'sessions', title: 'No sessions yet', text: 'Add the tryout day so you can invite applicants.', actions: canCreate ? h('button', { class: 'btn pri', onclick: () => sessionForm(null) }, '+ New session') : null, steps: ['Add a session with the fixed tryout time.', 'Invite applicants (you see a preview before anything is sent).', 'On the day, start it under Trial Games.'] }));
 }
 function invCounts(x) {
   const n = { confirmed: 0, pending: 0, reschedule: 0, failed: 0, total: 0 };
@@ -1123,10 +1122,17 @@ function sessionPeople(s, sess) {
   for (const u of waiting) if (!all.has(u) && s.appMap[u]) { tabs.waiting.push(u); tabs.all.push(u); }
   return { tabs, waiting, playing, drafting, voice: v };
 }
+/** Evaluations with nothing written yet: who has played a trial game and still has no observation. */
+function evalsEmpty(s) {
+  const todo = (s.apps ?? []).filter((a) => (a.trials?.done ?? 0) > 0 && !(s.notes?.[a.uid] ?? []).length).slice(0, 24);
+  return emptyState({ ic: 'evals', title: 'No observations yet', text: todo.length ? `${plural(todo.length, 'player has', 'players have')} played a trial game without an observation:` : 'Observations are private to managers and never shown to applicants.',
+    extra: todo.length ? h('div', { class: 'chips center' }, todo.map((a) => h('a', { class: 'pill', href: href('evaluations', a.uid) }, a.name))) : null,
+    steps: todo.length ? null : ['Pick a player on the left, or press ✎ on a player in a trial game.', 'Write what you saw and add tags.', 'Fill in the evaluation fields if you like (nothing is scored).'] });
+}
 function viewGames(s) {
   const sessions = s.sessions.filter((x) => x.status !== 'cancelled');
   const sess = currentSession();
-  if (!sess || !sessions.length) return h('div', { class: 'content' }, h('div', { class: 'card empty' }, cat(), h('p', null, 'No tryout session yet. Create one under Sessions, invite players, then start it on the day.'), h('a', { class: 'btn pri', href: href('sessions') }, 'Go to Sessions')));
+  if (!sess || !sessions.length) return h('div', { class: 'content' }, emptyState({ ic: 'games', title: 'No tryout session yet', text: 'Trial games are built here on the tryout day.', actions: h('a', { class: 'btn pri', href: href('sessions') }, 'Go to Sessions'), steps: ['Create a session under Sessions and invite players.', 'On the day, start it here and check players in.', 'Drag players onto Blue and Red, then publish the game.'] }));
   const P = sessionPeople(s, sess);
   const live = sess.status === 'live';
   const confirmed = Object.values(sess.invites).filter((v) => v.status === 'confirmed').length;
@@ -1526,7 +1532,7 @@ function evalFeed(s) {
   all.sort((a, b) => (b.n.at ?? 0) - (a.n.at ?? 0));
   return h('div', null, h('div', { class: 'head' }, h('h1', null, 'Player evaluations'), h('span', { class: 'muted small' }, 'Pick a player on the left, or read the latest observations.')),
     all.length ? h('div', null, all.slice(0, 60).map(({ uid, n }) => h('div', { class: ['note', n.kind === 'eval' ? 'eval' : null] }, h('div', { class: 'meta' }, h('a', { href: href('evaluations', uid) }, h('b', null, nameOf(uid))), h('span', null, `by ${nameOf(n.by)}`), h('span', null, ago(n.at)), n.where ? h('span', null, `· ${n.where}`) : null, (n.tags ?? []).map((t) => h('span', { class: 'tag' }, t))), h('div', { style: 'white-space:pre-wrap' }, noteText(n)))))
-      : h('div', { class: 'card empty' }, cat(), h('p', null, 'No observations yet. Add them from a trial game or a player\'s profile.')));
+      : evalsEmpty(s));
 }
 
 // ════════════════════════ TEAM FORMATION ════════════════════════
@@ -1760,7 +1766,7 @@ function viewSettings(s) {
   const ck = 'crit-list';
   if (!(ck in st.ui.drafts)) st.ui.drafts[ck] = s.criteria.map((c) => c.label).join('\n');
   return h('div', null,
-    h('div', { class: 'head' }, h('h1', null, 'Settings'), h('span', { class: 'muted small' }, `${s.game.name} · ${r.name}`)),
+    h('div', { class: 'head' }, h('h1', null, 'Settings'), h('span', { class: 'muted small' }, `${s.game.name} · ${shortRound(r.name, s.game.name, s.game.short)}`)),
     h('div', { class: 'grid g2' },
       h('div', { class: 'card' }, h('div', { class: 'ch' }, h('h2', null, 'Round'), h('div', { class: 'grow' }), r.editable ? null : h('span', { class: 'pill quiet' }, 'Locked')),
         h('div', { style: 'display:grid;gap:10px' },

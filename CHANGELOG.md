@@ -3,6 +3,17 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.2.1 · Manager Dashboard polish (December 2026)
+
+Kez's feedback on the live dashboard. No `npm install`, no `npm run deploy`.
+- The sidebar logo area and the top bar now have the same height, so their divider lines meet.
+- Buttons: one height everywhere (matching the fields next to them), a solid purple main button instead of the
+  gradient, clearer hover and keyboard focus.
+- The big cat drawing is gone. Empty pages now show a small icon, what the page is for, the next step as a button
+  and a short "how it works" list; Player Evaluations lists who played a trial game without an observation yet.
+- The round picker and Settings no longer repeat the game name ("LoL · Spring 2027" instead of
+  "LoL · League of Legends - Spring 2027").
+
 ## 2.2.0 · Tryout Manager Dashboard on the website (December 2026)
 
 Full report, screenshots list, tests and deployment steps: docs/RELEASE-2.2.0.md. Guide: docs/MANAGER-DASHBOARD.md.
