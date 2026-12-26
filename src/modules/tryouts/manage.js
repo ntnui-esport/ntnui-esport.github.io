@@ -654,7 +654,7 @@ async function bulkExecute({ client, gid, by, c, id, onStart = null }) {
   const plan = bulkPlan(c, pend.kind, pend.uids.map((u) => c.apps[u]).filter(Boolean), pend.sid);
   if (pend.kind === 'review') {
     const was = plan.go.map((a) => [a, a.status]);
-    for (const a of plan.go) a.status = 'reviewed';
+    for (const a of plan.go) { if (a.status !== 'reviewed') S.noteReview(a, by); a.status = 'reviewed'; }
     S.history(c, by, `marked ${plan.go.length} applications reviewed (bulk)`);
     try { store.persist('the reviewed marks'); } catch (err) {
       for (const [a, st] of was) a.status = st;
@@ -995,8 +995,8 @@ async function onButton(i, parts) {
     const order = applyFilters(c, st.filters, st.sort, st.q).map((x) => x.uid);
     let note = null;
     if (a && a.status !== 'withdrawn' && !L.finalised(c)) {
-      if (a.changed) { delete a.changed; if (a.status === 'submitted') a.status = 'reviewed'; note = `✅ ${a.name}: changes checked.`; S.history(c, i.user.id, `checked the changes ${a.name} made`); }
-      else if (a.status === 'submitted') { a.status = 'reviewed'; note = `✅ ${a.name} marked as reviewed.`; S.history(c, i.user.id, `reviewed ${a.name}`); }
+      if (a.changed) { delete a.changed; if (a.status === 'submitted') { a.status = 'reviewed'; S.noteReview(a, i.user.id); } note = `✅ ${a.name}: changes checked.`; S.history(c, i.user.id, `checked the changes ${a.name} made`); }
+      else if (a.status === 'submitted') { a.status = 'reviewed'; S.noteReview(a, i.user.id); note = `✅ ${a.name} marked as reviewed.`; S.history(c, i.user.id, `reviewed ${a.name}`); }
       if (note) { store.save(); refreshStaffPanel(i.client, gid); }
     }
     // the next one in the same list (the list may have changed: if "Awaiting review" is on, they just left it)
@@ -1042,7 +1042,7 @@ async function onButton(i, parts) {
     if (!a || a.status === 'withdrawn') return U.show(i, applicantScreen(i, c, a2));
     if (a.changed) { // only clears the "updated" flag
       delete a.changed;
-      if (a.status === 'submitted') a.status = 'reviewed';
+      if (a.status === 'submitted') { a.status = 'reviewed'; S.noteReview(a, i.user.id); }
       S.history(c, i.user.id, `checked the changes ${a.name} made`);
       store.save();
       refreshStaffPanel(i.client, gid);
@@ -1081,7 +1081,7 @@ async function onButton(i, parts) {
     if (L.finalised(c)) return U.show(i, applicantScreen(i, c, a2, '⚠️ Recruitment is finished.'));
     if (!S.wantsCommunity(a)) return U.show(i, applicantScreen(i, c, a2, '⚠️ This applicant only applied for Competitive Teams. Ask them first before considering them for a Community Team.'));
     a.direct = !a.direct;
-    if (a.direct && a.status === 'submitted') a.status = 'reviewed';
+    if (a.direct && a.status === 'submitted') { a.status = 'reviewed'; S.noteReview(a, i.user.id); }
     S.history(c, i.user.id, `${a.direct ? 'marked' : 'unmarked'} ${a.name} as a direct Community candidate`);
     store.save();
     return U.show(i, applicantScreen(i, c, a2, a.direct ? '🤝 Marked as a direct Community placement candidate. They are not told: placements are revealed in the joint announcement.' : 'Removed the direct Community mark.'));

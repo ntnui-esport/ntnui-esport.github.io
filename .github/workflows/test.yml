@@ -28,3 +28,27 @@ jobs:
       - run: npm test
       - name: Dependency check (high and critical only)
         run: npm audit --omit=dev --audit-level=high
+
+  browser:
+    # The Tryout Manager dashboard in a real Chromium: every page, drag and drop, keyboard use, offline,
+    # phone / tablet / laptop widths. Fictional applicants only. Playwright is installed just for this job
+    # (it is not one of the bot's dependencies, so nothing changes on the server).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm i --no-save playwright@1
+      - run: npx playwright install --with-deps chromium
+      - name: Dashboard in a browser
+        run: SHOTS=shots npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-screenshots
+          path: shots/
+          if-no-files-found: ignore

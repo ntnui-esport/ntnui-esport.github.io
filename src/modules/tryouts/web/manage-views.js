@@ -7,6 +7,7 @@
 //   applicantDetail(gid, c, uid)  the side drawer: invitation and trial history, inhouse record, the round's log for them
 //   announcement(gid, c)       the publication workspace (admins): checklist, problems, previews, progress
 
+const BOOT = Date.now(); // with seq: orders snapshots (a stale answer is never shown over a newer one)
 const store = require('../../../store');
 const { GAMES, roleLabel, rankBands } = require('../games');
 const S = require('../state');
@@ -21,10 +22,14 @@ const In = () => require('../insights');
 const Sessions = () => require('../sessions');
 const Events = () => require('../events');
 
+/** A link that opens a channel in Discord (the app, or the browser). */
+const chan = (gid, id) => (gid && id ? `https://discord.com/channels/${gid}/${id}` : null);
 const ms = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 const t = (x, max = 2000) => (x == null ? null : String(x).slice(0, max));
 
 /** Discord markdown → plain text for the website (mentions become names, channels "#channel"). */
+/** Discord's lines start with an emoji; the dashboard shows its own icons and colours instead. */
+const noEmoji = (t) => t.replace(/^(?:[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]|\s)+/u, '');
 function plain(text, names = {}) {
   return String(text ?? '')
     .replace(/<@!?(\d+)>/g, (_, id) => `@${names[id] ?? 'someone'}`)
@@ -88,12 +93,17 @@ function appRow(gid, c, a, plays) {
     trials: { done: plays[a.uid]?.done ?? 0, planned: plays[a.uid]?.planned ?? 0 },
     team: team?.id ?? null, outcome: a.outcome ?? null, notes: notes.length, evals: notes.filter((n) => n.kind === 'eval').length,
     lastNoteAt: notes.length ? ms(notes[notes.length - 1].at) : null,
+    quick: notes.filter((n) => n.kind !== 'eval').length,
+    reviewer: a.reviewer ?? null, followUp: a.followUp ? { text: t(a.followUp.text, 200), by: a.followUp.by, at: ms(a.followUp.at) } : null,
+    reserve: Boolean(a.reserve), evalDone: a.evalDone ? { by: a.evalDone.by, at: ms(a.evalDone.at) } : null,
+    reviews: (a.reviews ?? []).slice(-5).map((r) => ({ by: r.by, at: ms(r.at) })),
+    suggestions: notes.filter((n) => n.rec).map((n) => ({ by: n.by, rec: n.rec, at: ms(n.at) })),
     submittedAt: ms(a.submittedAt), updatedAt: ms(a.updatedAt), withdrawnAt: ms(a.withdrawnAt),
     returning: ret ? { team: t(ret.team, 60), answer: ret.answer, run: t(ret.run, 60) } : null,
     clash: clash.map((x) => `${GAMES[x.c.game]?.short ?? x.c.game} #${x.s.no} (${x.status})`),
   };
 }
-const noteView = (n) => ({ id: n.id ?? `${n.at}`, by: n.by, at: ms(n.at), text: t(n.text, 1500), where: t(n.where, 60), tags: n.tags ?? [], kind: n.kind ?? 'note', fields: n.kind === 'eval' ? { ...(n.fields ?? {}) } : null, labels: n.labels ?? null, ref: n.ref ?? null });
+const noteView = (n) => ({ id: n.id ?? `${n.at}`, by: n.by, at: ms(n.at), text: t(n.text, 1500), where: t(n.where, 60), tags: n.tags ?? [], kind: n.kind ?? 'note', fields: n.kind === 'eval' ? { ...(n.fields ?? {}) } : null, labels: n.labels ?? null, ref: n.ref ?? null, rec: n.rec ?? null, editedAt: ms(n.editedAt), edits: (n.edits ?? []).map((e) => ({ at: ms(e.at), by: e.by, text: t(e.text, 1500), tags: e.tags ?? [] })) });
 
 function sessionView(gid, c, s, names) {
   const invites = {};
@@ -104,7 +114,7 @@ function sessionView(gid, c, s, names) {
   const games = Object.values(s.games ?? {}).sort((a, b) => a.no - b.no).map((g) => ({
     no: g.no, at: ms(g.at), status: g.status, teams: Lobby().clone(g.teams), edit: g.edit ? Lobby().clone(g.edit) : null,
     unpublished: Lobby().hasEdits(g), rev: A.rosterRev(g), voice: [Boolean(g.voice?.[0]), Boolean(g.voice?.[1])], cardStale: Boolean(g.cardStale),
-    publishedAt: ms(g.publishedAt), doneAt: ms(g.doneAt),
+    publishedAt: ms(g.publishedAt), doneAt: ms(g.doneAt), staff: [...(g.staff ?? [])], voiceLinks: [chan(gid, g.voice?.[0]), chan(gid, g.voice?.[1])],
     warnings: ['draft', 'published'].includes(g.status) ? Lobby().warnings(c, s, g, gid).map((w) => ({ level: w.level, text: t(w.text, 160) })) : [],
   }));
   const satOut = {};
@@ -112,12 +122,14 @@ function sessionView(gid, c, s, names) {
   return {
     id: s.id, no: s.no, start: ms(s.start), end: ms(s.end), openEnd: Boolean(s.openEnd), plan: (s.plan ?? []).map(ms), notes: t(s.notes, 1000), status: s.status,
     managers: [...(s.managers ?? [])], ver: s.ver ?? 0, rev: A.sessionRev(s), invites, checkedIn: { ...(s.checkedIn ?? {}) }, satOut,
+    name: t(s.name, 40), capacity: s.capacity ?? null, standby: [...(s.standby ?? [])], away: { ...(s.away ?? {}) },
+    links: { text: chan(gid, s.channels?.textId), waiting: chan(gid, s.channels?.waitingId) },
     channels: { text: Boolean(s.channels?.textId), waiting: Boolean(s.channels?.waitingId) }, problems: (s.problems ?? []).map((p) => plain(p, names)),
     event: c.test ? { test: true } : ev ? { listed: Boolean(ev.eventId), error: ev.error ? t(ev.error, 200) : null } : { listed: false, error: null },
     startedAt: ms(s.startedAt), endedAt: ms(s.endedAt), games,
   };
 }
-function teamView(c, tm) {
+function teamView(gid, c, tm) {
   const assign = {};
   for (const [u, v] of Object.entries(tm.assign ?? {})) assign[u] = { status: v.status, why: t(v.why, 200), dismissed: Boolean(v.dismissed) };
   return {
@@ -125,6 +137,10 @@ function teamView(c, tm) {
     members: tm.members.map((m) => ({ uid: m.uid, role: m.role ?? null, captain: Boolean(m.captain), sub: Boolean(m.sub), agreed: Boolean(m.agreed) })),
     issues: Teams().teamIssues(c, tm).map((x) => ({ level: x.level, text: t(x.text, 200) })),
     provisioned: Boolean(tm.provisioned), error: t(tm.error, 200), opened: Boolean(tm.opened),
+    approved: tm.approved ? { by: tm.approved.by, at: ms(tm.approved.at) } : null,
+    onboard: Object.fromEntries(Object.entries(tm.onboard ?? {}).map(([u, v]) => [u, { accepted: Boolean(v.accepted), withdrew: Boolean(v.withdrew), membership: Boolean(v.membership), roleOk: Boolean(v.roleOk), note: t(v.note, 300) }])),
+    onboardTeam: { captainOk: Boolean(tm.onboardTeam?.captainOk), league: Boolean(tm.onboardTeam?.league), note: t(tm.onboardTeam?.note, 300) },
+    links: { text: chan(gid, tm.textId), voice: chan(gid, tm.voiceId) },
     linked: { ...(tm.linked ?? {}) }, has: { category: Boolean(tm.categoryId), text: Boolean(tm.textId), voice: Boolean(tm.voiceId), role: Boolean(tm.roleId) }, assign,
   };
 }
@@ -151,17 +167,21 @@ function attentionView(gid, c, names) {
     if (/^to:cedit:/.test(id)) return 'settings';
     return null;
   };
-  return Manage().attention(gid, c).map((x) => ({ level: x.level, text: plain(x.text, names), go: go(x.go), label: x.go?.[1] ?? null }));
+  return Manage().attention(gid, c).map((x) => ({ level: x.level, text: noEmoji(plain(x.text, names)), go: go(x.go), label: x.go?.[1] ?? null }));
 }
 
 /** Everything the dashboard needs for one round. me = { uid, admin } */
 function snapshot(gid, c, me, { client = null, discord = true } = {}) {
   const plays = playCounts(c);
   const authorIds = new Set();
-  for (const a of Object.values(c.apps ?? {})) for (const n of a.notes ?? []) authorIds.add(n.by);
+  for (const a of Object.values(c.apps ?? {})) { for (const n of a.notes ?? []) authorIds.add(n.by); if (a.reviewer) authorIds.add(a.reviewer); for (const r of a.reviews ?? []) authorIds.add(r.by); }
+  for (const s of Object.values(c.sessions ?? {})) for (const g of Object.values(s.games ?? {})) for (const u of g.staff ?? []) authorIds.add(u);
   for (const s of Object.values(c.sessions ?? {})) for (const u of s.managers ?? []) authorIds.add(u);
   for (const h of c.handover ?? []) authorIds.add(h.by);
   for (const l of (c.log ?? []).slice(-60)) authorIds.add(l.by);
+  for (const a of Object.values(c.apps ?? {})) { if (a.followUp?.by) authorIds.add(a.followUp.by); if (a.evalDone?.by) authorIds.add(a.evalDone.by); }
+  for (const tm of Object.values(c.teams ?? {})) if (tm.approved?.by) authorIds.add(tm.approved.by);
+  for (const k of ['preflightBy', 'textBy']) if (c.announcement?.[k]) authorIds.add(c.announcement[k]);
   authorIds.add(me.uid);
   const names = nameMap(gid, client, authorIds);
   const apps = Object.values(c.apps ?? {}).map((a) => appRow(gid, c, a, plays));
@@ -171,21 +191,24 @@ function snapshot(gid, c, me, { client = null, discord = true } = {}) {
   const p = c.publication;
   const n = S.counts(c);
   return {
-    rev: roundRev(gid, c), now: Date.now(), discord,
+    // seq only grows: the dashboard drops an answer that is older than what it already shows (slow request, retry)
+    rev: roundRev(gid, c), seq: store.changeCount(), boot: BOOT, now: Date.now(), discord,
     me: { uid: me.uid, admin: Boolean(me.admin) },
     round: {
       id: c.id, name: t(c.name, 80), game: c.game, status: c.status, statusLabel: S.CAMPAIGN_STATUS[c.status]?.label ?? c.status, test: Boolean(c.test),
       opensAt: ms(c.opensAt), deadline: ms(c.deadline), announceAt: ms(c.announceAt), tryoutAt: ms(c.tryoutAt), createdAt: ms(c.createdAt),
       tracks: [...c.tracks], requirements: t(c.requirements, 600), contact: t(c.contact, 300), faq: t(c.faq, 1500),
       stage: Manage().stageOf(c), finalised: L.finalised(c), rostersLocked: Pub().rosterLocked(c), publishedAt: ms(c.announcement?.publishedAt),
-      editable: !L.canEditRound(c), canOpen: !L.canOpenApplications(c), canClose: !L.canCloseApplications(c),
+      editable: !L.canEditRound(c), canOpen: !L.canOpenApplications(c), canClose: !L.canCloseApplications(c), testReal: Boolean(c.testReal),
+      preflight: c.announcement?.preflightAt ? { at: ms(c.announcement.preflightAt), ok: Boolean(c.announcement.preflightOk), by: c.announcement.preflightBy ?? null } : null,
+      textSavedAt: ms(c.announcement?.textAt), textSavedBy: c.announcement?.textBy ?? null,
     },
     game: gameDef(c),
     counts: n,
     attention: attentionView(gid, c, names),
     apps, notes,
     sessions: S.sessionsSorted(c).map((s) => sessionView(gid, c, s, names)),
-    teams: Object.values(c.teams ?? {}).map((tm) => teamView(c, tm)),
+    teams: Object.values(c.teams ?? {}).map((tm) => teamView(gid, c, tm)),
     returningTeams: In().returningTeams(gid, c.game).map((x) => ({ ...x, name: t(x.name, 60) })),
     handover: (c.handover ?? []).slice(-30).map((h) => ({ at: ms(h.at), by: h.by, text: t(h.text, 600) })),
     log: (c.log ?? []).slice(-60).reverse().map((l) => ({ at: ms(l.at), by: l.by, text: t(l.text, 200) })),
@@ -254,4 +277,53 @@ function announcement(gid, c) {
   };
 }
 
-module.exports = { snapshot, applicantDetail, announcement, roundRev, plain, nameMap, playCounts };
+/** Recruitment Admins: every running round of every game on one screen (status, progress, what needs attention). */
+function crossOverview(gid, rounds) {
+  return rounds.map((c) => {
+    const n = S.counts(c);
+    const sessions = Object.values(c.sessions ?? {});
+    const live = sessions.filter((s) => s.status === 'live');
+    const next = S.sessionsSorted(c).find((s) => s.status === 'planned') ?? null;
+    let att = [];
+    try { att = Manage().attention(gid, c); } catch { /* a broken round never breaks the overview */ }
+    const teams = Object.values(c.teams ?? {});
+    const issues = teams.reduce((k, tm) => k + Teams().teamIssues(c, tm).filter((x) => x.level === 'block').length, 0);
+    return {
+      id: c.id, name: t(c.name, 80), game: c.game, gameName: GAMES[c.game]?.name, short: GAMES[c.game]?.short, test: Boolean(c.test),
+      status: c.status, statusLabel: S.CAMPAIGN_STATUS[c.status]?.label ?? c.status, stage: Manage().stageOf(c),
+      deadline: ms(c.deadline), announceAt: ms(c.announceAt), publishedAt: ms(c.announcement?.publishedAt),
+      counts: { total: n.total, review: n.review, changed: n.changed, toInvite: n.toInvite, pending: n.pending, confirmed: n.confirmed, reschedule: n.reschedule, awaitingPlacement: n.awaitingPlacement, decisionPending: n.decisionPending, noGames: n.noGames },
+      live: live.map((s) => ({ id: s.id, no: s.no, checkedIn: Object.keys(s.checkedIn ?? {}).length, running: Object.values(s.games ?? {}).filter((g) => g.status === 'published').length })),
+      next: next ? { id: next.id, no: next.no, start: ms(next.start) } : null,
+      teams: teams.length, approved: teams.filter((tm) => tm.approved).length, blocking: issues,
+      attention: att.slice(0, 4).map((x) => ({ level: x.level, text: noEmoji(plain(x.text)) })), attentionCount: att.length,
+    };
+  });
+}
+/** The Admin area: setup values (with names from Discord's cache), rounds incl. archived and test rounds. */
+function adminView(gid, client, rounds) {
+  const st = S.settings(gid);
+  const guild = client?.guilds?.cache?.get?.(gid);
+  const nameOf = (id, kind) => {
+    if (!id) return null;
+    const x = kind === 'role' ? guild?.roles?.cache?.get?.(id) : guild?.channels?.cache?.get?.(id);
+    return x ? { id, name: x.name, missing: false } : { id, name: null, missing: Boolean(guild) };
+  };
+  const one = (k) => nameOf(st[k], A.SETUP_KEYS[k] === 'role' ? 'role' : 'channel');
+  const perGame = (k, kind) => Object.fromEntries(Object.keys(GAMES).map((g) => [g, nameOf(st[k]?.[g], kind)]));
+  const membersOf = (rid) => [...(guild?.roles?.cache?.get?.(rid)?.members?.values?.() ?? [])].filter((m) => !m.user?.bot).map((m) => m.displayName ?? m.user?.username).slice(0, 40);
+  return {
+    setup: {
+      adminRoleId: one('adminRoleId'), managerRoleId: one('managerRoleId'), staffChannelId: one('staffChannelId'), announceChannelId: one('announceChannelId'),
+      categoryId: one('categoryId'), teamVoiceCategoryId: one('teamVoiceCategoryId'), gameRoles: perGame('gameRoles', 'role'), gameStaffChannels: perGame('gameStaffChannels', 'channel'),
+    },
+    managers: {
+      admins: st.adminRoleId ? membersOf(st.adminRoleId) : [], all: st.managerRoleId ? membersOf(st.managerRoleId) : [],
+      games: Object.fromEntries(Object.keys(GAMES).map((g) => [g, st.gameRoles?.[g] ? membersOf(st.gameRoles[g]) : []])),
+    },
+    rounds: rounds.map((c) => ({ id: c.id, name: t(c.name, 80), game: c.game, gameName: GAMES[c.game]?.name, short: GAMES[c.game]?.short, status: c.status, statusLabel: S.CAMPAIGN_STATUS[c.status]?.label ?? c.status, test: Boolean(c.test), applicants: S.activeApps(c).length, createdAt: ms(c.createdAt), tracks: [...c.tracks] })),
+    games: Object.values(GAMES).map((g) => ({ key: g.key, name: g.name, short: g.short })),
+  };
+}
+
+module.exports = { snapshot, applicantDetail, announcement, roundRev, plain, nameMap, playCounts, crossOverview, adminView };

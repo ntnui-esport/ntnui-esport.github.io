@@ -207,7 +207,7 @@ docs/WEBSITE.md.
 | `src/modules/tryouts/actions.js` | Every recruitment change as one function `(ctx, round, ...) → {ok} or {error, code}`; ctx = `{client, gid, by, admin, source}`. Discord handlers and the website both call it, so rules, locks, save-first and history are identical. |
 | `src/modules/tryouts/web/manage-api.js` | `/manage/tryouts/` page + `/api/manage/v1`: sign-in check, per-game permissions on the server, CSRF/Origin, rate limits, `Idempotency-Key`, revisions (`rev`) and long-poll `/sync` woken by `store.onChange`. |
 | `src/modules/tryouts/web/manage-views.js` | What the dashboard may see (snapshot, applicant detail, announcement workspace). |
-| `src/modules/tryouts/web/manage/` | The single-page app (vanilla JS, strict CSP, no build step). |
+| `src/modules/tryouts/web/manage/` | The single-page app (vanilla JS, strict CSP, no build step). Since 2.3 split into classic scripts in `js/` that share one scope, loaded in order: `core` (h(), icons) → `state` (views, local state) → `api` (requests, snapshot order, retries) → `router` → `ui` (modals, keyboard, shared bits) → `render` (shell) → `drawer` (profile) → `views/*` (one per page) → `main`. |
 | `src/store.js` `onChange()` | Every save()/flush() bumps a change counter and wakes waiting dashboards. |
 | `U.dash(hash)` (`tryouts/ui.js`) | 🌐 link button from a Discord screen to the same place on the website (only when RECRUIT_PUBLIC_URL / DRAFT_PUBLIC_URL is set). |
 

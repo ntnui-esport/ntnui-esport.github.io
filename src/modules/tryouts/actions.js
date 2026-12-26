@@ -36,7 +36,7 @@ const pad = (n) => String(n).padStart(2, '0');
 /** A short fingerprint of anything: the "revision" the dashboard sends back with an edit. */
 const rev = (x) => crypto.createHash('sha1').update(JSON.stringify(x ?? null)).digest('hex').slice(0, 12);
 const rosterRev = (g) => rev([g.status, Lobby().working(g)]);
-const sessionRev = (s) => rev([s.status, s.start, s.end, Boolean(s.openEnd), s.plan ?? [], s.notes ?? null, s.ver ?? 0, s.managers ?? []]);
+const sessionRev = (s) => rev([s.status, s.start, s.end, Boolean(s.openEnd), s.plan ?? [], s.notes ?? null, s.ver ?? 0, s.managers ?? [], s.name ?? null, s.capacity ?? null]);
 const teamRev = (t) => rev([t.name, t.track]);
 const sessionKey = (gid, c, s) => `tryout-session:${gid}:${c.id}:${s.id}`;
 const gameKey = (gid, c, s, g) => `${gid}:${c.id}:${s.id}:${g.no}`;
@@ -54,10 +54,15 @@ function persistOr(what, undo) {
 }
 
 // ── Applicants ───────────────────────────────────────────────
-const APP_FIELDS = ['reviewed', 'rec', 'direct', 'decision', 'shortlist', 'changesChecked'];
+const APP_FIELDS = ['reviewed', 'rec', 'direct', 'decision', 'shortlist', 'changesChecked', 'reviewer', 'followUp', 'reserve', 'evalDone'];
+const isId = (v) => typeof v === 'string' && /^\d{5,22}$/.test(v);
 /** What the dashboard sees (and sends back as "expect") for each field. */
 function appFlags(a) {
-  return { reviewed: a.status === 'reviewed', rec: a.rec ?? null, direct: Boolean(a.direct), decision: a.decision === 'pending' ? 'pending' : null, shortlist: Boolean(a.shortlist), changesChecked: !a.changed };
+  return {
+    reviewed: a.status === 'reviewed', rec: a.rec ?? null, direct: Boolean(a.direct), decision: a.decision === 'pending' ? 'pending' : null, shortlist: Boolean(a.shortlist), changesChecked: !a.changed,
+    // 2.3: who looks at this application, an open follow-up, the reserve list, and "evaluation completed" (all internal)
+    reviewer: a.reviewer ?? null, followUp: a.followUp?.text ?? null, reserve: Boolean(a.reserve), evalDone: Boolean(a.evalDone),
+  };
 }
 /**
  * Change an applicant's internal marks. set = { reviewed?, rec?, direct?, decision?, shortlist?, changesChecked? }.
@@ -74,7 +79,9 @@ function setApp(ctx, c, uid, set = {}, expect = null) {
     if (moved.length) return no('conflict', `Another manager changed this meanwhile (${moved.join(', ')}). Here is the current state: check it and try again.`, { current: now });
   }
   const finalLock = L.finalised(c);
-  const before = JSON.stringify({ status: a.status, rec: a.rec, direct: a.direct, decision: a.decision, shortlist: a.shortlist, changed: a.changed });
+  const snap0 = () => JSON.stringify({ status: a.status, rec: a.rec, direct: a.direct, decision: a.decision, shortlist: a.shortlist, changed: a.changed, reviewer: a.reviewer, followUp: a.followUp, reserve: a.reserve, evalDone: a.evalDone });
+  const before = snap0();
+  const wasReviewed = a.status === 'reviewed';
   const done = [];
   if ('changesChecked' in set && set.changesChecked && a.changed) {
     delete a.changed;
@@ -118,7 +125,38 @@ function setApp(ctx, c, uid, set = {}, expect = null) {
     const want = Boolean(set.shortlist);
     if (want !== Boolean(a.shortlist)) In().toggleShortlist(c, a, ctx.by);
   }
-  if (JSON.stringify({ status: a.status, rec: a.rec, direct: a.direct, decision: a.decision, shortlist: a.shortlist, changed: a.changed }) === before) return { ok: true, unchanged: true, flags: appFlags(a) };
+  if ('reviewer' in set) {
+    const v = set.reviewer == null || set.reviewer === '' ? null : String(set.reviewer);
+    if (v !== null && !isId(v)) return no('invalid', 'Pick a manager to assign.');
+    if ((a.reviewer ?? null) !== v) {
+      if (v) a.reviewer = v; else delete a.reviewer;
+      done.push(v ? `assigned the review of ${a.name}${v === ctx.by ? ' to themselves' : ''}` : `removed the reviewer of ${a.name}`);
+    }
+  }
+  if ('followUp' in set) {
+    const v = set.followUp == null ? null : str(set.followUp, 200) || null;
+    if ((a.followUp?.text ?? null) !== v) {
+      if (v) a.followUp = { text: v, by: ctx.by, at: Date.now() }; else delete a.followUp;
+      done.push(v ? `marked ${a.name} for follow-up: ${v}` : `closed the follow-up for ${a.name}`);
+    }
+  }
+  if ('reserve' in set) {
+    const want = Boolean(set.reserve);
+    if (want !== Boolean(a.reserve)) {
+      if (want && a.status === 'withdrawn') return no('closed', `${a.name} has withdrawn.`);
+      if (want) a.reserve = { by: ctx.by, at: Date.now() }; else delete a.reserve;
+      done.push(`${want ? 'put' : 'took'} ${a.name} ${want ? 'on' : 'off'} the reserve list`);
+    }
+  }
+  if ('evalDone' in set) {
+    const want = Boolean(set.evalDone);
+    if (want !== Boolean(a.evalDone)) {
+      if (want) a.evalDone = { by: ctx.by, at: Date.now() }; else delete a.evalDone;
+      done.push(`${want ? 'marked' : 'reopened'} the evaluation of ${a.name}${want ? ' as completed' : ''}`);
+    }
+  }
+  if (!wasReviewed && a.status === 'reviewed') S.noteReview(a, ctx.by);
+  if (snap0() === before) return { ok: true, unchanged: true, flags: appFlags(a) };
   for (const d of done) S.history(c, ctx.by, d);
   store.save();
   after(ctx);
@@ -146,7 +184,7 @@ async function closePending(ctx, c, uid) {
 /** Quick tags managers can put on an observation (only labels: nothing is counted or added up). */
 const NOTE_TAGS = ['Strong game', 'Shot-calling', 'Communication', 'Mechanics', 'Game sense', 'Teamwork', 'Attitude', 'Needs another look'];
 /** Save an observation. where = "Session #01 · Game 2" etc. (also from a trial game: sid + gno). */
-function addNote(ctx, c, uid, { text, sid = null, gno = null, tags = [] } = {}) {
+function addNote(ctx, c, uid, { text, sid = null, gno = null, tags = [], rec = null } = {}) {
   const a = c?.apps?.[uid];
   if (!a) return no('not_found', 'That application no longer exists.');
   const t = str(text, 500);
@@ -155,9 +193,35 @@ function addNote(ctx, c, uid, { text, sid = null, gno = null, tags = [] } = {}) 
   const where = sid ? Sessions().whereText(c, sid, gno) : null;
   const note = { id: `${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`, by: ctx.by, at: Date.now(), text: t || tg.join(', '), where: where ?? null };
   if (tg.length) note.tags = tg;
+  if (rec && S.REC[rec]) note.rec = rec; // this manager's own suggestion (several managers may disagree: shown side by side)
   if (sid && c.sessions?.[sid]) note.ref = { sid, gno: gno ? Number(gno) : null };
   (a.notes ??= []).push(note);
   S.history(c, ctx.by, `added an observation on ${a.name}`);
+  store.save();
+  return { ok: true, note };
+}
+/**
+ * Correct an observation (its author, or a Recruitment Admin). The earlier wording is kept in note.edits, so a
+ * correction never silently rewrites what another manager read before.
+ */
+function editNote(ctx, c, uid, id, { text, tags, rec } = {}) {
+  const a = c?.apps?.[uid];
+  const note = a?.notes?.find((n) => (n.id ?? `${n.at}`) === String(id));
+  if (!note) return no('not_found', 'That observation no longer exists.');
+  if (note.by !== ctx.by && !ctx.admin) return no('forbidden', 'Only the manager who wrote it (or a Recruitment Admin) can correct an observation.');
+  if (note.kind === 'eval') return no('invalid', 'Structured evaluations can\'t be edited: add a new one instead (both stay visible).');
+  const t = text === undefined ? note.text : str(text, 500);
+  const tg = tags === undefined ? (note.tags ?? []) : [...new Set((Array.isArray(tags) ? tags : []).map(String).filter((x) => NOTE_TAGS.includes(x)))];
+  const r = rec === undefined ? (note.rec ?? null) : (rec && S.REC[rec] ? rec : null);
+  if (!t && !tg.length) return no('invalid', 'An observation can\'t be empty.');
+  if (t === note.text && JSON.stringify(tg) === JSON.stringify(note.tags ?? []) && r === (note.rec ?? null)) return { ok: true, unchanged: true };
+  (note.edits ??= []).push({ at: Date.now(), by: ctx.by, text: note.text, tags: note.tags ?? [], rec: note.rec ?? null });
+  if (note.edits.length > 10) note.edits.shift();
+  note.text = t || tg.join(', ');
+  if (tg.length) note.tags = tg; else delete note.tags;
+  if (r) note.rec = r; else delete note.rec;
+  note.editedAt = Date.now();
+  S.history(c, ctx.by, `corrected an observation on ${a.name}`);
   store.save();
   return { ok: true, note };
 }
@@ -251,7 +315,10 @@ function readSessionFields(c, input = {}, existing = null) {
     }
   } else if (existing?.plan && existing.start === start) plan = existing.plan;
   plan = [...new Set(plan)].sort((a, b) => a - b).slice(0, 20);
-  return { start, end, openEnd, plan, notes: str(input.notes, 1000) || null };
+  let capacity = input.capacity === undefined ? existing?.capacity ?? null : input.capacity === null || input.capacity === '' ? null : Number(input.capacity);
+  if (capacity !== null && (!Number.isInteger(capacity) || capacity < 2 || capacity > 300)) return { error: 'Capacity must be a whole number from 2 to 300 (or empty for no limit).' };
+  const name = input.name === undefined ? existing?.name ?? null : str(input.name, 40) || null;
+  return { start, end, openEnd, plan, notes: str(input.notes, 1000) || null, name, capacity };
 }
 function createSession(ctx, c, input) {
   if (L.finalised(c)) return no('closed', 'Recruitment is finished.');
@@ -260,7 +327,10 @@ function createSession(ctx, c, input) {
   if (v.error) return no('invalid', v.error);
   if (v.start < Date.now() - 3_600_000 && !c.test) return no('invalid', 'That date is in the past.');
   const s = Sessions().newSession(c, { ...v, by: ctx.by });
-  S.history(c, ctx.by, `created Session #${s.no}`);
+  if (v.name) s.name = v.name;
+  if (v.capacity) s.capacity = v.capacity;
+  if (Array.isArray(input.managers)) s.managers = [...new Set([...s.managers, ...input.managers.map(String).filter(isId)])].slice(0, 25);
+  S.history(c, ctx.by, `created Session #${s.no}${s.name ? ` (${s.name})` : ''}`);
   const bad = persistOr('the new session', () => { delete c.sessions[s.id]; c.counters.session--; });
   if (bad) return bad;
   if (ctx.client) { require('./events').syncCampaign(ctx.client, ctx.gid, c).catch(() => {}); after(ctx, { panel: true }); }
@@ -283,7 +353,10 @@ async function editSession(ctx, c, sid, input, rev0 = null) {
     if (v.start < Date.now() && !c.test) return no('invalid', 'That time is in the past.');
     const moved = s.start !== v.start || (!v.openEnd && s.end !== v.end) || Boolean(s.openEnd) !== Boolean(v.openEnd);
     const snapshot = JSON.stringify({ start: s.start, end: s.end, openEnd: s.openEnd, plan: s.plan, notes: s.notes, ver: s.ver, invites: s.invites, updates: Object.fromEntries(Object.keys(s.invites).map((u) => [u, c.apps[u]?.updates?.length ?? 0])) });
+    const nameCap = JSON.stringify({ name: s.name ?? null, capacity: s.capacity ?? null });
     Object.assign(s, { start: v.start, end: v.end, openEnd: v.openEnd, plan: v.plan, notes: v.notes });
+    if (v.name) s.name = v.name; else delete s.name;
+    if (v.capacity) s.capacity = v.capacity; else delete s.capacity;
     const tell = [];
     let asked = 0;
     if (moved) {
@@ -299,7 +372,7 @@ async function editSession(ctx, c, sid, input, rev0 = null) {
     }
     const bad = persistOr('the session', () => {
       const b = JSON.parse(snapshot);
-      Object.assign(s, { start: b.start, end: b.end, openEnd: b.openEnd, plan: b.plan, notes: b.notes, ver: b.ver, invites: b.invites });
+      Object.assign(s, { start: b.start, end: b.end, openEnd: b.openEnd, plan: b.plan, notes: b.notes, ver: b.ver, invites: b.invites }, JSON.parse(nameCap));
       for (const [u, n] of Object.entries(b.updates)) if (c.apps[u]?.updates) c.apps[u].updates.length = n;
     });
     if (bad) return bad;
@@ -503,6 +576,46 @@ async function checkInWaiting(ctx, c, sid) {
   after(ctx);
   return { ok: true, added: added.length, uids: added, inRoom: inVc.length };
 }
+/** Standby list: applicants the managers keep in mind for this session if places open up. Nobody is told or invited. */
+function setStandby(ctx, c, sid, uid, on = true) {
+  const s = c?.sessions?.[sid];
+  if (!s) return no('not_found', 'That session no longer exists.');
+  if (!['planned', 'live'].includes(s.status)) return no('closed', 'This session is over.');
+  const a = c.apps[uid];
+  if (!a || a.status === 'withdrawn') return no('closed', 'That applicant has withdrawn.');
+  const list = (s.standby ??= []);
+  const has = list.includes(uid);
+  if (on && !has) list.push(uid);
+  else if (!on && has) list.splice(list.indexOf(uid), 1);
+  else return { ok: true, unchanged: true };
+  S.history(c, ctx.by, `${on ? 'put' : 'took'} ${a.name} ${on ? 'on' : 'off'} standby for Session #${s.no}`);
+  store.save();
+  return { ok: true, standby: list.includes(uid) };
+}
+/** Mark a checked-in player as temporarily away (food, a break): they stay checked in but are shown apart. */
+function setAway(ctx, c, sid, uid, on = true) {
+  const s = c?.sessions?.[sid];
+  if (!s) return no('not_found', 'That session no longer exists.');
+  if (s.status !== 'live') return no('closed', 'The session isn\'t live.');
+  if (!s.checkedIn?.[uid]) return no('invalid', `${c.apps[uid]?.name ?? 'They'} isn't checked in.`);
+  s.away ??= {};
+  if (on === Boolean(s.away[uid])) return { ok: true, unchanged: true };
+  if (on) s.away[uid] = Date.now(); else delete s.away[uid];
+  store.save();
+  return { ok: true, away: Boolean(s.away[uid]) };
+}
+/** Who of the managers runs or watches a trial game (shown on the game; nothing is sent). */
+function setGameStaff(ctx, c, sid, no0, uids) {
+  const { s, g } = gameOf(c, sid, no0);
+  if (!g) return no('not_found', 'That game no longer exists.');
+  if (!['draft', 'published', 'done'].includes(g.status)) return no('closed', 'That game was cancelled.');
+  const list = [...new Set((Array.isArray(uids) ? uids : []).map(String).filter(isId))].slice(0, 10);
+  if (JSON.stringify(list) === JSON.stringify(g.staff ?? [])) return { ok: true, unchanged: true };
+  if (list.length) g.staff = list; else delete g.staff;
+  S.history(c, ctx.by, `set the managers of Session #${s.no} Game ${pad(g.no)}`);
+  store.save();
+  return { ok: true };
+}
 /** Who is in which voice channel of a session (waiting room + team voice of every game). Live Discord data. */
 async function voiceOf(ctx, c, s) {
   const out = { waiting: [], games: {}, available: Boolean(ctx.client) };
@@ -697,6 +810,36 @@ function editTeam(ctx, c, tid, { name, track } = {}, rev0 = null) {
   store.save();
   return { ok: true, rev: teamRev(t) };
 }
+/** A manager marks a draft team as reviewed/approved for the announcement (a note for the others: it changes nothing). */
+function approveTeam(ctx, c, tid, on = true) {
+  const t = c.teams?.[tid];
+  if (!t) return no('not_found', 'That team no longer exists.');
+  if (c.announcement?.publishedAt) return no('closed', 'The teams are already announced.');
+  if (on === Boolean(t.approved)) return { ok: true, unchanged: true };
+  if (on) t.approved = { by: ctx.by, at: Date.now() }; else delete t.approved;
+  S.history(c, ctx.by, `${on ? 'approved' : 'reopened'} the draft team ${t.name}`);
+  store.save();
+  return { ok: true };
+}
+const ONBOARD = ['accepted', 'withdrew', 'membership', 'roleOk', 'captainOk', 'league'];
+/**
+ * After the announcement: the managers' onboarding checklist (internal notes, nothing is sent).
+ * uid = a player (accepted, withdrew, membership, roleOk, note) or null for the team (captainOk, league, note).
+ */
+function setOnboarding(ctx, c, tid, uid, fields = {}) {
+  const t = c.teams?.[tid];
+  if (!t) return no('not_found', 'That team no longer exists.');
+  if (!c.announcement?.publishedAt) return no('closed', 'Onboarding starts after the teams are announced.');
+  if (uid && !t.members.some((m) => m.uid === uid)) return no('invalid', `${c.apps[uid]?.name ?? 'That player'} isn't on ${t.name}.`);
+  const target = uid ? ((t.onboard ??= {})[uid] ??= {}) : (t.onboardTeam ??= {});
+  let changed = false;
+  for (const k of ONBOARD) if (k in fields) { const v = Boolean(fields[k]); if (Boolean(target[k]) !== v) { if (v) target[k] = true; else delete target[k]; changed = true; } }
+  if ('note' in fields) { const v = str(fields.note, 300) || null; if ((target.note ?? null) !== v) { if (v) target.note = v; else delete target.note; changed = true; } }
+  if (!changed) return { ok: true, unchanged: true };
+  target.at = Date.now(); target.by = ctx.by;
+  store.save();
+  return { ok: true };
+}
 async function deleteTeam(ctx, c, tid) {
   const b = lockedRosters(c);
   if (b) return b;
@@ -771,7 +914,7 @@ function setMember(ctx, c, tid, uid, fields = {}) {
 function setAnnouncementText(ctx, c, { intro, outro } = {}) {
   const b = lockedRosters(c);
   if (b) return b;
-  c.announcement = { ...(c.announcement ?? {}), intro: str(intro, 1200), outro: str(outro, 1000) };
+  c.announcement = { ...(c.announcement ?? {}), intro: str(intro, 1200), outro: str(outro, 1000), textAt: Date.now(), textBy: ctx.by };
   store.save();
   return { ok: true };
 }
@@ -864,12 +1007,105 @@ function setApplications(ctx, c, open) {
   return { ok: true, status: c.status };
 }
 
+// ── Recruitment administration (the website's Admin area; Discord keeps the same in Recruitment Rounds / Setup) ──
+const DEFAULT_REQ = 'NTNUI membership and the NTNUI E-Sport kontingent (team players also need a SiT training membership).';
+/** ctx.games = the games this person manages (checked by the caller from their current Discord roles). */
+function readRoundInput(input, base = {}) {
+  const num = (k) => (input[k] === null || input[k] === '' || input[k] === undefined ? null : Number(input[k]));
+  const out = {
+    name: str(input.name, 60), opensAt: num('opensAt'), deadline: num('deadline'), tryoutAt: num('tryoutAt'), announceAt: num('announceAt'),
+    tracks: [...new Set((Array.isArray(input.tracks) ? input.tracks : base.tracks ?? ['competitive', 'community']).filter((t) => ['competitive', 'community'].includes(t)))],
+  };
+  for (const k of ['opensAt', 'deadline', 'tryoutAt', 'announceAt']) if (out[k] !== null && (!Number.isFinite(out[k]) || out[k] < 0)) return { error: 'One of the dates isn\'t valid.' };
+  if (!out.name) return { error: 'Give the round a name.' };
+  if (!out.tracks.length) return { error: 'Pick at least one team type.' };
+  if (out.deadline && out.opensAt && out.opensAt >= out.deadline) return { error: 'Applications must open before the deadline.' };
+  return out;
+}
+function createRound(ctx, input = {}) {
+  const game = String(input.game ?? '');
+  if (!GAMES[game]) return no('invalid', 'Pick a game for the round.');
+  if (!(ctx.games ?? []).includes(game)) return no('forbidden', `You don't manage ${GAMES[game].name} recruitment.`);
+  const v = readRoundInput(input);
+  if (v.error) return no('invalid', v.error);
+  const c = S.newCampaign(ctx.gid, { ...v, game, by: ctx.by, test: false, requirements: str(input.requirements, 600) || DEFAULT_REQ, contact: str(input.contact, 300), faq: str(input.faq, 1500) });
+  S.history(c, ctx.by, 'created the round on the website');
+  const bad = persistOr('the new round', () => { delete S.rec(ctx.gid).campaigns[c.id]; });
+  if (bad) return bad;
+  if (ctx.client) require('./events').syncCampaign(ctx.client, ctx.gid, c).catch(() => {});
+  return { ok: true, cid: c.id };
+}
+/** A new round with an earlier round's settings (texts, team types). Dates are new; applicants are never copied. */
+function copyRound(ctx, src, input = {}) {
+  if (!src) return no('not_found', 'That round no longer exists.');
+  if (src.test) return no('invalid', 'Test rounds can\'t be copied. Make a new test round instead.');
+  if (!(ctx.games ?? []).includes(src.game)) return no('forbidden', `You don't manage ${GAMES[src.game]?.name ?? src.game} recruitment.`);
+  const v = readRoundInput({ ...input, name: input.name || `${src.name} (copy)`, tracks: input.tracks ?? src.tracks }, src);
+  if (v.error) return no('invalid', v.error);
+  const c = S.newCampaign(ctx.gid, { ...v, game: src.game, by: ctx.by, test: false, requirements: src.requirements, contact: src.contact, faq: src.faq });
+  S.history(c, ctx.by, `created the round as a copy of ${src.name}`);
+  const bad = persistOr('the new round', () => { delete S.rec(ctx.gid).campaigns[c.id]; });
+  if (bad) return bad;
+  if (ctx.client) require('./events').syncCampaign(ctx.client, ctx.gid, c).catch(() => {});
+  return { ok: true, cid: c.id };
+}
+async function createTestRound(ctx, game, size = 30) {
+  if (!GAMES[game]) return no('invalid', 'Pick a game.');
+  if (!(ctx.games ?? []).includes(game)) return no('forbidden', `You don't manage ${GAMES[game].name} recruitment.`);
+  const n = Math.max(4, Math.min(200, Number(size) || 30));
+  const c = await require('./testmode').createTestRound({ guildId: ctx.gid, user: { id: ctx.by } }, game, Math.min(60, n));
+  if (n > 60) require('./testmode').addFakes(c, n - 60);
+  S.history(c, ctx.by, 'created the test round on the website');
+  store.save();
+  return { ok: true, cid: c.id };
+}
+/** Test rounds only: more fake applicants, or check in every confirmed fake in live sessions. */
+function testTools(ctx, c, what, n = 10) {
+  if (!c?.test) return no('invalid', 'Test tools only work on test rounds.');
+  if (what === 'fakes') { require('./testmode').addFakes(c, Math.max(1, Math.min(100, Number(n) || 10))); store.save(); return { ok: true, text: 'Fake applicants added.' }; }
+  if (what === 'checkin') {
+    let k = 0;
+    for (const s of Object.values(c.sessions)) if (s.status === 'live') for (const [u, v] of Object.entries(s.invites)) if (S.isFake(u) && v.status === 'confirmed' && !s.checkedIn[u]) { s.checkedIn[u] = Date.now(); k++; }
+    store.save();
+    return k ? { ok: true, text: `Checked in ${k} fake players.` } : no('closed', 'No live session with confirmed fake players. Start a session first.');
+  }
+  return no('invalid', 'Unknown test tool.');
+}
+async function cleanTestRound(ctx, c) {
+  if (!c?.test) return no('invalid', 'Only test rounds can be cleaned up.');
+  if (!(ctx.games ?? []).includes(c.game)) return no('forbidden', 'You don\'t manage this game.');
+  if (!ctx.client) return no('unavailable', 'Discord isn\'t connected, so the test channels can\'t be removed. Try again in a minute.');
+  const n = await require('./testmode').cleanUp(ctx.client, ctx.gid, c);
+  return { ok: true, removed: n };
+}
+/** Setup values the website may change (Recruitment Admins), the same as Discord's Tryouts Setup. */
+const SETUP_KEYS = { adminRoleId: 'role', managerRoleId: 'role', staffChannelId: 'channel', announceChannelId: 'channel', categoryId: 'category', teamVoiceCategoryId: 'category', gameRoles: 'role', gameStaffChannels: 'channel' };
+function setSetup(ctx, key, game, value) {
+  if (!ctx.admin) return no('forbidden', 'Only Recruitment Admins (and the board) can change the setup.');
+  if (!SETUP_KEYS[key]) return no('invalid', 'That setting doesn\'t exist.');
+  const v = value == null || value === '' ? null : String(value);
+  if (v !== null && !isId(v)) return no('invalid', 'Pick a role or channel from the list.');
+  const st = S.settings(ctx.gid);
+  if (key === 'gameRoles' || key === 'gameStaffChannels') {
+    if (!GAMES[game]) return no('invalid', 'Pick a game.');
+    const map = (st[key] ??= {});
+    if ((map[game] ?? null) === v) return { ok: true, unchanged: true };
+    if (v) map[game] = v; else delete map[game];
+  } else {
+    if ((st[key] ?? null) === v) return { ok: true, unchanged: true };
+    if (v) st[key] = v; else delete st[key];
+  }
+  store.save();
+  return { ok: true };
+}
+
 module.exports = {
-  rev, rosterRev, sessionRev, teamRev, appFlags, NOTE_TAGS, criteria, REMIND_GAP,
-  setApp, closePending, addNote, saveEvaluation, setCriteria, addHandover,
+  rev, rosterRev, sessionRev, teamRev, appFlags, NOTE_TAGS, criteria, REMIND_GAP, isId,
+  setApp, closePending, addNote, editNote, saveEvaluation, setCriteria, addHandover, setStandby, setAway, setGameStaff, approveTeam, setOnboarding,
   bulkPreview, bulkRun,
   readSessionFields, createSession, editSession, cancelSession, startSession, endSession, setSessionManagers, invite, cancelInvite, remindPending, checkIn, checkInWaiting, voiceOf, moveMember,
   newGame, setRoster, discardRoster, publishGame, gameVoice, finishGame, cancelGame, setGameTime,
   createTeam, editTeam, deleteTeam, placeMember, setMember, setAnnouncementText, linkExisting,
   publish, resumeOrRepair, stopPublish, dismissRole, editRound, setApplications,
+  createRound, copyRound, createTestRound, testTools, cleanTestRound, setSetup, SETUP_KEYS,
 };

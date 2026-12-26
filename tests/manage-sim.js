@@ -1,4 +1,4 @@
-// ═══ Tryout Manager dashboard (2.2): the manager API against a real HTTP server and a fake Discord ═══
+// ═══ Tryout Manager dashboard (2.2 + 2.3): the manager API against a real HTTP server and a fake Discord ═══
 // Run with:  node tests/manage-sim.js     (temporary data folder, never touches data/, no network)
 // Covers: the page and its security headers, sign-in and expired/forged sessions, who may see what (applicants and
 // members get nothing, Tryout Managers only their games, admins everything, admin-only actions), CSRF + Origin +
@@ -84,14 +84,24 @@ const reset = () => { MA._hits.clear(); MA._memberCache.clear(); };
     check(r.headers['x-frame-options'] === 'DENY' && r.headers['x-content-type-options'] === 'nosniff', 'security headers missing');
     const red = await call('GET', '/manage/tryouts', { origin: null });
     check(red.status === 302 && red.headers.location === '/manage/tryouts/', 'no redirect to the trailing slash');
-    const js = await call('GET', '/manage/tryouts/app.js', { origin: null, headers: { 'Accept-Encoding': 'gzip' } });
-    check(js.status === 200 && /text\/javascript/.test(js.headers['content-type']) && js.text.includes('Tryout Manager') && js.headers['content-encoding'] === 'gzip', 'app.js not served (gzipped)');
-    check(!/innerHTML|insertAdjacentHTML|eval\(|new Function/.test(js.text), 'app.js uses HTML injection or eval');
+    // 2.3: the page is split into scripts; every one index.html loads is served (gzipped) and none injects HTML or evals
+    const srcs = [...r.text.matchAll(/<script src="([^"?]+)\?v=/g)].map((m) => m[1]);
+    check(srcs.length >= 10 && srcs[0].endsWith('/js/core.js') && srcs.at(-1).endsWith('/js/main.js'), 'index.html does not load the split scripts in order');
+    for (const src of srcs) {
+      const js = await call('GET', src, { origin: null, headers: { 'Accept-Encoding': 'gzip' } });
+      check(js.status === 200 && /text\/javascript/.test(js.headers['content-type']) && js.text.includes('Tryout Manager') && (js.text.length < 1200 || js.headers['content-encoding'] === 'gzip'), `${src} not served (gzipped)`);
+      check(!/innerHTML|insertAdjacentHTML|eval\(|new Function/.test(js.text), `${src} uses HTML injection or eval`);
+      check(js.headers.etag && (await call('GET', src, { origin: null, headers: { 'If-None-Match': js.headers.etag } })).status === 304, `${src}: no revalidation`);
+    }
+    const ic = await call('GET', '/manage/tryouts/assets/role-top.png', { origin: null });
+    check(ic.status === 200 && /image\/png/.test(ic.headers['content-type']), 'role icon not served');
+    check((await call('GET', '/manage/tryouts/assets/..%2Fbot.env', { origin: null })).status === 404, 'asset traversal');
+    check((await call('GET', '/manage/tryouts/js/../../manage-api.js', { origin: null })).status === 404, 'script traversal');
     const css = await call('GET', '/manage/tryouts/app.css', { origin: null });
     check(css.status === 200 && /text\/css/.test(css.headers['content-type']), 'app.css not served');
     check((await call('GET', '/manage/tryouts/../../store.js', { origin: null })).status === 404, 'path traversal');
     check((await call('GET', '/manage/tryouts/secret.json', { origin: null })).status === 404, 'unknown file served');
-    report.push('page: served with strict CSP, no framing, gzip; only app.js/app.css; no HTML injection or eval in the script ✓');
+    report.push('page: served with strict CSP, no framing, gzip; only the listed scripts, styles and icons; no HTML injection or eval in any script ✓');
   });
 
   await step('who may see what', async () => {
@@ -354,6 +364,107 @@ const reset = () => { MA._hits.clear(); MA._memberCache.clear(); };
     report.push('exports: managers get the spreadsheet without observations · internal export admin-only and logged · needs the page token · other games refused ✓');
   });
 
+  await step('2.3: reviewers, notes, sessions, games, teams', async () => {
+    reset();
+    const u = uids.find((x) => c.apps[x].status === 'submitted');
+    const f0 = A.appFlags(c.apps[u]);
+    const rv = await act(IDS.LOL, c.id, 'app.set', { uid: u, set: { reviewer: IDS.LOL2, followUp: 'Ask about Thursdays', reserve: true }, expect: { reviewer: f0.reviewer, followUp: f0.followUp, reserve: f0.reserve } });
+    check(rv.status === 200 && c.apps[u].reviewer === IDS.LOL2 && c.apps[u].followUp?.text === 'Ask about Thursdays' && c.apps[u].reserve?.by === IDS.LOL, `reviewer / follow-up / reserve not saved (${rv.status} ${rv.json?.error})`);
+    const rv2 = await act(IDS.LOL, c.id, 'app.set', { uid: u, set: { reviewer: IDS.LOL }, expect: { reviewer: null } });
+    check(rv2.status === 409 && c.apps[u].reviewer === IDS.LOL2, 'taking a review someone else took meanwhile was not refused');
+    check((await act(IDS.LOL, c.id, 'app.set', { uid: u, set: { reviewer: 'not-an-id' }, expect: { reviewer: IDS.LOL2 } })).status === 400 || c.apps[u].reviewer === IDS.LOL2, 'a reviewer that is not a Discord id was accepted');
+    // observations: a recommendation with the note; corrections keep the old text; only the author (or an admin) may correct
+    const n = await act(IDS.LOL, c.id, 'app.note', { uid: u, text: 'Sharp laning', tags: ['Mechanics'], rec: 'competitive' });
+    const note = c.apps[u].notes.at(-1);
+    check(n.status === 200 && note.rec === 'competitive', 'suggestion with an observation not saved');
+    const id = note.id ?? `${note.at}`;
+    check((await act(IDS.LOL2, c.id, 'app.noteEdit', { uid: u, id, text: 'Rewritten by someone else' })).status === 403 && note.text === 'Sharp laning', 'another manager corrected someone else\'s observation');
+    const ed = await act(IDS.LOL, c.id, 'app.noteEdit', { uid: u, id, text: 'Sharp laning, weak teamfights' });
+    check(ed.status === 200 && note.text === 'Sharp laning, weak teamfights' && note.edits?.[0]?.text === 'Sharp laning' && note.editedAt, 'correcting an observation lost its history');
+    check((await act(IDS.ADMIN, c.id, 'app.noteEdit', { uid: u, id, tags: ['Mechanics', 'Teamwork'] })).status === 200 && note.edits.length === 2, 'an admin could not correct an observation');
+    const snap = await call('GET', `${M}/rounds/${c.id}`, { uid: IDS.LOL });
+    const row = snap.json.apps.find((x) => x.uid === u);
+    check(row?.reviewer === IDS.LOL2 && row.followUp?.text && row.reserve && Number.isFinite(snap.json.seq) && Number.isFinite(snap.json.boot), 'snapshot misses 2.3 fields (reviewer, follow-up, reserve, seq/boot)');
+    // sessions: standby, away, names and capacity
+    const sb = uids.find((x) => c.apps[x].status === 'reviewed' && !s1.invites[x]);
+    check((await act(IDS.LOL, c.id, 'session.standby', { sid: s1.id, uid: sb })).status === 200 && s1.standby?.includes(sb), 'standby not saved');
+    check((await act(IDS.LOL, c.id, 'session.standby', { sid: s1.id, uid: sb, on: false })).status === 200 && !s1.standby.includes(sb), 'standby not removed');
+    const ci = Object.keys(s1.checkedIn)[0];
+    check((await act(IDS.LOL, c.id, 'session.away', { sid: s1.id, uid: ci })).status === 200 && s1.away?.[ci], 'away not saved');
+    check((await act(IDS.LOL, c.id, 'session.away', { sid: s1.id, uid: sb })).status === 400, 'a player who is not checked in was marked away');
+    await act(IDS.LOL, c.id, 'session.away', { sid: s1.id, uid: ci, on: false });
+    const ns = await act(IDS.LOL, c.id, 'session.create', { fields: { name: 'Mid laners only', capacity: 20, start: s2.start + 86_400_000 * 3, end: s2.end + 86_400_000 * 3 } });
+    const made = Object.values(c.sessions).find((x) => x.name === 'Mid laners only');
+    check(ns.status === 200 && made?.capacity === 20, `session name / capacity not saved (${ns.status} ${ns.json?.error})`);
+    // games: who runs or watches it
+    check((await act(IDS.LOL, c.id, 'game.staff', { sid: s1.id, no: 3, uids: [IDS.LOL, IDS.LOL2, 'junk'] })).status === 200 && JSON.stringify(s1.games['3'].staff) === JSON.stringify([IDS.LOL, IDS.LOL2]), 'game staff not saved (or junk kept)');
+    // teams: approving a roster is recorded with who and when; it is a mark, never a placement
+    const members = JSON.stringify(c.teams.t1.members);
+    check((await act(IDS.LOL, c.id, 'team.approve', { tid: 't1' })).status === 200 && c.teams.t1.approved?.by === IDS.LOL && JSON.stringify(c.teams.t1.members) === members, 'team approval not saved, or it changed the roster');
+    check((await act(IDS.LOL, c.id, 'team.onboard', { tid: 't1', fields: { membership: true } })).status === 409, 'onboarding accepted before the announcement');
+    // test tools only on test rounds
+    check((await act(IDS.LOL, c.id, 'test.tools', { what: 'fakes', n: 5 })).status === 400 && Object.keys(c.apps).length === 150, 'test tools ran on a real round');
+    // empty exports export nobody (2.2 exported everyone)
+    const tL = tok(IDS.LOL); const csrfL = Auth.csrfFor(Auth.verify(tL));
+    const ex0 = await call('GET', `${M}/rounds/${c.id}/export.csv?pick=list&uids=&t=${csrfL}`, { cookie: tL, origin: null });
+    check(ex0.status === 400 && /nobody/i.test(ex0.json?.error ?? ''), `an export with no rows exported something (${ex0.status})`);
+    const ex2 = await call('GET', `${M}/rounds/${c.id}/export.csv?pick=list&uids=${uids.slice(0, 2).join(',')}&t=${csrfL}`, { cookie: tL, origin: null });
+    check(ex2.status === 200 && ex2.text.trim().split('\n').length === 3, `exporting 2 picked applicants gave ${ex2.text.trim().split('\n').length - 1} rows`);
+    report.push('2.3 actions: reviewer / follow-up / reserve (with conflicts) · suggestion with a note · corrections keep history, author or admin only · standby, away, session name + capacity · game staff · team approval never moves players · onboarding only after the announcement · test tools refuse real rounds · empty export refused ✓');
+  });
+
+  await step('2.3: Admin area, all games, setup', async () => {
+    reset();
+    check((await call('GET', `${M}/overview`, { uid: IDS.LOL })).status === 403, 'a game manager got the all-games overview');
+    const ov = await call('GET', `${M}/overview`, { uid: IDS.ADMIN });
+    check(ov.status === 200 && ov.json.rounds.some((r) => r.id === c.id) && ov.json.rounds.some((r) => r.id === val.id), 'all-games overview misses a round');
+    const ad = await call('GET', `${M}/admin`, { uid: IDS.LOL });
+    check(ad.status === 200 && ad.json.setup === null && ad.json.managers === null && ad.json.games.every((g) => g.key === 'lol'), 'a game manager sees setup, managers or other games in Admin');
+    check((await call('GET', `${M}/admin/resources`, { uid: IDS.LOL })).status === 403, 'a game manager could list roles and channels');
+    const aa = (uid, op, body, o = {}) => call('POST', `${M}/admin/action?op=${op}`, { uid, body, key: o.key ?? `k${++keyN}` });
+    const before = Object.keys(St.rec('G').campaigns).length;
+    check((await aa(IDS.LOL, 'round.create', { game: 'val', name: 'Not mine' })).status === 403, 'a LoL manager created a Valorant round');
+    check((await aa(IDS.LOL, 'round.create', { game: 'lol', name: '' })).status === 400, 'a round without a name was created');
+    const [r1, r2] = await Promise.all([aa(IDS.LOL, 'round.create', { game: 'lol', name: 'Autumn 2027' }, { key: 'same-round' }), aa(IDS.LOL, 'round.create', { game: 'lol', name: 'Autumn 2027' }, { key: 'same-round' })]);
+    const made = St.campaign('G', r1.json?.cid);
+    check(r1.status === 200 && r2.status === 200 && ['draft', 'closed'].includes(made?.status), `new round not created closed (${r1.status} ${made?.status})`);
+    check(Object.keys(St.rec('G').campaigns).length === before + 1, 'a double-clicked "Create round" made two rounds');
+    check(made && !Object.keys(made.apps ?? {}).length, 'a new round has applicants');
+    const cp = await aa(IDS.LOL, 'round.copy', { from: c.id, name: 'Spring 2028' });
+    const copy = St.campaign('G', cp.json?.cid);
+    check(cp.status === 200 && copy && copy.requirements === c.requirements && !Object.keys(copy.apps ?? {}).length && !Object.keys(copy.sessions ?? {}).length, 'copying a round copied applicants or sessions, or lost its texts');
+    check((await aa(IDS.VAL, 'round.copy', { from: c.id })).status === 403, 'a Valorant manager copied a LoL round');
+    // test rounds: fictional applicants only, tools work, nothing real is touched
+    const real = JSON.stringify(c.apps);
+    const tr = await aa(IDS.LOL, 'test.create', { game: 'lol', size: 80 });
+    const test = St.campaign('G', tr.json?.cid);
+    check(tr.status === 200 && test?.test && Object.keys(test.apps).length >= 80 && Object.keys(test.apps).every((x) => St.isFake(x)), `test round wrong (${tr.status} ${tr.json?.error} ${Object.keys(test?.apps ?? {}).length})`);
+    check((await act(IDS.LOL, test.id, 'test.tools', { what: 'fakes', n: 20 })).status === 200 && Object.keys(test.apps).length >= 100, 'adding fake applicants failed');
+    check(JSON.stringify(c.apps) === real, 'making a test round changed the real round');
+    check((await aa(IDS.LOL, 'test.clean', { cid: c.id })).status === 400, 'clean-up accepted a real round');
+    const cl = await aa(IDS.LOL, 'test.clean', { cid: test.id });
+    check(cl.status === 200 && !St.campaign('G', test.id), `test round not cleaned up (${cl.status} ${cl.json?.error})`);
+    // setup: admins only, ids only
+    check((await aa(IDS.LOL, 'setup.set', { key: 'announceChannelId', value: '60000000000000001' })).status === 403, 'a game manager changed the setup');
+    check((await aa(IDS.ADMIN, 'setup.set', { key: 'botToken', value: 'x' })).status === 400, 'an unknown setup key was accepted');
+    check((await aa(IDS.ADMIN, 'setup.set', { key: 'announceChannelId', value: '<script>' })).status === 400, 'a setup value that is not an id was accepted');
+    const old = St.settings('G').announceChannelId;
+    check((await aa(IDS.ADMIN, 'setup.set', { key: 'announceChannelId', value: '60000000000000001' })).status === 200 && St.settings('G').announceChannelId === '60000000000000001', 'admin setup change not saved');
+    if (old) St.settings('G').announceChannelId = old; else delete St.settings('G').announceChannelId;
+    for (const x of [made, copy]) if (x) delete St.rec('G').campaigns[x.id];
+    store.save();
+    report.push('Admin: all-games overview and Discord setup for admins only · managers create/copy rounds only for their games (closed, no applicants, double click → one round) · test rounds hold fictional applicants only and clean up; real rounds refused · setup accepts known keys and ids only ✓');
+  });
+
+  await step('a bot restart: snapshot order', async () => {
+    reset();
+    const a = await call('GET', `${M}/rounds/${c.id}`, { uid: IDS.LOL });
+    A.addHandover({ client: D.client, gid: 'G', by: IDS.LOL2, source: 'discord' }, c, 'seq check');
+    const b = await call('GET', `${M}/rounds/${c.id}`, { uid: IDS.LOL });
+    check(b.json.seq > a.json.seq && b.json.boot === a.json.boot, 'snapshots are not ordered (seq did not grow)');
+    report.push('snapshots carry a change counter and the bot start time, so the dashboard never shows an older answer over a newer one ✓');
+  });
+
   await step('publication through the dashboard', async () => {
     reset();
     // a small clean round: two teams with five players each
@@ -379,7 +490,12 @@ const reset = () => { MA._hits.clear(); MA._memberCache.clear(); };
     check(Boolean(r.announcement?.publishedAt), 'round not marked as published');
     const after = await act(IDS.ADMIN, r.id, 'team.place', { uid: ids[0], to: null, from: ta.id });
     check(after.status === 409 || after.status === 400, 'rosters changed after the announcement');
-    report.push('publication: needs the typed round name · pre-flight and workspace (teams, results, channels) · two presses at once publish once · rosters locked afterwards ✓');
+    check(r.announcement?.preflightAt && r.announcement.preflightBy === IDS.ADMIN, 'pre-flight check time not stored');
+    const ob = await act(IDS.ADMIN, r.id, 'team.onboard', { tid: ta.id, uid: ids[0], fields: { membership: true, roleOk: true } });
+    check(ob.status === 200 && r.teams[ta.id].onboard?.[ids[0]]?.membership && r.teams[ta.id].onboard[ids[0]].by === IDS.ADMIN, 'onboarding not saved after the announcement');
+    check((await act(IDS.ADMIN, r.id, 'team.onboard', { tid: ta.id, uid: ids[7], fields: { membership: true } })).status === 400, 'onboarding accepted for a player on another team');
+    check((await act(IDS.ADMIN, r.id, 'team.onboard', { tid: tb.id, fields: { league: true, note: 'Registered for Telialigaen' } })).status === 200 && r.teams[tb.id].onboardTeam?.league, 'team onboarding not saved');
+    report.push('publication: needs the typed round name · pre-flight (time kept) and workspace (teams, results, channels) · two presses at once publish once · rosters locked afterwards · onboarding per player and team afterwards ✓');
   });
 
   await step('Discord panels link to the dashboard', async () => {
