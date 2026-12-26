@@ -305,6 +305,12 @@ function addUpdate(a, text) {
 }
 
 /** Logs a recruitment action for managers (kept per campaign, last 200). */
+/** 2.3: remember who reviewed an application and when (shown as review history on the dashboard). */
+function noteReview(a, by) {
+  if (!a || !by) return;
+  (a.reviews ??= []).push({ by, at: Date.now() });
+  if (a.reviews.length > 20) a.reviews.splice(0, a.reviews.length - 20);
+}
 function history(c, by, text) {
   (c.log ??= []).push({ at: Date.now(), by, text: String(text).slice(0, 200) });
   if (c.log.length > 200) c.log.splice(0, c.log.length - 200);
@@ -312,7 +318,7 @@ function history(c, by, text) {
 
 module.exports = {
   TRACKS, COMMITMENT, DAYS, REC, CAMPAIGN_STATUS, SOURCE, FAQ, OUTCOME,
-  rec, settings, managersChannel, campaign, newCampaign, campaigns, publicCampaigns, acceptsApplications,
+  rec, noteReview, settings, managersChannel, campaign, newCampaign, campaigns, publicCampaigns, acceptsApplications,
   FAKE_PREFIX, fakeId, isFake, reachable,
   hasRole, isAdmin, isManager, managedGames, canManageCampaign,
   activeApps, wantsCompetitive, wantsCommunity, invitesOf, currentInvite, trialsOf, teamOf, stage, applicantStage, outcomeOf, activeGamesOf, counts,

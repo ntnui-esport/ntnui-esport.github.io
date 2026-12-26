@@ -69,7 +69,7 @@ student networks), 40 writes/min per person, 20 sign-ins/min per address.
 
 ## Manager API (2.2.0, the Tryout Manager Dashboard)
 
-Page: `GET /manage/tryouts/` (+ `app.js`, `app.css`, strict CSP, no inline scripts). Base: `<RECRUIT_PUBLIC_URL>/api/manage/v1`.
+Page: `GET /manage/tryouts/` (+ `js/*.js`, `app.css`, strict CSP, no inline scripts). Base: `<RECRUIT_PUBLIC_URL>/api/manage/v1`.
 Same sign-in and `ntr_s` cookie as above (`/api/recruit/v1/auth/login?return=<dashboard url>`). Every request checks,
 on the server, that the person is still on the Discord server and has a manager role (cached briefly); a manager only
 gets rounds of the games they manage. Admins (Recruitment Admin role or board role) get all rounds.
@@ -91,6 +91,23 @@ session.cancel session.start session.repair session.end session.managers session
 session.checkin session.checkinWaiting session.move game.new game.roster game.discard game.publish game.voice
 game.finish game.cancel game.time team.create team.edit team.delete team.place team.member team.text` and, admins only,
 `team.link pub.preflight pub.publish pub.resume pub.stop pub.dismiss round.edit round.applications settings.criteria`.
+
+### Added in 2.3.0
+
+| Request | |
+|---|---|
+| `GET /manage/tryouts/js/<file>.js` · `GET /manage/tryouts/assets/<name>` | The page is split into classic scripts (listed in `index.html`, ETag + 304). Game and LoL role icons. Only listed files are served. |
+| `GET /overview` | Admins only: every round of every game (`crossOverview`). |
+| `GET /admin` · `GET /admin/resources` | Admin area: rounds the person may manage; `setup` and `managers` only for admins. Roles and channels to pick (admins). |
+| `POST /admin/action?op=<op>` | `round.create round.copy test.create test.clean` (managers, for their own games) and `setup.set` (admins). Same CSRF / Origin / Idempotency-Key rules. |
+| `GET /rounds/:cid` | Now also `seq` (change counter) and `boot` (bot start time): the page ignores an answer older than the one it shows. |
+| `GET /export.csv?...&pick=list&uids=` | An empty `uids` list answers 400 ("There is nobody to export with these filters"); it never falls back to everyone. |
+
+New round ops: `app.noteEdit` (author or admin; evaluations can't be edited; the old text is kept in `edits`),
+`session.standby session.away game.staff team.approve team.onboard` (onboarding only after the announcement) and
+`test.tools` (test rounds only). `app.set` also takes `reviewer`, `followUp`, `reserve` and `evalDone`; `app.note` takes
+`rec` (a suggestion stored with the note). `session.create/edit` take `name` and `capacity`. None of them place, rank or
+reject anyone.
 
 Every change needs `X-CSRF-Token`, an allowed `Origin`, JSON, and should send `Idempotency-Key` (a retry with the same
 key gets the first answer, nothing runs twice). Stale `rev` → 409 `conflict` with the current data. Limits: 900

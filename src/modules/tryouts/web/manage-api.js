@@ -156,14 +156,42 @@ function file(name) {
   if (!fileCache.has(name)) fileCache.set(name, fs.readFileSync(path.join(DIR, name)));
   return fileCache.get(name);
 }
+// 2.3: the page is split into several scripts (manage/js/…, loaded in order by index.html) and uses the bot's own game
+// and role icons. Only files in these lists are ever served (no paths from the browser reach the disk).
+const SCRIPTS = (() => {
+  const out = new Set();
+  for (const sub of ['js', 'js/views']) { try { for (const f of fs.readdirSync(path.join(DIR, sub))) if (/^[a-z0-9-]+\.js$/.test(f)) out.add(`${sub}/${f}`); } catch { /* none */ } }
+  return out;
+})();
+const ASSET_DIR = path.join(__dirname, '..', '..', '..', '..', 'assets');
+const ASSETS = {
+  'game-lol.png': 'emojis/game_lol.png', 'game-val.png': 'emojis/game_val.png', 'game-ow.png': 'emojis/game_ow.png',
+  'role-top.png': 'emojis/lol_top.png', 'role-jungle.png': 'emojis/lol_jungle.png', 'role-mid.png': 'emojis/lol_mid.png', 'role-adc.png': 'emojis/lol_adc.png', 'role-support.png': 'emojis/lol_support.png', 'role-fill.png': 'emojis/lol_fill.png',
+  'banner-lol.jpg': 'banners/banner-recruit-lol.jpg', 'banner-val.jpg': 'banners/banner-recruit-val.jpg', 'banner-cs2.jpg': 'banners/banner-recruit-cs2.jpg', 'banner-ow.jpg': 'banners/banner-recruit-ow.jpg', 'banner-dl.jpg': 'banners/banner-recruit-deadlock.jpg',
+};
+const assetCache = new Map();
+function asset(name) {
+  if (!ASSETS[name]) return null;
+  if (!assetCache.has(name)) { try { assetCache.set(name, fs.readFileSync(path.join(ASSET_DIR, ASSETS[name]))); } catch { assetCache.set(name, null); } }
+  return assetCache.get(name);
+}
 const VERSION = (() => { try { return require('../../../../package.json').version; } catch { return 'dev'; } })();
 
 // ── Actions: who may run what ────────────────────────────────
 // level: manager (anyone who manages the round's game) · admin (Recruitment Admins and the board)
 // fresh: re-check the person's Discord roles right now (not from the 20-second cache) before running it
+// Admin area (not tied to one round). manager = may run it for the games they manage; admin = Recruitment Admins.
+const ADMIN_OPS = {
+  'round.create': { run: (x, b) => A.createRound(x, b) },
+  'round.copy': { run: (x, b, gid) => A.copyRound(x, S.campaign(gid, String(b.from ?? '')), b) },
+  'test.create': { run: (x, b) => A.createTestRound(x, String(b.game ?? ''), b.size) },
+  'test.clean': { run: (x, b, gid) => A.cleanTestRound(x, S.campaign(gid, String(b.cid ?? ''))), fresh: true },
+  'setup.set': { run: (x, b) => A.setSetup(x, String(b.key ?? ''), b.game ?? null, b.value ?? null), level: 'admin', fresh: true },
+};
 const OPS = {
   'app.set': { run: (x, c, b) => A.setApp(x, c, String(b.uid), b.set, b.expect) },
-  'app.note': { run: (x, c, b) => A.addNote(x, c, String(b.uid), { text: b.text, tags: b.tags, sid: b.sid ?? null, gno: b.gno ?? null }) },
+  'app.note': { run: (x, c, b) => A.addNote(x, c, String(b.uid), { text: b.text, tags: b.tags, sid: b.sid ?? null, gno: b.gno ?? null, rec: b.rec ?? null }) },
+  'app.noteEdit': { run: (x, c, b) => A.editNote(x, c, String(b.uid), String(b.id), { text: b.text, tags: b.tags, rec: b.rec }) },
   'app.eval': { run: (x, c, b) => A.saveEvaluation(x, c, String(b.uid), b.values, { sid: b.sid ?? null, gno: b.gno ?? null }) },
   'app.closePending': { run: (x, c, b) => A.closePending(x, c, String(b.uid)), fresh: true },
   handover: { run: (x, c, b) => A.addHandover(x, c, b.text) },
@@ -182,6 +210,9 @@ const OPS = {
   'session.checkin': { run: (x, c, b) => A.checkIn(x, c, String(b.sid), String(b.uid), b.on !== false) },
   'session.checkinWaiting': { run: (x, c, b) => A.checkInWaiting(x, c, String(b.sid)) },
   'session.move': { run: (x, c, b) => A.moveMember(x, c, String(b.sid), String(b.uid), b.target) },
+  'session.standby': { run: (x, c, b) => A.setStandby(x, c, String(b.sid), String(b.uid), b.on !== false) },
+  'session.away': { run: (x, c, b) => A.setAway(x, c, String(b.sid), String(b.uid), b.on !== false) },
+  'game.staff': { run: (x, c, b) => A.setGameStaff(x, c, String(b.sid), b.no, b.uids) },
   'game.new': { run: (x, c, b) => A.newGame(x, c, String(b.sid), { copyFrom: b.copyFrom ?? null }) },
   'game.roster': { run: (x, c, b) => A.setRoster(x, c, String(b.sid), b.no, b.teams, b.base ?? null) },
   'game.discard': { run: (x, c, b) => A.discardRoster(x, c, String(b.sid), b.no) },
@@ -196,8 +227,21 @@ const OPS = {
   'team.place': { run: (x, c, b) => A.placeMember(x, c, String(b.uid), b.to ? String(b.to) : null, 'from' in b ? (b.from ? String(b.from) : null) : undefined, b.fields ?? {}) },
   'team.member': { run: (x, c, b) => A.setMember(x, c, String(b.tid), String(b.uid), b.fields ?? {}) },
   'team.text': { run: (x, c, b) => A.setAnnouncementText(x, c, { intro: b.intro, outro: b.outro }) },
+  'team.approve': { run: (x, c, b) => A.approveTeam(x, c, String(b.tid), b.on !== false) },
+  'team.onboard': { run: (x, c, b) => A.setOnboarding(x, c, String(b.tid), b.uid ? String(b.uid) : null, b.fields ?? {}) },
+  'test.tools': { run: (x, c, b) => A.testTools(x, c, String(b.what), b.n) },
   'team.link': { run: (x, c, b) => A.linkExisting(x, c, String(b.tid), b.kind ?? null, b.id ?? null), level: 'admin', fresh: true },
-  'pub.preflight': { run: async (x, c) => { const r = await require('../publish').preflight(x.client, x.gid, c, null); return { ok: !r.errors.length, errors: r.errors.map((e) => MV.plain(e)), warnings: (r.warnings ?? []).map((e) => MV.plain(e)) }; }, level: 'admin', discord: true },
+  'pub.preflight': {
+    run: async (x, c) => {
+      const r = await require('../publish').preflight(x.client, x.gid, c, null);
+      // remembered, so the final review shows when the last check ran and whether it passed
+      c.announcement ??= {};
+      Object.assign(c.announcement, { preflightAt: Date.now(), preflightOk: !r.errors.length, preflightBy: x.by });
+      store.save();
+      return { ok: !r.errors.length, errors: r.errors.map((e) => MV.plain(e)), warnings: (r.warnings ?? []).map((e) => MV.plain(e)) };
+    },
+    level: 'admin', discord: true,
+  },
   'pub.publish': { run: (x, c, b) => A.publish(x, c, { confirmName: b.confirmName }), level: 'admin', fresh: true },
   'pub.resume': { run: (x, c, b) => A.resumeOrRepair(x, c, { only: b.only ?? null }), level: 'admin', fresh: true },
   'pub.stop': { run: (x, c) => A.stopPublish(x, c), level: 'admin', fresh: true },
@@ -228,8 +272,13 @@ async function handle(req, res, url, env = {}) {
       return send(req, res, 200, file('index.html').toString('utf8').replace(/\{\{V\}\}/g, VERSION), { type: 'text/html; charset=utf-8', cache: 'no-cache', headers: { 'Content-Security-Policy': PAGE_CSP } });
     }
     const name = p.slice(PAGE_PATH.length + 1);
-    const types = { 'app.js': 'text/javascript; charset=utf-8', 'app.css': 'text/css; charset=utf-8' };
-    if (types[name]) return send(req, res, 200, file(name), { type: types[name], cache: 'public, max-age=300' });
+    // scripts and styles: versioned by the bot version (?v=) in index.html; revalidated so an update shows at once
+    const etag = `"${VERSION}"`;
+    const fresh = (type) => (req.headers?.['if-none-match'] === etag ? send(req, res, 304, '', { type, cache: 'no-cache', headers: { ETag: etag } }) : null);
+    if (name === 'app.css') return fresh('text/css; charset=utf-8') ?? send(req, res, 200, file('app.css'), { type: 'text/css; charset=utf-8', cache: 'no-cache', headers: { ETag: etag } });
+    if (SCRIPTS.has(name)) return fresh('text/javascript; charset=utf-8') ?? send(req, res, 200, file(name), { type: 'text/javascript; charset=utf-8', cache: 'no-cache', headers: { ETag: etag } });
+    const m = name.match(/^assets\/([a-z0-9-]+\.(png|jpg))$/);
+    if (m) { const buf = asset(m[1]); if (buf) return send(req, res, 200, buf, { type: m[2] === 'png' ? 'image/png' : 'image/jpeg', cache: 'public, max-age=86400' }); }
     return fail(req, res, 'not_found', 'Not found.');
   }
 
@@ -289,6 +338,45 @@ async function handle(req, res, url, env = {}) {
       });
     }
 
+    // ── all divisions at once (Recruitment Admins) and the Admin area ──
+    if (parts[0] === 'overview' || parts[0] === 'admin') {
+      const fresh = isWrite && ADMIN_OPS[String(url.searchParams.get('op') ?? '')]?.fresh;
+      const mem = await memberOf(client, gid, session.uid, { force: Boolean(fresh) });
+      if (mem.state === 'unknown') return fail(req, res, 'unavailable', 'I can\'t reach Discord right now to check your roles. Nothing was changed: try again in a minute.', { retry: true });
+      const r = rights(gid, mem);
+      if (!r) return fail(req, res, 'forbidden', 'Only Tryout Managers can use the dashboard.');
+      const mine = visibleRounds(gid, r);
+      if (method === 'GET' && parts[0] === 'overview' && parts.length === 1) {
+        if (!r.admin) return fail(req, res, 'forbidden', 'The all-games overview is for Recruitment Admins and the board.');
+        return send(req, res, 200, { rounds: MV.crossOverview(gid, mine.filter((c) => c.status !== 'archived')), now: Date.now() });
+      }
+      if (method === 'GET' && parts[0] === 'admin' && parts.length === 1) {
+        const v = MV.adminView(gid, client, mine);
+        return send(req, res, 200, { ...v, admin: r.admin, games: v.games.filter((g) => r.games.includes(g.key)), setup: r.admin ? v.setup : null, managers: r.admin ? v.managers : null });
+      }
+      if (method === 'GET' && parts[0] === 'admin' && parts[1] === 'resources' && parts.length === 2) {
+        if (!r.admin) return fail(req, res, 'forbidden', 'Only Recruitment Admins can change the setup.');
+        return send(req, res, 200, await resources(client, gid));
+      }
+      if (isWrite && parts[0] === 'admin' && parts[1] === 'action' && parts.length === 2) {
+        const op2 = ADMIN_OPS[String(url.searchParams.get('op') ?? '')];
+        if (!op2) return fail(req, res, 'invalid', 'Unknown action.');
+        if (op2.level === 'admin' && !r.admin) return fail(req, res, 'forbidden', 'Only Recruitment Admins and the board can do that.');
+        if (store.readOnly?.()) return fail(req, res, 'persist', 'The bot is in recovery mode and can\'t save anything right now.');
+        const body = await readJson(req);
+        if (body.error) return send(req, res, body.tooBig ? 413 : 400, { error: body.error, code: 'invalid' });
+        const input = cleanValue(body.body) ?? {};
+        const ctx = { client: Boolean(client?.isReady?.() ?? client) ? client : null, gid, by: session.uid, admin: r.admin, games: r.games, source: 'web' };
+        const key = req.headers?.['idempotency-key'];
+        const out = await once(session.uid, key ? `admin|${url.searchParams.get('op')}|${key}` : null, async () => {
+          const result = await op2.run(ctx, input, gid);
+          return { status: result?.error ? (STATUS[result.code] ?? 400) : 200, body: result ?? { ok: true } };
+        });
+        return send(req, res, out.status, out.body);
+      }
+      return fail(req, res, 'not_found', 'Not found.');
+    }
+
     if (parts[0] !== 'rounds' || !parts[1]) return fail(req, res, 'not_found', 'Not found.');
     const c = S.campaign(gid, parts[1]);
     const op = isWrite && parts[2] === 'action' ? OPS[String(url.searchParams.get('op') ?? '')] : null;
@@ -332,8 +420,12 @@ async function handle(req, res, url, env = {}) {
       const scope = url.searchParams.get('scope') ?? 'all';
       const internal = scope === 'internal' || url.searchParams.get('internal') === '1';
       if (internal && !r.admin) return fail(req, res, 'forbidden', 'Only Recruitment Admins and the board can export internal observations.');
+      // scope=list: exactly the applicants listed (a filtered view or a selection). An empty list exports nobody: it
+      // never falls back to "everyone" (2.3 fix).
+      const listed = url.searchParams.has('uids') || url.searchParams.get('pick') === 'list';
       const wanted = String(url.searchParams.get('uids') ?? '').split(',').filter(Boolean);
-      const list = (wanted.length ? wanted.map((u) => c.apps[u]).filter(Boolean) : Object.values(c.apps).filter((a) => a.status !== 'withdrawn'));
+      if (listed && !wanted.length) return fail(req, res, 'invalid', 'There is nobody to export with these filters.');
+      const list = (listed ? wanted.map((u) => c.apps[u]).filter(Boolean) : Object.values(c.apps).filter((a) => a.status !== 'withdrawn'));
       const text = csv.toCsv(require('../export').rows(c, list, { internal }));
       S.history(c, session.uid, `exported ${list.length} applications from the dashboard${internal ? ' (with internal observations)' : ''}`);
       store.save();
@@ -394,4 +486,4 @@ function dashboardUrl(hash = '') {
   return base ? `${base}${PAGE_PATH}/${hash ? `#${hash}` : ''}` : null;
 }
 
-module.exports = { handle, dashboardUrl, PREFIX, PAGE_PATH, OPS, _hits: hits, _memberCache: memberCache, _waiters: waiters, _done: done, cleanValue };
+module.exports = { handle, dashboardUrl, PREFIX, PAGE_PATH, OPS, ADMIN_OPS, SCRIPTS, _hits: hits, _memberCache: memberCache, _waiters: waiters, _done: done, cleanValue };

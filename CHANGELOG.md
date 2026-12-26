@@ -3,6 +3,37 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.3.0 · Tryout Manager Dashboard overhaul (December 2026)
+
+Kez's 2.3 brief. Full report, test results, known limitations and deployment steps: docs/RELEASE-2.3.0.md.
+Guide: docs/MANAGER-DASHBOARD.md. No `npm install`, no `npm run deploy`.
+
+Fixes
+- Unsaved notes and lobby drafts now belong to their round and their player / game: they never show up in another
+  round, and a lobby change made just before leaving the game is still saved.
+- Filters are kept per round. Switching rounds clears the selection, the open lobby and the picked player.
+- An export with zero rows exports nobody (2.2 exported everyone). Selected people hidden by a filter are pointed out.
+- Confirm dialogs always close cleanly (Esc, ✕, Cancel), and nothing happens.
+- Older answers never replace newer ones (also after a bot restart); retries reuse the same one-time key.
+- Write buttons are disabled while offline or while their action runs; "Connected" and "Session live" are separate.
+- Voice information follows the selected session; drag and drop works from the Live Tryouts overview, not only the builder.
+
+New
+- Grouped, collapsible sidebar, round switcher, account menu with Log out, icons instead of emojis, phone menu,
+  keyboard use everywhere (Esc, J/K, arrows, /, Ctrl+Z).
+- Overview that changes with the phase; All games table for admins.
+- Applications: presets, quick filters with counts, separate role 1 / role 2 and current / peak rank filters,
+  reviewer and follow-up, reserve, density, profile drawer with tabs on every page.
+- Sessions: names, capacity, calendar, readiness warnings, standby list, copy, move several, Discord links.
+- Live Tryouts control room (three panels), away status, game staff, waiting time, optional lobby suggestion
+  (a preview only).
+- Evaluations: game workspace (both teams at once), evaluation completed, managers' differing suggestions side by
+  side, corrections with history.
+- Team Formation: League rosters by position, roster approval, reserve and returning tabs, undo, compare selected.
+- Announcement: final review, Discord-style preview, saved-text time; Onboarding tab after publishing.
+- Admin: create or copy rounds, test rounds with fictional applicants, managers, Discord setup.
+- The page is split into modules (`web/manage/js/`). Browser tests run in GitHub Actions.
+
 ## 2.2.1 · Manager Dashboard polish (December 2026)
 
 Kez's feedback on the live dashboard. No `npm install`, no `npm run deploy`.
