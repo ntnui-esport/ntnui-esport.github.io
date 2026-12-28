@@ -16,7 +16,10 @@ One page per group. Everything starts from a panel; you never need to remember c
 4. **Bot Health & Panels → 🧭 Panel Directory**: every panel the bot posted, where it is, whether the bot still has
    permission, and Refresh / Repair / Jump. Repair only appears when a panel was really deleted.
 5. **Setup → ✅ Setup Checklist**: what is set up and what is missing, per area.
-6. Anonymous feedback: **Reply anonymously**, **Mark Handled** (optionally tell the sender, still anonymous), **Reopen**.
+6. **Support panel** (tickets and anonymous feedback in one message): post or move it with Setup → 🧰 **Post the Support
+   Panel**. It updates itself after a bot update. **🧪 Test the Support Panel** shows it privately with working forms;
+   nothing is created, sent or saved.
+7. Anonymous feedback: **Reply anonymously**, **Mark Handled** (optionally tell the sender, still anonymous), **Reopen**.
 
 ## Tryout Managers
 

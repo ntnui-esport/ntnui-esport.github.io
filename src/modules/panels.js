@@ -353,4 +353,4 @@ async function tick(client) {
   for (const gid of store.guildIds()) if (Object.keys(store.guild(gid).panels ?? {}).length) await refresh(client, gid).catch(() => {});
 }
 
-module.exports = { name: 'panels', prefix: 'pn', commands: [], commandNames: [], onButton, tick, entryMessage, hubMessage, placeMessage, placeText, post, refresh, recoverJournal, removeStale, staleList, signature, REFS, PANELS };
+module.exports = { name: 'panels', prefix: 'pn', commands: [], commandNames: [], onButton, tick, entryMessage, hubMessage, placeMessage, placeText, post, refresh, recoverJournal, addStale, removeStale, staleList, signature, REFS, PANELS };

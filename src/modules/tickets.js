@@ -1,5 +1,6 @@
 // ─── 2. Ticket system ───────────────────────────────────────
-// Panel embed with one green button per ticket type. Clicking a button opens a
+// The public support panel has one button per ticket type, plus anonymous feedback
+// (feedback.js) in the same message. Clicking a ticket button opens a
 // short form, then creates a private channel only the member + staff (or only the
 // board, for board-only types like Applications) can see. Staff can claim and
 // close tickets; the board can verify members (gives the member role). A
@@ -8,18 +9,22 @@
 const {
   SlashCommandBuilder, PermissionFlagsBits, ChannelType, EmbedBuilder, ActionRowBuilder,
   ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, MessageFlags,
-  AttachmentBuilder, StringSelectMenuBuilder,
+  AttachmentBuilder, StringSelectMenuBuilder, ContainerBuilder, SectionBuilder, TextDisplayBuilder, SeparatorBuilder,
+  SeparatorSpacingSize, MediaGalleryBuilder, MediaGalleryItemBuilder,
 } = require('discord.js');
 const store = require('../store');
 const { colors, tickets: cfg } = require('../config');
-const { ok, fail, respond, chunk } = require('../util/embeds');
-const { bannerFor } = require('../util/brand');
+const { ok, fail, respond } = require('../util/embeds');
+const { ownBanner } = require('../util/brand');
+const { emoji, custom, synced } = require('../util/emojis');
+const { withLock } = require('../util/lock');
+const Dc = require('../util/dc');
 
 const P = PermissionFlagsBits;
 const CLOSE_REASONS = [['resolved', 'Resolved', '✅'], ['answered', 'Question answered', '💬'], ['noreply', 'No reply from the member', '⏳'], ['duplicate', 'Duplicate ticket', '📑'], ['other', 'Other (type a reason)', '✏️']];
 /** Update the ticket card on the message the button is on (falls back to an ephemeral confirmation). */
 async function updateCard(i, ticket, type) {
-  return i.update({ embeds: [ticketEmbed(ticket, type)], components: ticketButtons(ticket, type) }).catch(() => i.deferUpdate?.().catch(() => {}));
+  return i.update(ticketCard(ticket, type)).catch(() => i.deferUpdate?.().catch(() => {}));
 }
 
 // ── 2.0: the staff ticket inbox (Board Panel → Members & Support, and the Board Inbox) ──
@@ -47,6 +52,8 @@ function inboxScreen(gid, viewer, filter = 'all') {
 const typeById = (id) => cfg.types.find((t) => t.id === id) ?? cfg.types[0];
 const pad = (n) => String(n).padStart(4, '0');
 const membership = () => require('./membership');
+const Pn = () => require('./panels');
+const feedbackOn = (gid) => require('./feedback').isOn(gid);
 /** With automatic checks on, the Membership Verification button checks NTNUI right away instead of opening a ticket. */
 const autoVerify = (t) => t.id === 'verify' && membership().enabled();
 
@@ -60,21 +67,117 @@ function isStaff(member, settings, boardOnly) {
   return Boolean(!boardOnly && settings.staffRoleId && member.roles.cache.has(settings.staffRoleId));
 }
 
-// ── Panel ───────────────────────────────────────────────────
-function panelMessage(guild) {
-  const sections = cfg.types.filter((t) => !t.hidden).map((t) => `### ${t.emoji} ${t.label}\n${(autoVerify(t) && t.autoDescription) || t.description}`).join('\n\n');
-  const embed = new EmbedBuilder()
-    .setColor(colors.ticket)
-    .setTitle(cfg.panelTitle)
-    .setDescription(`${cfg.panelIntro}\n\n## Support Types:\n${sections}`)
-    .setImage(bannerFor('support'))
-    .setFooter({ text: cfg.panelFooter ?? `${guild.name} • Support`, iconURL: guild.iconURL() ?? undefined });
+// ── The public support panel (2.4) ──────────────────────────
+// One message, two boxes: tickets (a line and a button per type) and anonymous feedback (only when it's set up).
+const LOOK = 1; // raise this when the layout below changes: posted panels then update themselves after a restart
+const icon = (name, fallback) => (name ? emoji(name, fallback) : fallback);
+function panelMessage(guild, { test = false } = {}) {
+  const gid = guild.id;
+  const box = (accent, kind, alt) => {
+    const c = new ContainerBuilder().setAccentColor(accent);
+    const picture = ownBanner(kind);
+    if (picture) c.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(picture).setDescription(alt)));
+    return c;
+  };
+  const text = (content) => new TextDisplayBuilder().setContent(content);
+  const line = (content, id, label, style) => new SectionBuilder().addTextDisplayComponents(text(content))
+    .setButtonAccessory(new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style));
 
-  const buttons = cfg.types.filter((t) => !t.hidden).map((t) =>
-    new ButtonBuilder().setCustomId(`ticket:open:${t.id}`).setLabel(t.label).setEmoji(t.emoji).setStyle(ButtonStyle.Primary));
-  const rows = chunk(buttons, 5).map((b) => new ActionRowBuilder().addComponents(b));
-  return { embeds: [embed], components: rows };
+  const help = box(colors.support, 'support', 'How can we help?')
+    .addTextDisplayComponents(text(`## 🎫 ${cfg.panelTitle}\n${cfg.panelIntro}`))
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  for (const t of cfg.types.filter((x) => !x.hidden)) {
+    help.addSectionComponents(line(`### ${icon(t.icon, t.emoji)} ${t.panelLabel ?? t.label}\n${(autoVerify(t) && t.autoShort) || t.short}`,
+      `ticket:${test ? 'try' : 'open'}:${t.id}`, t.button, ButtonStyle.Primary));
+  }
+  help.addTextDisplayComponents(text(`-# ${cfg.panelFooter}`));
+
+  const boxes = [help];
+  if (feedbackOn(gid)) {
+    boxes.push(box(colors.feedback, 'feedback', 'Speak freely, no name attached')
+      .addTextDisplayComponents(text(`### ${icon('sup_anon', '📬')} ${cfg.feedbackTitle}\n${cfg.feedbackText}\n-# ${cfg.feedbackNote}`))
+      .addActionRowComponents(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(test ? 'fb:try' : 'fb:open').setLabel(cfg.feedbackButton).setEmoji('✉️').setStyle(ButtonStyle.Secondary))));
+  }
+  return { components: boxes, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
+
+/** Everything that changes how the panel looks. A posted panel remembers this; when it differs, tick() updates it. */
+const lookOf = (gid) => [LOOK, feedbackOn(gid) ? 'fb' : '-', membership().enabled() ? 'auto' : '-', custom.sup_general ? 'icons' : '-'].join('|');
+/** Up to date? A panel that already has our icons isn't downgraded because Discord didn't give us the icon list this time. */
+const upToDate = (gid, look) => look === lookOf(gid) || (!custom.sup_general && look === lookOf(gid).replace(/-$/, 'icons'));
+
+/** Post, move or refresh the support panel (never two). The old separate feedback panel is removed once this one shows feedback. */
+async function placePanel(client, guild, channel) {
+  const res = await Pn().placeMessage(client, () => store.guild(guild.id).tickets.panel, channel, panelMessage(guild), { lockKey: `panel:${guild.id}:tickets` });
+  if (res.failed) return res;
+  store.guild(guild.id).tickets.panel = { channelId: channel.id, messageId: res.message.id, updatedAt: Date.now(), look: lookOf(guild.id) };
+  store.save();
+  res.feedbackPanel = await retireFeedbackPanel(client, guild.id);
+  return res;
+}
+
+/** Update the posted panel in place; never posts a new one. → 'ok' | 'none' | 'later' (Discord didn't answer) | 'broken' */
+async function refreshPanel(client, gid) {
+  const state = await withLock(`panel:${gid}:tickets`, async () => {
+    const p = store.guild(gid).tickets.panel;
+    if (!p?.messageId) return 'none';
+    const look = lookOf(gid);
+    const broken = (reason) => { p.broken = { at: Date.now(), reason }; p.look = look; store.save(); return 'broken'; }; // shown in the Panel Directory
+    const oc = await Dc.fetchChannel(client, p.channelId);
+    if (!oc.channel) return oc.error === 'temporary' ? 'later' : broken(oc.error === 'gone' ? 'channel deleted' : 'no access to the channel');
+    try { await oc.channel.messages.edit(p.messageId, panelMessage({ id: gid })); } catch (err) {
+      if (Dc.kind(err) === 'temporary') return 'later';
+      return broken(Dc.isGone(err) ? 'message deleted' : Dc.isDenied(err) ? 'no permission to edit it' : 'can\'t be edited (post it again)');
+    }
+    Object.assign(p, { updatedAt: Date.now(), look });
+    delete p.broken;
+    store.save();
+    return 'ok';
+  });
+  if (state === 'ok') await retireFeedbackPanel(client, gid);
+  return state;
+}
+
+/** Before 2.4 anonymous feedback had its own message. Remove it, but only when the support panel shows the button. */
+async function retireFeedbackPanel(client, gid) {
+  if (!feedbackOn(gid) || !store.guild(gid).feedback?.panel?.messageId) return null;
+  return withLock(`panel:${gid}:feedback`, async () => {
+    const d = store.guild(gid).feedback;
+    const old = d.panel;
+    if (!old?.messageId) return null;
+    const oc = await Dc.fetchChannel(client, old.channelId);
+    let done = oc.error === 'gone';
+    if (oc.channel) { try { await oc.channel.messages.delete(old.messageId); done = true; } catch (err) { done = Dc.isGone(err); } }
+    if (!done) Pn().addStale(gid, { channelId: old.channelId, messageId: old.messageId, name: 'feedback' }); // retried every hour
+    delete d.panel;
+    store.save();
+    return done ? 'removed' : 'left';
+  });
+}
+
+/** 🧪 Test mode: the panel as members see it, privately. Its buttons open the real forms, but nothing is created or sent. */
+function testPanel(guild) {
+  const p = panelMessage(guild, { test: true });
+  const note = `🧪 **Test the support panel.** Only you see this. Try every button: no ticket is made, nobody is pinged and nothing is saved.${feedbackOn(guild.id) ? '' : '\n-# Anonymous feedback is not set up, so it isn\'t shown (🧰 Setup → Set Up Anonymous Feedback).'}`;
+  return { ...p, components: [new TextDisplayBuilder().setContent(note), ...p.components], flags: p.flags | MessageFlags.Ephemeral };
+}
+function ticketForm(type, test = false) {
+  const modal = new ModalBuilder().setCustomId(`ticket:${test ? 'trymodal' : 'modal'}:${type.id}`).setTitle(`${test ? 'Test: ' : ''}${type.label}`.slice(0, 45));
+  questionsOf(type).forEach((q, idx) => {
+    const input = new TextInputBuilder()
+      .setCustomId(`q${idx}`)
+      .setLabel(q.label.slice(0, 45))
+      .setStyle(q.style === 'short' ? TextInputStyle.Short : TextInputStyle.Paragraph)
+      .setRequired(q.required !== false)
+      .setMaxLength(q.style === 'short' ? 200 : 1000);
+    if (q.placeholder) input.setPlaceholder(q.placeholder.slice(0, 100));
+    modal.addComponents(new ActionRowBuilder().addComponents(input));
+  });
+  return modal;
+}
+const questionsOf = (type) => (type.questions?.length ? type.questions : [{ label: 'What do you need help with?', style: 'long' }]).slice(0, 5);
+const answersFrom = (i, type) => questionsOf(type).map((q, idx) => ({ q: q.label, a: i.fields.getTextInputValue(`q${idx}`)?.trim() || '—' }));
 
 // ── Inside-the-ticket message ───────────────────────────────
 function answersOf(ticket) {
@@ -82,6 +185,8 @@ function answersOf(ticket) {
   return ticket.answers ?? [{ q: 'Reason', a: ticket.reason ?? '—' }];
 }
 
+/** The first message in a ticket: the type's header picture, the answers, the status and the staff buttons. */
+const ticketCard = (ticket, type) => ({ embeds: [ticketEmbed(ticket, type)], components: ticketButtons(ticket, type), bannerTop: true });
 function ticketEmbed(ticket, type) {
   let status = ticket.claimedBy ? `🟡 Claimed by <@${ticket.claimedBy}>` : '🟢 Open — waiting for staff';
   if (ticket.waiting) status += `\n⏳ Waiting for <@${ticket.ownerId}> to reply`;
@@ -90,10 +195,11 @@ function ticketEmbed(ticket, type) {
     .setColor(type.boardOnly ? colors.primary : colors.ticket)
     .setTitle(`${type.emoji} ${type.label} #${pad(ticket.number)}`)
     .setDescription(
-      `Hey <@${ticket.ownerId}>, thanks for reaching out! 👋\n` +
-      `A member of the ${type.boardOnly ? '**board**' : 'team'} will be with you shortly.\n\n` +
-      'Please add any extra details or screenshots below while you wait.' +
-      (type.boardOnly ? '\n\n🔒 *Only the board can see this ticket.*' : ''));
+      `Hey <@${ticket.ownerId}>, thanks for reaching out! 👋 ${type.boardOnly ? 'The **board**' : 'Someone from the team'} will reply here.\n` +
+      'Add more details or screenshots below while you wait.' +
+      (type.boardOnly ? '\n\n🔒 *Only you and the board can see this ticket.*' : ''));
+  const picture = ownBanner(`ticket-${type.id}`);
+  if (picture) e.setImage(picture).setThumbnail('attachment://plain'); // the header replaces the logo in the corner
   for (const { q, a } of answersOf(ticket)) {
     e.addFields({ name: `📝 ${q}`.slice(0, 256), value: (a || '—').slice(0, 1024) });
   }
@@ -132,7 +238,7 @@ const setupCommand = new SlashCommandBuilder()
     .addRoleOption((o) => o.setName('board_role').setDescription('The board (sees ALL tickets incl. Applications, can verify members)').setRequired(true))
     .addRoleOption((o) => o.setName('member_role').setDescription('Role given by the "Verify member" button, e.g. @Team Member'))
     .addChannelOption((o) => o.setName('log_channel').setDescription('Where closed-ticket transcripts are saved').addChannelTypes(ChannelType.GuildText)))
-  .addSubcommand((s) => s.setName('panel').setDescription('Post the ticket panel')
+  .addSubcommand((s) => s.setName('panel').setDescription('Post the support panel (tickets + anonymous feedback)')
     .addChannelOption((o) => o.setName('channel').setDescription('Channel to post in (default: here)').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)));
 
 const ticketCommand = new SlashCommandBuilder()
@@ -166,18 +272,18 @@ async function onCommand(i) {
       return ok(i,
         `**Category:** <#${settings.categoryId}>\n**Staff:** <@&${settings.staffRoleId}>\n**Board:** <@&${settings.adminRoleId}>\n` +
         `**Member role (Verify button):** ${settings.memberRoleId ? `<@&${settings.memberRoleId}>` : '*not set*'}\n` +
-        `**Transcripts:** ${settings.logChannelId ? `<#${settings.logChannelId}>` : '*not saved*'}\n\nNow run **/ticketsetup panel** in your support channel.`,
+        `**Transcripts:** ${settings.logChannelId ? `<#${settings.logChannelId}>` : '*not saved*'}\n\nNext: **Post the Support Panel** in your support channel.`,
         '🎫 Tickets configured');
     }
     if (sub === 'panel') {
       const channel = i.options.getChannel('channel') ?? i.channel;
-      const Pn = require('./panels');
-      // Same channel = refresh in place, another channel = move (2.0: never two ticket panels)
-      const res = await Pn.placeMessage(i.client, () => store.guild(i.guildId).tickets.panel, channel, panelMessage(i.guild), { lockKey: `panel:${i.guildId}:tickets` });
-      if (res.failed) return fail(i, Pn.placeText(res, channel));
-      settings.panel = { channelId: channel.id, messageId: res.message.id, updatedAt: Date.now() };
-      store.save();
-      return ok(i, Pn.placeText(res, channel).replace('The panel', 'The ticket panel'));
+      // Same channel = refresh in place, another channel = move (never two support panels)
+      const res = await placePanel(i.client, i.guild, channel);
+      if (res.failed) return fail(i, Pn().placeText(res, channel));
+      return ok(i, [Pn().placeText(res, channel).replace('The panel', 'The support panel'),
+        res.feedbackPanel === 'removed' ? 'The old separate feedback panel was removed: anonymous feedback is on this panel now.' : null,
+        res.feedbackPanel === 'left' ? '⚠️ I couldn\'t remove the old separate feedback panel. I\'ll keep trying, or delete it by hand.' : null,
+        feedbackOn(i.guildId) ? null : '-# Anonymous feedback isn\'t set up, so it isn\'t shown yet (🧰 Setup → Set Up Anonymous Feedback).'].filter(Boolean).join('\n'));
     }
   }
 
@@ -215,6 +321,13 @@ async function onButton(i) {
   const [, action, arg] = i.customId.split(':');
   const settings = store.guild(i.guildId).tickets;
 
+  if (action === 'test' || action === 'try') { // 🧪 Board Panel → Setup → Test the Support Panel
+    if (!require('./board').isBoard(i)) return fail(i, 'Only the board can test the support panel.');
+    if (action === 'test') return i.reply(testPanel(i.guild));
+    const type = cfg.types.find((t) => t.id === arg);
+    return type ? i.showModal(ticketForm(type, true)) : fail(i, 'That ticket type no longer exists.');
+  }
+
   if (action === 'open' || action === 'manual') { // manual = "Open a ticket instead" after an automatic check
     const type = cfg.types.find((t) => t.id === arg);
     if (!type) return fail(i, 'That ticket type no longer exists.');
@@ -226,18 +339,7 @@ async function onButton(i) {
       return fail(i, `You already have an open ${type.label} ticket: <#${mine[0][0]}>`);
     }
 
-    const modal = new ModalBuilder().setCustomId(`ticket:modal:${type.id}`).setTitle(type.label.slice(0, 45));
-    (type.questions ?? [{ label: 'What do you need help with?', style: 'long' }]).slice(0, 5).forEach((q, idx) => {
-      const input = new TextInputBuilder()
-        .setCustomId(`q${idx}`)
-        .setLabel(q.label.slice(0, 45))
-        .setStyle(q.style === 'short' ? TextInputStyle.Short : TextInputStyle.Paragraph)
-        .setRequired(q.required !== false)
-        .setMaxLength(q.style === 'short' ? 200 : 1000);
-      if (q.placeholder) input.setPlaceholder(q.placeholder.slice(0, 100));
-      modal.addComponents(new ActionRowBuilder().addComponents(input));
-    });
-    return i.showModal(modal);
+    return i.showModal(ticketForm(type));
   }
 
   const ticket = settings.open[i.channelId];
@@ -283,7 +385,7 @@ async function onButton(i) {
     await member.roles.add(role, `Verified by ${i.user.tag} in ticket #${pad(ticket.number)}`);
     ticket.verifiedBy = i.user.id;
     store.save();
-    await i.update({ embeds: [ticketEmbed(ticket, type)], components: ticketButtons(ticket, type) });
+    await i.update(ticketCard(ticket, type));
     await i.followUp({
       content: `<@${ticket.ownerId}>`,
       allowedMentions: { users: [ticket.ownerId] },
@@ -346,14 +448,19 @@ async function onModal(i) {
     await respond(i, '🔒 Closing ticket…', { color: colors.danger });
     return closeTicket(i, i.fields.getTextInputValue('reason')?.trim() || 'Other');
   }
-  if (action !== 'modal') return;
   const type = cfg.types.find((t) => t.id === typeId);
+  if (action === 'trymodal') { // 🧪 what the ticket would look like
+    if (!type || !require('./board').isBoard(i)) return fail(i, 'Only the board can test the support panel.');
+    const card = ticketCard({ ownerId: i.user.id, typeId, number: 0, answers: answersFrom(i, type), openedAt: Date.now(), claimedBy: null, verifiedBy: null }, type);
+    card.components.forEach((r) => r.components.forEach((b) => b.setDisabled(true)));
+    const seen = type.boardOnly ? 'you and the board' : 'you, the staff role and the board';
+    return i.reply({ ...card, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] },
+      content: `🧪 **Test.** A real ticket would open a private channel for ${seen}, starting with this message. Nothing was created and nobody was pinged.` });
+  }
+  if (action !== 'modal') return;
   const settings = store.guild(i.guildId).tickets;
   if (!type || !settings.categoryId) return fail(i, 'Tickets are not set up correctly — please tell an admin.');
-
-  const questions = (type.questions ?? [{ label: 'What do you need help with?' }]).slice(0, 5);
-  const answers = questions.map((q, idx) => ({ q: q.label, a: i.fields.getTextInputValue(`q${idx}`)?.trim() || '—' }));
-  return openTicket(i, type, answers);
+  return openTicket(i, type, answersFrom(i, type));
 }
 
 /** Creates a ticket channel for i.user. Used by the panel and by other modules (e.g. inhouse reports). */
@@ -398,8 +505,7 @@ async function openTicket(i, type, answers) {
   await channel.send({
     content: `${i.user}${pingRole ? ` <@&${pingRole}>` : ''}`,
     allowedMentions: { users: [i.user.id], roles: pingRole ? [pingRole] : [] },
-    embeds: [ticketEmbed(ticket, type)],
-    components: ticketButtons(ticket, type),
+    ...ticketCard(ticket, type),
   });
 
   if (type.instructions) {
@@ -563,6 +669,9 @@ async function tick(client) {
   if (Date.now() - lastSweep < 60_000) return;
   lastSweep = Date.now();
   for (const gid of store.guildIds()) {
+    // A new layout after an update, or feedback / automatic checks switched on or off: the posted panel follows by itself
+    const panel = store.guild(gid).tickets?.panel;
+    if (synced() && panel?.messageId && !upToDate(gid, panel.look)) await refreshPanel(client, gid).catch((err) => console.warn('[tickets] panel refresh failed', err.message));
     const jobs = store.guild(gid).tickets?.closing ?? {};
     for (const [cid, job] of Object.entries(jobs)) if (Date.now() >= (job.at ?? 0)) await finishDelete(client, gid, cid).catch(() => {});
   }
@@ -584,5 +693,5 @@ function init(client) {
 
 module.exports = {
   name: 'tickets', commands: [setupCommand, ticketCommand], commandNames: ['ticketsetup', 'ticket'],
-  prefix: 'ticket', onCommand, onButton, onModal, init, tick, panelMessage, buildTranscript, finishDelete, ticketEmbed, ticketButtons, openTicket, inboxScreen, CLOSE_REASONS,
+  prefix: 'ticket', onCommand, onButton, onModal, init, tick, panelMessage, placePanel, refreshPanel, testPanel, buildTranscript, finishDelete, ticketEmbed, ticketButtons, openTicket, inboxScreen, CLOSE_REASONS,
 };

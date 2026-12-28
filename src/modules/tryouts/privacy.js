@@ -154,7 +154,7 @@ async function tick(client) {
 
 /**
  * A copy of the database that is safe to post in a Discord channel (the nightly backup): recruitment applications and
- * Team Check-In notes are reduced to what the records need. The local backups keep everything.
+ * Team Check-In notes are reduced to what the records need, and anonymous feedback loses its senders and text. The local backups keep everything.
  */
 function redactForSharing(db) {
   const copy = JSON.parse(JSON.stringify(db));
@@ -167,8 +167,14 @@ function redactForSharing(db) {
       c.staffMessages = [];
     }
     for (const x of Object.values(g.checkin?.runs ?? {})) for (const t of Object.values(x.teams ?? {})) for (const p of Object.values(t.players ?? {})) delete p.note;
+    // Anonymous feedback: this copy is posted in a channel, so who sent what (and the text) must never be in it
+    if (g.feedback) {
+      for (const item of Object.values(g.feedback.items ?? {})) { delete item.userId; delete item.text; delete item.blocked; }
+      g.feedback.last = {};
+      g.feedback.blocked = [];
+    }
   }
-  copy.meta = { ...(copy.meta ?? {}), redacted: 'recruitment personal data and check-in notes left out (the local backups have everything)' };
+  copy.meta = { ...(copy.meta ?? {}), redacted: 'recruitment personal data, check-in notes and anonymous feedback senders left out (the local backups have everything)' };
   return copy;
 }
 
