@@ -25,7 +25,8 @@ const FILES = {
 // Optional feature banners (2.0): drop a picture called banner-<kind>.png (or .jpg) into assets/banners/ and that
 // panel uses it. Missing pictures never break anything: the panel falls back to the club banner.
 // The kinds and their sizes are listed in docs/ASSETS.md.
-const BANNER_KINDS = ['board', 'inhouse', 'market', 'aktiv', 'evolley', 'support', 'recruitment', 'recruit-lol', 'recruit-val', 'recruit-cs2', 'recruit-ow', 'recruit-deadlock', 'tryouts-staff'];
+const BANNER_KINDS = ['board', 'inhouse', 'market', 'aktiv', 'evolley', 'support', 'recruitment', 'recruit-lol', 'recruit-val', 'recruit-cs2', 'recruit-ow', 'recruit-deadlock', 'tryouts-staff',
+  'feedback', 'ticket-support', 'ticket-arkaden', 'ticket-verify', 'ticket-apply', 'ticket-report'];
 const BANNER_DIR = path.join(ASSETS, 'banners');
 for (const kind of BANNER_KINDS) {
   for (const ext of ['png', 'jpg']) {
@@ -93,7 +94,7 @@ const V2 = MessageFlags.IsComponentsV2;
 const V2_TEXT_LIMIT = 4000;
 const V2_COMPONENT_LIMIT = 40;
 
-function toV2(body, ownFiles) {
+function toV2(body, ownFiles, { bannerTop = false } = {}) {
   let chars = 0;
   let count = 0;
   const text = (content) => { chars += content.length; count++; return { type: 10, content }; };
@@ -105,6 +106,9 @@ function toV2(body, ownFiles) {
 
   embeds.forEach((e, idx) => {
     const inner = [];
+    const picture = () => { count += 2; inner.push({ type: 12, items: [{ media: { url: e.image.url } }] }); };
+    const top = bannerTop && idx === 0 && e.image?.url; // the message asked for its picture as a header
+    if (top) picture();
     const head = [];
     if (e.author?.name) head.push(`-# ${e.author.url ? `[${e.author.name}](${e.author.url})` : e.author.name}`);
     const big = (e.description?.length ?? 0) > 200 || (e.fields?.length ?? 0) > 0;
@@ -120,7 +124,7 @@ function toV2(body, ownFiles) {
       inner.push(divider());
       inner.push(text(e.fields.map((f) => `**${f.name}**\n${f.value}`).join('\n\n')));
     }
-    if (e.image?.url) { count += 2; inner.push({ type: 12, items: [{ media: { url: e.image.url } }] }); }
+    if (e.image?.url && !top) picture();
     const last = idx === embeds.length - 1;
     if (last) for (const name of ownFiles) { count++; inner.push({ type: 13, file: { url: `attachment://${name}` } }); }
     const foot = [e.footer?.text, e.timestamp ? `<t:${Math.floor(Date.parse(e.timestamp) / 1000)}:f>` : null].filter(Boolean).join(' • ');
@@ -273,7 +277,7 @@ function install() {
 
     if (wantsV2(this)) {
       const own = (this.options.files ?? []).map((f) => f?.name).filter(Boolean);
-      const v2 = toV2(this.body, own);
+      const v2 = toV2(this.body, own, { bannerTop: this.options.bannerTop });
       if (v2) {
         this.body.components = v2;
         this.body.embeds = undefined;
@@ -331,11 +335,13 @@ function bannerFor(kind) {
   if (String(kind).startsWith('recruit') && available['recruitment-banner.jpg']) return 'attachment://recruitment-banner.jpg';
   return BANNER;
 }
+/** A feature's own picture, or null when the file is missing (for places that look fine without one). */
+const ownBanner = (kind) => { const b = bannerFor(kind); return b.includes(`/banner-${kind}.`) ? b : null; };
 /** Which optional banners exist (for the Panel Directory and docs/ASSETS.md). */
 const bannerStatus = () => BANNER_KINDS.map((kind) => ({ kind, custom: ['png', 'jpg'].some((e) => available[`banner-${kind}.${e}`]) }));
 
 module.exports = {
   onDuplicate: (id) => console.error(`[ui] BUG: two buttons with the id ${id}: the second one was left out (fix the screen that builds it)`), dedupeIds, duplicates,
-  titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset, bannerFor, bannerStatus, BANNER_KINDS,
+  titleCase, keepCase, install, brandEmbed, toV2, LOGO, BANNER, LIVE_BANNER, hasAsset, bannerFor, ownBanner, bannerStatus, BANNER_KINDS,
   // the Team Recruitment panel's own banner (falls back to the club banner if the picture is missing)
   RECRUIT_BANNER: available['recruitment-banner.jpg'] ? 'attachment://recruitment-banner.jpg' : BANNER };

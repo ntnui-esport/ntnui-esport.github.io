@@ -11,16 +11,21 @@ module.exports = {
     warning: 0xffd60a, // NTNUI yellow
     twitch: 0x9146ff,
     ticket: 0x9d4edd,
+    support: 0xe05ad0, // support panel: tickets (website pink)
+    feedback: 0x7a6fe0, // support panel: anonymous feedback (website cool accent)
     volleyball: 0xc026d3, // magenta
     muted: 0x3b2a4f,
   },
 
   tickets: {
-    panelTitle: 'NTNUI E-Sport Support',
-    panelIntro:
-      'Need help or have a question? Open a ticket by clicking the button below that best matches your request. ' +
-      'A private channel will be created where you can talk directly with the board/staff.',
-    panelFooter: 'NTNUI E-Sport • We usually reply within 24 hours',
+    // The public support panel (2.4): one line and one button per ticket type, then anonymous feedback.
+    panelTitle: 'Open a Ticket',
+    panelIntro: 'Pick what fits best and fill in a short form. You get a **private channel** where you can talk with us.',
+    panelFooter: 'We usually reply within 24 hours',
+    feedbackTitle: 'Anonymous Feedback',
+    feedbackText: 'An idea, some praise, or something that\'s wrong? The board sees your message, **not your name**.',
+    feedbackNote: 'For 30 days the bot remembers who sent it, so the board can answer you through it.',
+    feedbackButton: 'Write Anonymously',
     // Max open tickets one person can have at the same time (per type).
     maxOpenPerType: 1,
     // id: short, lowercase, no spaces (used in the channel name)
@@ -30,13 +35,16 @@ module.exports = {
     // verifyButton: true → shows a "Verify member" button only the board can press,
     //   which gives the ticket owner the member role set in /ticketsetup config.
     // instructions: optional extra embed posted in the ticket right after it opens.
+    // On the public panel: short = the line under the title, button = the button text,
+    //   panelLabel = another title than label, icon = picture in assets/emojis/ (emoji is used when it's missing).
     types: [
       {
         id: 'support',
         label: 'General Support',
         emoji: '💬',
-        description:
-          'Questions about NTNUI E-Sport, our events, teams or this Discord server — or anything else that does not fit the categories below.',
+        icon: 'sup_general',
+        short: 'Our events, teams, this Discord, or anything else.',
+        button: 'Ask Us',
         questions: [
           { label: 'What can we help you with?', placeholder: 'Give us a short summary so the right person can help you', style: 'long' },
         ],
@@ -45,8 +53,9 @@ module.exports = {
         id: 'arkaden',
         label: 'Arkaden Support',
         emoji: '🖥️',
-        description:
-          'Getting access to the gaming PCs in Arkaden, reporting technical problems with the equipment, or any other questions about Arkaden.',
+        icon: 'sup_arkaden',
+        short: 'PC password, broken gear or other questions.',
+        button: 'Get Help',
         questions: [
           { label: 'What do you need help with in Arkaden?', placeholder: 'E.g. "I need the PC password" or "PC 4 won\'t start"', style: 'long' },
         ],
@@ -69,11 +78,12 @@ module.exports = {
         id: 'verify',
         label: 'Membership Verification',
         emoji: '✅',
-        description:
-          'Verify that you are a paying member of NTNUI E-Sport to receive your member role. You will be asked to upload proof of membership.',
+        icon: 'sup_verify',
+        panelLabel: 'Membership',
+        short: 'Paid your membership? Show us a screenshot and get your member role.',
+        button: 'Verify Me',
         // shown instead when automatic checks are on (NTNUI_API_KEY in bot.env)
-        autoDescription:
-          'Get your member role instantly: type the phone number and name from your NTNUI account, and the bot checks that you are an active member of NTNUI E-Sport. You can also use **/verify**.',
+        autoShort: 'Paid your membership? Type your NTNUI phone number and name to get your member role.',
         questions: [
           { label: 'Your full name (as registered in NTNUI)', placeholder: 'Ola Nordmann', style: 'short' },
         ],
@@ -98,7 +108,6 @@ module.exports = {
         emoji: '🚩',
         hidden: true,
         inhouseStaff: true, // inhouse staff can see these too
-        description: 'Report a player from an inhouse match.',
         questions: [],
         instructions: {
           title: '🚩 Thanks for your report',
@@ -113,8 +122,10 @@ module.exports = {
         id: 'apply',
         label: 'Applications',
         emoji: '📝',
-        description:
-          'Want to get involved? Apply to volunteer with NTNUI E-Sport — for example as a streamer, in the event committee or another role. Applications are only visible to the board.',
+        icon: 'sup_apply',
+        panelLabel: 'Join the Crew',
+        short: 'Stream, help run events and more. Only the board sees it.',
+        button: 'Volunteer',
         boardOnly: true,
         questions: [
           { label: 'Which role are you applying for?', placeholder: 'E.g. Streamer, Event committee, Social media…', style: 'short' },

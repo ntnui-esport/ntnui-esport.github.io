@@ -1,5 +1,5 @@
 // ─── Anonymous feedback ─────────────────────────────────────
-// Members send feedback with /feedback or the button on the feedback panel.
+// Members send feedback with /feedback or "Write Anonymously" on the support panel (tickets.js; one panel since 2.4).
 // It's posted in a staff channel WITHOUT their name. Staff can:
 //   • ↩️ Reply anonymously — the bot DMs the sender (staff still don't see who it is)
 //   • ✅ Mark handled / reopen — case status, optionally tells the sender (still anonymous)
@@ -39,25 +39,16 @@ const commands = [
   new SlashCommandBuilder().setName('feedback-setup').setDescription('Set up anonymous feedback')
     .setDefaultMemberPermissions(P.ManageGuild)
     .addChannelOption((o) => o.setName('staff_channel').setDescription('Private channel where feedback is posted').addChannelTypes(ChannelType.GuildText).setRequired(true))
-    .addChannelOption((o) => o.setName('panel_channel').setDescription('Optional: post a "Send feedback" button here').addChannelTypes(ChannelType.GuildText))
     .addRoleOption((o) => o.setName('staff_role').setDescription('Optional: role that can reply / block (admins always can)')),
 ];
 
-function feedbackModal() {
-  return new ModalBuilder().setCustomId('fb:send').setTitle('Anonymous feedback').addLabelComponents(
+function feedbackModal(test = false) {
+  return new ModalBuilder().setCustomId(test ? 'fb:trysend' : 'fb:send').setTitle(test ? 'Test: Anonymous Feedback' : 'Anonymous Feedback').addLabelComponents(
     new LabelBuilder().setLabel('What is it about?').setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId('topic')
       .addOptions(TOPICS.map((t) => ({ label: t.label, value: t.value, emoji: t.emoji, default: t.value === 'general' })))),
-    new LabelBuilder().setLabel('Your feedback').setDescription('Your name is not shown to anyone. Be honest, be kind.')
+    new LabelBuilder().setLabel('Your feedback').setDescription('The board does not see your name. Be honest, be kind.')
       .setTextInputComponent(new TextInputBuilder().setCustomId('text').setStyle(TextInputStyle.Paragraph).setMinLength(5).setMaxLength(1500).setRequired(true)),
   );
-}
-
-function panelMessage() {
-  return {
-    embeds: [new EmbedBuilder().setColor(colors.primary).setTitle('📬 Anonymous feedback')
-      .setDescription('Something we should know? An idea, a problem, praise or criticism?\n\nPress the button — **your name is never shown**. The board can reply to you anonymously through the bot.\n\n-# You can also use **/feedback** anywhere in the server.')],
-    components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('fb:open').setLabel('Send anonymous feedback').setEmoji('📬').setStyle(ButtonStyle.Primary))],
-  };
 }
 
 function staffCard(n, topic, text, state = {}) {
@@ -88,16 +79,13 @@ async function onCommand(i) {
   // /feedback-setup
   d.channelId = i.options.getChannel('staff_channel', true).id;
   d.staffRoleId = i.options.getRole('staff_role')?.id ?? d.staffRoleId ?? null;
-  const panelCh = i.options.getChannel('panel_channel');
-  let panelNote = '';
-  if (panelCh) { // posting again refreshes or moves the one button message (2.0: never a second one)
-    const P = require('./panels');
-    const res = await P.placeMessage(i.client, () => fb(i.guildId).panel, panelCh, panelMessage(), { lockKey: `panel:${i.guildId}:feedback` });
-    if (!res.failed) d.panel = { channelId: panelCh.id, messageId: res.message.id, updatedAt: Date.now() };
-    panelNote = res.failed ? `\n⚠️ ${P.placeText(res, panelCh)}` : `\n**Button:** ${P.placeText(res, panelCh)}`;
-  }
   store.save();
-  return ok(i, `**Feedback goes to:** <#${d.channelId}> (keep this channel private to the board)\n**Can reply / block:** admins${d.staffRoleId ? ` and <@&${d.staffRoleId}>` : ''}${panelNote}\n\nMembers use **/feedback** or the button. Their names are never shown.`, '📬 Anonymous feedback is on');
+  const T = require('./tickets');
+  const shown = await T.refreshPanel(i.client, i.guildId); // the button appears on the support panel right away
+  const where = shown === 'ok' ? '\n**Button:** on the support panel' : store.guild(i.guildId).tickets.panel?.messageId
+    ? '\n⚠️ I couldn\'t update the support panel just now. Post it again (Board Panel → 🧰 Setup → Post the Support Panel).'
+    : '\n**Button:** post the support panel to show it (Board Panel → 🧰 Setup → Post the Support Panel)';
+  return ok(i, `**Feedback goes to:** <#${d.channelId}> (keep this channel private to the board)\n**Can reply / block:** admins${d.staffRoleId ? ` and <@&${d.staffRoleId}>` : ''}${where}\n\nMembers use **/feedback** or the button. The board never sees their names.`, '📬 Anonymous feedback is on');
 }
 
 async function onButton(i) {
@@ -107,7 +95,8 @@ async function onButton(i) {
     if (!d.channelId) return fail(i, 'Anonymous feedback isn\'t set up yet.');
     return i.showModal(feedbackModal());
   }
-  if (!isStaff(i)) return fail(i, 'Only the board can do that.');
+  if (!isStaff(i) && !(action === 'try' && require('./board').isBoard(i))) return fail(i, 'Only the board can do that.');
+  if (action === 'try') return i.showModal(feedbackModal(true)); // 🧪 the test panel (tickets.js testPanel)
   const item = d.items[arg];
   if (action === 'reply') {
     if (!item?.userId) return fail(i, `I no longer know who sent #${arg} (links are forgotten after ${KEEP_DAYS} days), so I can't reply.`);
@@ -149,6 +138,12 @@ async function onButton(i) {
 async function onModal(i) {
   const [, action, arg] = i.customId.split(':');
   const d = fb(i.guildId);
+  if (action === 'trysend') { // 🧪 shows what the board would get; nothing is sent, counted or saved
+    if (!isStaff(i) && !require('./board').isBoard(i)) return fail(i, 'Only the board can do that.');
+    const card = staffCard('0', i.fields.getStringSelectValues?.('topic')?.[0] ?? 'general', i.fields.getTextInputValue('text').trim());
+    return i.reply({ ...card, flags: MessageFlags.Ephemeral, content: '🧪 **Test.** This is the card the board would get. Nothing was sent or saved.',
+      components: card.components.map((r) => { r.components.forEach((b) => b.setDisabled(true)); return r; }) });
+  }
   if (action === 'send') {
     await i.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
     if (d.blocked.includes(i.user.id)) return fail(i, 'You can\'t send anonymous feedback right now. Talk to a board member directly if something is wrong.');
@@ -201,4 +196,4 @@ function init(client) {
   }, 6 * 3_600_000).unref?.();
 }
 
-module.exports = { name: 'feedback', commands, commandNames: ['feedback', 'feedback-setup'], prefix: 'fb', onCommand, onButton, onModal, init };
+module.exports = { name: 'feedback', isOn: (gid) => Boolean(store.guild(gid).feedback?.channelId), commands, commandNames: ['feedback', 'feedback-setup'], prefix: 'fb', onCommand, onButton, onModal, init };

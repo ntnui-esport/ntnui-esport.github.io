@@ -116,7 +116,7 @@ const triesLeft = (uid) => {
 
 // ── The form ────────────────────────────────────────────────
 async function showVerify(i) {
-  if (!enabled()) return fail(i, 'Automatic membership checks are not switched on yet. Use the **Membership Verification** button on the ticket panel instead.');
+  if (!enabled()) return fail(i, 'Automatic membership checks are not switched on yet. Use the **Verify Me** button on the support panel instead.');
   const role = memberRole(i.guild);
   if (!role) return fail(i, 'The member role is not set up yet — please tell the board (`/ticketsetup config` → member_role).');
   if (i.member?.roles?.cache?.has?.(role.id)) {

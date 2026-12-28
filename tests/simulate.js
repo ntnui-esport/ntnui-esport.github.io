@@ -300,7 +300,7 @@ const lolRoles = ['top', 'jungle', 'mid', 'adc', 'support'];
       await board.onModal(I('S', { customId: `bd:wm:${tok}`, fields: fields(form) }));
     }
   };
-  await step('panel-feedback-setup', () => wizard('feedback-setup', [{ channels: coll([{ id: 'FBSTAFF' }]) }, 'skip', 'skip']));
+  await step('panel-feedback-setup', () => wizard('feedback-setup', [{ channels: coll([{ id: 'FBSTAFF' }]) }, 'skip']));
   if (!store.guild('G').feedback?.channelId) errors.push('feedback setup through the panel did not save');
   await step('panel-sp-give', () => wizard('studiepoeng give', [{ users: coll([{ id: P[7], username: P[7], bot: false, toString: () => `<@${P[7]}>` }]), members: coll([mem(P[7])]) }], { amount: '250', reason: 'event prize' }));
   await step('panel-inhouse-close', () => wizard('inhouse close', [{ values: ['val'] }]));
@@ -1259,6 +1259,75 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     report.push(`aktivHverdag: semester · sign-up · captain · approval · events (${evLog.filter((x) => x[0] === 'create').length} created) · reset ✓`);
   });
 
+  await step('support-panel', async () => {
+    const tk = mod('tickets'); const g = store.guild('G'); const E = require(S + 'util/emojis'); const P2 = require(S + 'modules/panels');
+    const keep = { fb: g.feedback, t: { ...g.tickets } };
+    const panel = (o) => JSON.stringify(render(tk.panelMessage(guild, o)));
+    // without a feedback channel the panel only has tickets; with one, both are in the same message
+    g.feedback = {};
+    if (/fb:open/.test(panel())) errors.push('support panel: feedback button shown before feedback is set up');
+    g.feedback = { channelId: 'FBSTAFF', panel: { channelId: 'OLDFB', messageId: 'oldfbmsg' }, items: {}, next: 1, blocked: [], last: {} };
+    for (const id of ['ticket:open:support', 'ticket:open:arkaden', 'ticket:open:verify', 'ticket:open:apply', 'fb:open']) if (!panel().includes(id)) errors.push(`support panel: ${id} is missing`);
+    if (/ticket:open:report/.test(panel())) errors.push('support panel: the hidden report type is shown');
+    for (const pic of ['banner-support', 'banner-feedback']) if (!panel().includes(pic)) errors.push(`support panel: picture ${pic} is missing`);
+
+    // posting it removes the old separate feedback panel, once
+    const deleted = []; const del = getCh('OLDFB').messages.delete;
+    getCh('OLDFB').messages.delete = async (id) => { deleted.push(id); };
+    g.tickets.panel = null;
+    getCh('SUPPORTCH').guildId = 'G';
+    await tk.placePanel(client, guild, getCh('SUPPORTCH'));
+    if (deleted.join() !== 'oldfbmsg' || g.feedback.panel) errors.push('support panel: the old feedback panel was not removed');
+    if (!g.tickets.panel?.messageId || !g.tickets.panel.look) errors.push('support panel: position not remembered');
+
+    // a panel from an older version updates itself, exactly once, and is never posted again
+    await E.syncEmojis(client); warns.pop(); // no application in the fake client: normal emojis are used
+    const posts = (sent.SUPPORTCH ?? []).length; const T0 = Date.now; let skew = 0; Date.now = () => T0() + skew;
+    try {
+      delete g.tickets.panel.look;
+      skew += 61_000; await tk.tick(client); const once = (edited.SUPPORTCH ?? []).length;
+      skew += 61_000; await tk.tick(client);
+      if (once !== 1 || edited.SUPPORTCH.length !== 1) errors.push(`support panel: self-update ran ${once}, then ${edited.SUPPORTCH?.length ?? 0} times`);
+      // Discord down: nothing changes and it tries again; message deleted: marked broken, no second panel
+      const edit = getCh('SUPPORTCH').messages.edit;
+      delete g.tickets.panel.look; getCh('SUPPORTCH').messages.edit = async () => { const e = new Error('503'); e.status = 503; throw e; };
+      if (await tk.refreshPanel(client, 'G') !== 'later' || g.tickets.panel.look || g.tickets.panel.broken) errors.push('support panel: a temporary Discord failure was treated as final');
+      getCh('SUPPORTCH').messages.edit = async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; };
+      if (await tk.refreshPanel(client, 'G') !== 'broken' || !g.tickets.panel.broken) errors.push('support panel: a deleted panel was not marked broken');
+      getCh('SUPPORTCH').messages.edit = edit;
+    } finally { Date.now = T0; }
+    if ((sent.SUPPORTCH ?? []).length !== posts) errors.push('support panel: updating posted a second panel');
+
+    // an old feedback panel that can't be deleted is kept in the clean-up list, not forgotten
+    g.feedback.panel = { channelId: 'OLDFB', messageId: 'stuck' };
+    getCh('OLDFB').messages.delete = async () => { const e = new Error('Missing Permissions'); e.code = 50013; throw e; };
+    await tk.refreshPanel(client, 'G');
+    if (!P2.staleList('G').some((x) => x.messageId === 'stuck')) errors.push('support panel: an undeletable old feedback panel was forgotten');
+    g.staleMessages = P2.staleList('G').filter((x) => x.messageId !== 'stuck'); getCh('OLDFB').messages.delete = del;
+
+    // 🧪 test mode: real forms, nothing created, sent, pinged or saved; members can't use it
+    g.tickets.categoryId = 'CAT';
+    await tk.onButton(I('S', { customId: 'ticket:test' }));
+    if (!/ticket:try:support/.test(last.S) || !/fb:try/.test(last.S) || /ticket:open|fb:open/.test(last.S)) errors.push('support test: the test panel has live buttons');
+    const before = JSON.stringify([g.tickets, g.feedback]); const chN = Object.keys(chans).length; const fbN = (sent.FBSTAFF ?? []).length;
+    await tk.onButton(I('S', { customId: 'ticket:try:apply' }));
+    if (last['S:modal']?.custom_id !== 'ticket:trymodal:apply') errors.push('support test: the form did not open');
+    await tk.onModal(I('S', { customId: 'ticket:trymodal:apply', fields: fields({ q0: 'Streamer', q1: 'Me', q2: 'Fun', q3: '' }) }));
+    if (!/Test/.test(last.S) || !/Streamer/.test(last.S) || !/banner-ticket-apply/.test(last.S)) errors.push('support test: no ticket preview: ' + last.S.slice(0, 200));
+    await fb.onButton(I('S', { customId: 'fb:try' }));
+    await fb.onModal(I('S', { customId: 'fb:trysend', fields: fields({ text: 'Test feedback' }, { topic: ['idea'] }) }));
+    if (!/Test feedback/.test(last.S)) errors.push('support test: no feedback preview');
+    if (JSON.stringify([g.tickets, g.feedback]) !== before || Object.keys(chans).length !== chN || (sent.FBSTAFF ?? []).length !== fbN) errors.push('support test: test mode changed something');
+    for (const id of ['ticket:test', 'ticket:try:support']) { await tk.onButton(I(P[4], { customId: id })); if (!/Only the board/.test(last[P[4]])) errors.push(`support test: a member could use ${id}`); }
+
+    // the nightly backup posted in Discord never says who sent feedback
+    const copy = require(S + 'modules/tryouts/privacy').redactForSharing({ guilds: { G: { feedback: { items: { 1: { userId: 'SENDER', text: 'secret words', topic: 'idea', at: 1 } }, last: { SENDER: 1 }, blocked: ['SENDER'] } } } });
+    if (/SENDER|secret words/.test(JSON.stringify(copy))) errors.push('the Discord backup reveals who sent anonymous feedback');
+
+    g.feedback = keep.fb; g.tickets = keep.t;
+    report.push('support panel: tickets + feedback in one message · self-update · old feedback panel removed · test mode changes nothing · backup keeps feedback anonymous ✓');
+  });
+
   await step('membership', async () => {
     const msm = mod('membership'); const tk = mod('tickets'); const g = store.guild('G');
     const X = msm._;
@@ -1354,9 +1423,9 @@ const duoCmd = (u, partner) => I(u, { commandName: 'duo', channel: getCh('QLOL')
     if (g.membership.links.V1) errors.push('membership: unlink did not work');
     if (!board.findAction('membership sync')) errors.push('membership: not in the board panel');
 
-    if (!/instantly/i.test(tkPanel())) errors.push('membership: ticket panel still asks for screenshots while checks are on');
+    if (!/phone number and name/i.test(tkPanel())) errors.push('membership: ticket panel still asks for screenshots while checks are on');
     delete process.env.NTNUI_API_KEY; delete process.env.NTNUI_API_URL;
-    if (!/upload proof/i.test(tkPanel())) errors.push('membership: ticket panel text wrong with checks off');
+    if (!/show us a screenshot/i.test(tkPanel())) errors.push('membership: ticket panel text wrong with checks off');
     delete process.env.NTNUI_API_KEY; delete process.env.NTNUI_API_URL;
     report.push('membership: auto-verify ✓ · wrong name / not in group / expired / double link refused ✓ · NTNUI down → ticket ✓ · guess limit ✓ · 6-hourly re-check ✓');
   });

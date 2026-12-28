@@ -3,6 +3,18 @@
 The bot's version is in `package.json`. Each release lists what changed and whether the update needs
 `npm install` (new or updated packages) or `npm run deploy` (changed slash commands).
 
+## 2.4.0 · New support panel (December 2026)
+
+No `npm install`, no `npm run deploy`.
+- One support panel for tickets and anonymous feedback: new layout (a line and a button per topic), new pictures and
+  icons. The posted panel updates itself after the restart, and the old separate feedback panel is removed when the
+  support panel shows the feedback button. `/feedback` works as before.
+- Each kind of ticket opens with its own header picture and a shorter welcome text.
+- 🧪 Test the Support Panel (Board Panel → Setup): the panel and its forms, privately. Nothing is created, sent or saved.
+- Privacy fix: the nightly backup posted in Discord contained who sent anonymous feedback. Senders, text and blocked
+  senders are now left out. Backups already posted must be deleted by hand.
+- "Set Up Anonymous Feedback" no longer asks for a panel channel.
+
 ## 2.3.0 · Tryout Manager Dashboard overhaul (December 2026)
 
 Kez's 2.3 brief. Full report, test results, known limitations and deployment steps: docs/RELEASE-2.3.0.md.

@@ -50,7 +50,7 @@ const SECTIONS = [
     menus: [{ commands: ['inhouse:backup'] }], extra: ['cchealth', 'directory', 'backups'] },
   { id: 'setup', panel: 'board', access: 'board', emoji: '🧰', label: 'Setup', blurb: 'One-time things: board role, tickets, feedback, guidelines, moderation log, spam trap, member counters, join-to-create voice, Twitch alerts, posting the feature panels',
     menus: [{ placeholder: '🧰 Setup — choose what to set up', commands: ['ticketsetup', 'feedback-setup', 'guidelines', 'membership:autoremove', 'twitch:setup', 'modlog', 'honeypot', 'serverstats', 'tempvoice'] }],
-    extra: ['checklist', 'boardrole', 'postinhouse', 'postaktiv', 'posttryouts'], quiet: true },
+    extra: ['checklist', 'boardrole', 'supporttest', 'postinhouse', 'postaktiv', 'posttryouts'], quiet: true },
   // ── Inhouse Staff Panel ──
   { id: 'ihlive', panel: 'inhouse', access: 'inhouse', emoji: '🔴', label: 'Live Matches', blurb: 'Live matches with their teams, subs, swaps, rebalancing, setting a winner, cancelling',
     menus: [{ commands: ['inhouse:matches,result,sub,swap,rebalance,cancel'] }], extra: ['cclive'] },
@@ -98,7 +98,7 @@ const NICE = { // friendly names for the panel's actions
   modlog: 'Set Up the Moderation Log', 'honeypot setup': 'Set Up the Spam Trap', 'honeypot off': 'Turn the Spam Trap Off', 'honeypot status': 'Spam Trap Status',
   'membership status': 'Membership Checks: Status', 'membership check': 'Check Someone\'s Membership', 'membership unlink': 'Forget Someone\'s NTNUI Link',
   'membership sync': 'Check Everyone Again', 'membership autoremove': 'Remove Role When Membership Runs Out',
-  'ticketsetup config': 'Ticket Settings', 'ticketsetup panel': 'Post the Ticket Panel', 'feedback-setup': 'Set Up Anonymous Feedback',
+  'ticketsetup config': 'Ticket Settings', 'ticketsetup panel': 'Post the Support Panel', 'feedback-setup': 'Set Up Anonymous Feedback',
   'event create': 'Create an Event', 'event list': 'Upcoming Events', 'event delete': 'Delete an Event', 'event test': 'Send a Test Reminder',
   'volleyball create': 'New EVOLLEY Board', 'volleyball edit': 'Edit an EVOLLEY Board', 'volleyball cancel': 'Cancel This Week\'s EVOLLEY',
   'volleyball list': 'EVOLLEY Boards', 'volleyball remind': 'Remind EVOLLEY Players Now', 'volleyball delete': 'Delete an EVOLLEY Board',
@@ -300,6 +300,7 @@ const EXTRA = {
   tickets: () => new ButtonBuilder().setCustomId('bd:tickets').setLabel('Ticket Inbox').setEmoji('🎫').setStyle(ButtonStyle.Secondary),
   directory: () => new ButtonBuilder().setCustomId('pd:list').setLabel('Panel Directory').setEmoji('🧭').setStyle(ButtonStyle.Primary),
   checklist: () => new ButtonBuilder().setCustomId('pd:setup').setLabel('Setup Checklist').setEmoji('✅').setStyle(ButtonStyle.Primary),
+  supporttest: () => new ButtonBuilder().setCustomId('ticket:test').setLabel('Test the Support Panel').setEmoji('🧪').setStyle(ButtonStyle.Secondary),
   draftmode: (i) => {
     const mode = store.guild(i.guildId).inhouse.draftMode ?? 'discord';
     const [label, emoji] = DRAFT_MODES[mode] ?? DRAFT_MODES.discord;

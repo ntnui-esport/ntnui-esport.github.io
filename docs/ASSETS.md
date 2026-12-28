@@ -24,7 +24,9 @@ quietly uses the fallback, so nothing breaks while a banner is being made.
 | `banner-market.jpg` | Studiepoeng Market | Club banner |
 | `banner-aktiv.jpg` | aktivHverdag Panel | Club banner |
 | `banner-evolley.jpg` | EVOLLEY game posts (when the game has no picture of its own) | Club banner |
-| `banner-support.jpg` | Ticket panel (Support & Membership) | Club banner |
+| `banner-support.jpg` | Support panel, top (tickets) | No picture |
+| `banner-feedback.jpg` (1600 × 400) | Support panel, anonymous feedback box | No picture |
+| `banner-ticket-support.jpg`, `-arkaden`, `-verify`, `-apply`, `-report` (1600 × 360) | Top of the first message in each kind of ticket | No picture |
 | `banner-tryouts-staff.jpg` | Tryouts Panel (managers) | Club banner |
 | `banner-recruitment.jpg` | Public Team Recruitment panel | `recruitment-banner.jpg` |
 | `banner-recruit-lol.jpg` | League preview of the recruitment panel | `recruitment-banner.jpg` |
@@ -32,6 +34,10 @@ quietly uses the fallback, so nothing breaks while a banner is being made.
 | `banner-recruit-cs2.jpg` | CS2 preview | `recruitment-banner.jpg` |
 | `banner-recruit-ow.jpg` | Overwatch preview | `recruitment-banner.jpg` |
 | `banner-recruit-deadlock.jpg` | Deadlock preview | `recruitment-banner.jpg` |
+
+The support pictures and the category icons (`assets/emojis/sup_*.png`, uploaded by the bot as its own emojis at start-up)
+are built by `build-support-graphics.js` in the same folder. To change an icon, give the file a new name: an emoji that
+already exists is not uploaded again.
 
 Board Panel → Bot Health & Panels → Panel Directory lists which banners are in place.
 

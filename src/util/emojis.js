@@ -7,9 +7,10 @@ const path = require('path');
 
 const DIR = path.join(__dirname, '..', '..', 'assets', 'emojis');
 const custom = {};
+let synced = false; // true once the start-up sync is over (also when it failed: then the normal emojis are used)
 
 async function syncEmojis(client) {
-  if (!fs.existsSync(DIR)) return custom;
+  if (!fs.existsSync(DIR)) { synced = true; return custom; }
   try {
     await client.application.fetch();
     const existing = await client.application.emojis.fetch();
@@ -25,10 +26,11 @@ async function syncEmojis(client) {
   } catch (err) {
     console.warn('[emojis] could not sync custom emojis — using normal emojis instead:', err.message);
   }
+  synced = true;
   return custom;
 }
 
 /** '<:name:id>' if the custom emoji exists, otherwise the fallback (e.g. a normal emoji). */
 const emoji = (name, fallback) => custom[name] ?? fallback;
 
-module.exports = { syncEmojis, emoji, custom };
+module.exports = { syncEmojis, emoji, custom, synced: () => synced };

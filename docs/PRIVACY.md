@@ -51,7 +51,8 @@ players based on answers.
   still be in a backup for up to 30 days (longer in a safety copy). Only people with SparkedHost access can read them.
 - **Nightly backups posted in Discord** (inhouse backup channel) leave out applications, drafts, observations,
   another-time notes, the managers' history and check-in notes (1.8.0). Backups posted **before** 1.8.0 do contain
-  them: delete those messages by hand if that matters. Posted backups stay in Discord until someone deletes them.
+  them: delete those messages by hand if that matters. Since 2.4.0 they also leave out who sent anonymous feedback, its
+  text and the blocked senders. Backups posted **before** 2.4.0 contain the senders: delete those messages by hand. Posted backups stay in Discord until someone deletes them.
 - **Logs** (SparkedHost console) never contain tokens, keys or the content of failed Discord requests: errors are
   logged by type, code and place only. Labels contain button names, not people's answers.
 

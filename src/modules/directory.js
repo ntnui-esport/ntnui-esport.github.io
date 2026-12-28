@@ -87,16 +87,12 @@ function entries(gid) {
     refresh: (client) => require('./inhouse/shop').refreshShop(client, gid) });
   if (ih.predBoard?.channelId) add({ id: 'pred', name: '🔮 Prediction Leaderboard', what: 'Best predictors', who: 'Everyone', loc: () => ih.predBoard, where: 'Inhouse Staff Panel → 🧰 Setup → "Prediction Leaderboard Channel"' });
   const t = g.tickets ?? {};
-  add({ id: 'tickets', name: '🎫 Support Tickets', what: 'Members open a private ticket', who: 'Everyone',
-    loc: () => t.panel ?? null, where: 'Board Panel → 🧰 Setup → "Post the Ticket Panel"',
-    repair: async (client, _gid, ch) => {
-      const P = Panels();
-      const res = await P.placeMessage(client, () => store.guild(gid).tickets.panel, ch, require('./tickets').panelMessage(ch.guild ?? { name: 'NTNUI E-Sport', iconURL: () => null }), { lockKey: `panel:${gid}:tickets` });
-      if (!res.failed) store.guild(gid).tickets.panel = { channelId: ch.id, messageId: res.message.id, updatedAt: Date.now() };
-      return res;
-    } });
-  const f = g.feedback ?? {};
-  add({ id: 'feedback', name: '📬 Anonymous Feedback', what: 'Members send anonymous feedback', who: 'Everyone', loc: () => f.panel ?? null, where: 'Board Panel → 🧰 Setup → "Set Up Anonymous Feedback" (with a panel channel)' });
+  add({ id: 'tickets', name: '🎫 Support & Feedback', what: 'Members open a private ticket or send anonymous feedback', who: 'Everyone',
+    loc: () => t.panel ?? null, where: 'Board Panel → 🧰 Setup → "Post the Support Panel"',
+    refresh: (client) => require('./tickets').refreshPanel(client, gid),
+    repair: (client, _gid, ch) => require('./tickets').placePanel(client, { id: gid }, ch) });
+  const f = g.feedback ?? {}; // the separate feedback panel from before 2.4 (removed once the support panel shows feedback)
+  if (f.panel) add({ id: 'feedback', name: '📬 Old Feedback Panel', what: 'Replaced by the support panel', who: 'Everyone', loc: () => f.panel, where: 'Post the support panel once and this one is removed' });
   const a = g.aktiv ?? {};
   add({ id: 'aksignup', name: '🏃 aktivHverdag Sign-Up', what: 'Teams sign up for a night', who: 'Teams', loc: () => a.panel ?? null, where: 'aktivHverdag Panel → 🧰 Setup → "Sign-Up Panel (Post, Open, Close)"' });
   const gl = g.guidelines ?? {};
@@ -185,7 +181,7 @@ function checklist(gid, guild) {
   add('Board', g.board?.panelChannelId, 'Board Panel posted', '/panel in the board channel');
   add('Board', g.board?.channelId ?? ih.logChannelId, 'Board channel for alerts and replies', 'Post the Board Panel there (/panel)');
   add('Support', t.categoryId && t.staffRoleId && t.adminRoleId, 'Tickets: category, staff and board roles', 'Board Panel → 🧰 Setup → Ticket Settings');
-  add('Support', t.panel?.channelId, 'Ticket panel posted', 'Board Panel → 🧰 Setup → Post the Ticket Panel');
+  add('Support', t.panel?.channelId, 'Support panel posted (tickets and anonymous feedback)', 'Board Panel → 🧰 Setup → Post the Support Panel');
   add('Support', t.logChannelId, 'Ticket transcripts channel', 'Board Panel → 🧰 Setup → Ticket Settings (log channel)', true);
   add('Support', t.memberRoleId, 'Member role (for verification)', 'Board Panel → 🧰 Setup → Ticket Settings (member role)');
   add('Support', g.feedback?.channelId, 'Anonymous feedback', 'Board Panel → 🧰 Setup → Set Up Anonymous Feedback', true);
